@@ -194,6 +194,8 @@ Full documentation: [PERMISSIONS.md](docs/PERMISSIONS.md)
 
 MedLog requires a drug database to power the medication search. The database is pluggable via the `DRUG_IMPORTER_PLUGIN` setting.
 
+New releases of the drug data are imported by the background worker, automatically or when an administrator starts the update. Until an import has finished, the search keeps using the previous complete release. Failed or interrupted imports are cleaned up and tried again.
+
 Full documentation: [Drug Database](drug-database.md)
 
 ---

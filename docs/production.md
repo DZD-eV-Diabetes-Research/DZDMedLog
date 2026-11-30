@@ -163,6 +163,8 @@ docker run \
 
 Run exactly one background worker per MedLog instance (one `--run_worker_only` container, or the default worker process of a single web server). At its start the worker cleans up drug data imports that a stopped worker left unfinished and imports them again, which is only safe when no other worker is running at the same time.
 
+Only the web server updates the database schema (at its start). After an update of MedLog, a separate worker waits until the web server has done this before it starts its work, so start the web server too. If the schema is not up to date after 15 minutes, the worker stops with an error that points to the web server log. An update that adds database indexes can make this first start take several minutes on a large drug database.
+
 ---
 
 ## Option B: Build a Local Container Image
