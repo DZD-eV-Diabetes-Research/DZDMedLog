@@ -1362,7 +1362,7 @@ DRUG_IMPORTER_PLUGIN: MMIPharmindex1_32
 
 ## `DRUG_IMPORTER_AUTO_UPDATE_DRUG_DB`
 
-If True and the selected DRUG_IMPORTER_PLUGIN supports it, the drug database is updated automatically in the background when a newer version is detected on the remote source. If False, updates must be triggered manually via the REST API or web client.
+If True and the selected DRUG_IMPORTER_PLUGIN supports it, the drug database is updated automatically in the background when a newer version is detected on the remote source. The background worker checks for a new version at its start and then every 24 hours, or, when DRUG_DATA_IMPORT_ALLOWED_HOURS is set, only at the start of each of those hours. If False, updates must be triggered manually via the REST API or web client.
 
 | Property | Value |
 |---|---|
@@ -1607,7 +1607,7 @@ DRUG_DATA_IMPORT_MAX_ROWS: 50000
 
 ## `DRUG_DATA_IMPORT_ALLOWED_HOURS`
 
-Restrict drug data imports to specific hours of the day (UTC, 0-23). Useful when multiple instances share a VM and you want to avoid simultaneous memory-intensive imports. E.g. [2, 3, 4, 5] allows imports only between 02:00 and 06:00 UTC. Null/unset means imports can start at any time.
+Hours of the day (UTC, 0 to 23) in which the automatic drug data update may run: the check for a new release, its download and its import. When set, the background worker no longer checks at its start but at the start of each listed hour, and an import that is still waiting only starts within these hours. This keeps long, memory intensive imports out of working hours and lets instances that share a VM use different windows. E.g. [2, 3, 4, 5] allows updates between 02:00 and 06:00 UTC, and [22, 23, 0, 1] is a window across midnight. The hours are UTC all year, so in local time the window moves by one hour with daylight saving time (02:00 UTC is 03:00 in Germany in winter and 04:00 in summer). List at least two hours, so that the download and the import fit into one window. Updates started by an administrator (PUT /drug/db/update), the first import of an instance without drug data and a rebuild of the drug search index start right away. Null/unset: the background worker checks at its start and then every 24 hours, and imports start at any time. An empty list or hours outside 0 to 23 stop MedLog at its start.
 
 | Property | Value |
 |---|---|
@@ -1632,9 +1632,10 @@ DRUG_DATA_IMPORT_ALLOWED_HOURS:
 
 ```yaml
 DRUG_DATA_IMPORT_ALLOWED_HOURS:
+- 22
+- 23
 - 0
 - 1
-- 2
 ```
 
 ---

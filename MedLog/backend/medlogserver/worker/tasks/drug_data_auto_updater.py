@@ -1,4 +1,5 @@
 from typing import List, Dict, Type, Callable, Optional, Tuple
+import datetime
 import importlib
 import uuid
 from pathlib import Path, PurePath
@@ -55,16 +56,25 @@ class DrugDataAutoUpdater:
 
 class TaskDrugDataAutoUpdater(TaskBase):
     async def work(self):
-        if config.DRUG_IMPORTER_AUTO_UPDATE_DRUG_DB:
-            log.info("Start checking if new drug update is available...")
-            await self._schedule_import_retries()
-            drug_auto_uploader = DrugDataAutoUpdater()
-
-            await drug_auto_uploader.trigger_update(parent_job_id=self.job.id)
-        else:
+        if not config.DRUG_IMPORTER_AUTO_UPDATE_DRUG_DB:
             log.info(
                 f"Skip drug database auto update because `config.DRUG_IMPORTER_AUTO_UPDATE_DRUG_DB`:{config.DRUG_IMPORTER_AUTO_UPDATE_DRUG_DB}"
             )
+            return
+        now = datetime.datetime.now(datetime.timezone.utc)
+        if not config.drug_data_import_allowed_at(now):
+            # The worker schedules this task within the allowed hours. This guard
+            # covers a run that starts late (after a blocking job) and any other caller.
+            log.info(
+                f"Skip drug database auto update: current hour {now.hour} UTC is outside "
+                f"DRUG_DATA_IMPORT_ALLOWED_HOURS={config.DRUG_DATA_IMPORT_ALLOWED_HOURS}."
+            )
+            return "skipped: outside DRUG_DATA_IMPORT_ALLOWED_HOURS"
+        log.info("Start checking if new drug update is available...")
+        await self._schedule_import_retries()
+        drug_auto_uploader = DrugDataAutoUpdater()
+
+        await drug_auto_uploader.trigger_update(parent_job_id=self.job.id)
 
     async def _schedule_import_retries(self):
         """Retry a failed drug import from its local files, if they are complete.

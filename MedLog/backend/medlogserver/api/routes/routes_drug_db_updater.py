@@ -87,7 +87,7 @@ async def get_drug_update_status(
 @fast_api_drug_db_updater_router.put(
     "/drug/db/update",
     response_model=DrugUpdaterStatus,
-    description="Trigger a new update of the drug database if one is available. A release whose import failed too often (`DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS`) is offered again here.",
+    description="Trigger a new update of the drug database if one is available. A release whose import failed too often (`DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS`) is offered again here. A manually triggered update is downloaded and imported right away, also outside `DRUG_DATA_IMPORT_ALLOWED_HOURS`.",
     responses=extra_responses
     | {
         status.HTTP_201_CREATED: {
@@ -106,9 +106,9 @@ async def trigger_drug_update_active(
     worker_job_crud: WorkerJobCRUD = Depends(WorkerJobCRUD.get_crud),
 ) -> DrugUpdaterStatus:
     if not config.DRUG_IMPORTER_ALLOW_MANUAL_UPDATE_DRUG_DB:
-        msg = f"The current drug database configuration does not allow manual updates."
+        msg = "The current drug database configuration does not allow manual updates."
         if config.DRUG_IMPORTER_AUTO_UPDATE_DRUG_DB:
-            msg = f"\nUpdates will be dont automaticly"
+            msg += " Updates are done automatically."
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=msg,

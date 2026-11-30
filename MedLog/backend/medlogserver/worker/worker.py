@@ -1,4 +1,4 @@
-from typing import List, Optional, Dict
+from typing import Any, List, Optional, Dict, Tuple
 from pathlib import Path, PurePath
 import asyncio
 import datetime
@@ -6,6 +6,8 @@ import multiprocessing
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
+from apscheduler.triggers.base import BaseTrigger
+from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
 from apscheduler.executors.asyncio import AsyncIOExecutor
@@ -36,6 +38,46 @@ def _worker_init(q):
 
 log = get_logger(modulename="WORKER")
 config = Config()
+
+
+# How late a scheduled run of the drug data auto updater may start. The FTP download
+# and the unzip of a drug data release block the worker's event loop for minutes; with
+# APScheduler's default of one second, a run due in that time would be dropped and,
+# with a short DRUG_DATA_IMPORT_ALLOWED_HOURS window, the whole night would be lost.
+DRUG_UPDATE_MISFIRE_GRACE_TIME_SEC = 3600
+
+
+def _build_trigger_for_job(
+    b_job: WorkerJob, cfg: Config = config
+) -> Tuple[BaseTrigger, Dict[str, Any]]:
+    """The APScheduler trigger for an interval job, plus extra `add_job` arguments.
+
+    The drug data auto updater follows DRUG_DATA_IMPORT_ALLOWED_HOURS when it is
+    set: it runs at the start of each allowed hour (UTC) and not at worker start.
+    The job's stored `interval_params` are ignored then. Every other job, and the
+    auto updater without allowed hours, runs at worker start and then in its
+    interval.
+    """
+    if (
+        b_job.task_name == Tasks.DRUG_DATA_AUTO_UPDATER.name
+        and cfg.DRUG_DATA_IMPORT_ALLOWED_HOURS is not None
+    ):
+        trigger = CronTrigger(
+            hour=",".join(str(hour) for hour in cfg.DRUG_DATA_IMPORT_ALLOWED_HOURS),
+            minute=0,
+            timezone=datetime.timezone.utc,
+        )
+        # No `next_run_time` here: the first run follows the schedule. Passing
+        # `next_run_time=None` instead would add the job paused, so it never runs.
+        return trigger, {"misfire_grace_time": DRUG_UPDATE_MISFIRE_GRACE_TIME_SEC}
+    # APScheduler's IntervalTrigger schedules the first run one full interval
+    # into the future. For long intervals (e.g. the drug data auto-updater runs
+    # every 1 day) that means a fresh instance would not poll the remote source
+    # until a day after startup. Force an initial run at startup so interval jobs
+    # execute once immediately and then continue on their interval.
+    return IntervalTrigger(**b_job.interval_params), {
+        "next_run_time": datetime.datetime.now()
+    }
 
 
 # How long the worker waits for the web server to finish the database migrations.
@@ -241,9 +283,8 @@ async def _inital_setup_scheduled_background_tasks() -> AsyncIOScheduler:
     log.debug(f"Register background job: {background_jobs}")
     for b_job in background_jobs:
         task_class = import_task_class(Tasks[b_job.task_name].value)
-        log.info(
-            f"Add Scheduled job {task_class} with intervall {b_job.interval_params}"
-        )
+        trigger, extra_job_args = _build_trigger_for_job(b_job)
+        log.info(f"Add Scheduled job {task_class} with trigger {trigger}")
         scheduler.add_job(
             func=task_runner,
             kwargs={
@@ -252,13 +293,8 @@ async def _inital_setup_scheduled_background_tasks() -> AsyncIOScheduler:
                 "task_params": b_job.task_params,
                 "instant_run": True,
             },
-            trigger=IntervalTrigger(**b_job.interval_params),
-            # APScheduler's IntervalTrigger schedules the first run one full interval
-            # into the future. For long intervals (e.g. the drug data auto-updater runs
-            # every 1 day) that means a fresh instance would not poll the remote source
-            # until a day after startup. Force an initial run at startup so interval jobs
-            # execute once immediately and then continue on their interval.
-            next_run_time=datetime.datetime.now(),
+            trigger=trigger,
+            **extra_job_args,
         )
     return scheduler
 

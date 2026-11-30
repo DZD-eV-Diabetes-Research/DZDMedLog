@@ -7,6 +7,7 @@ from pydantic_settings import (
     SettingsError,
 )
 import os
+import datetime
 from pydantic import (
     Field,
     PrivateAttr,
@@ -926,6 +927,8 @@ class Config(BaseSettings):
         description=(
             "If True and the selected DRUG_IMPORTER_PLUGIN supports it, the drug database is updated "
             "automatically in the background when a newer version is detected on the remote source. "
+            "The background worker checks for a new version at its start and then every 24 hours, or, when "
+            "DRUG_DATA_IMPORT_ALLOWED_HOURS is set, only at the start of each of those hours. "
             "If False, updates must be triggered manually via the REST API or web client."
         ),
     )
@@ -1032,13 +1035,22 @@ class Config(BaseSettings):
     )
     DRUG_DATA_IMPORT_ALLOWED_HOURS: Optional[List[int]] = Field(
         description=(
-            "Restrict drug data imports to specific hours of the day (UTC, 0-23). "
-            "Useful when multiple instances share a VM and you want to avoid simultaneous "
-            "memory-intensive imports. E.g. [2, 3, 4, 5] allows imports only between 02:00 and 06:00 UTC. "
-            "Null/unset means imports can start at any time."
+            "Hours of the day (UTC, 0 to 23) in which the automatic drug data update may run: the check for a "
+            "new release, its download and its import. When set, the background worker no longer checks at its "
+            "start but at the start of each listed hour, and an import that is still waiting only starts within "
+            "these hours. This keeps long, memory intensive imports out of working hours and lets instances that "
+            "share a VM use different windows. E.g. [2, 3, 4, 5] allows updates between 02:00 and 06:00 UTC, and "
+            "[22, 23, 0, 1] is a window across midnight. "
+            "The hours are UTC all year, so in local time the window moves by one hour with daylight saving "
+            "time (02:00 UTC is 03:00 in Germany in winter and 04:00 in summer). "
+            "List at least two hours, so that the download and the import fit into one window. "
+            "Updates started by an administrator (PUT /drug/db/update), the first import of an instance "
+            "without drug data and a rebuild of the drug search index start right away. "
+            "Null/unset: the background worker checks at its start and then every 24 hours, and imports start "
+            "at any time. An empty list or hours outside 0 to 23 stop MedLog at its start."
         ),
         default=None,
-        examples=[[2, 3, 4, 5], [0, 1, 2]],
+        examples=[[2, 3, 4, 5], [22, 23, 0, 1]],
     )
     DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS: int = Field(
         default=3,
@@ -1075,6 +1087,46 @@ class Config(BaseSettings):
         ),
         examples=[["on-site visit", "remote interview"]],
     )
+
+    @field_validator("DRUG_DATA_IMPORT_ALLOWED_HOURS")
+    @classmethod
+    def validate_drug_data_import_allowed_hours(
+        cls, value: Optional[List[int]]
+    ) -> Optional[List[int]]:
+        if value is None:
+            return None
+        if not value:
+            raise ValueError(
+                "DRUG_DATA_IMPORT_ALLOWED_HOURS must not be an empty list, which would never allow an update. "
+                "Leave it unset to allow drug data updates at any hour, or list the allowed hours (UTC), "
+                "e.g. [2, 3, 4, 5]."
+            )
+        invalid = [hour for hour in value if not 0 <= hour <= 23]
+        if invalid:
+            raise ValueError(
+                f"DRUG_DATA_IMPORT_ALLOWED_HOURS must only contain hours from 0 to 23 (UTC), got {invalid}. "
+                "Midnight is 0, e.g. [22, 23, 0, 1] for a window from 22:00 to 02:00 UTC."
+            )
+        return sorted(set(value))
+
+    def drug_data_import_allowed_at(
+        self, moment: Optional[datetime.datetime] = None
+    ) -> bool:
+        """True if DRUG_DATA_IMPORT_ALLOWED_HOURS allows a drug data update at `moment`.
+
+        `moment` defaults to now. A naive datetime is taken as UTC, an aware one is
+        converted to UTC. Always True when no hours are configured.
+        """
+        if self.DRUG_DATA_IMPORT_ALLOWED_HOURS is None:
+            return True
+        if moment is None:
+            moment = datetime.datetime.now(datetime.timezone.utc)
+        elif moment.tzinfo is None:
+            moment = moment.replace(tzinfo=datetime.timezone.utc)
+        return (
+            moment.astimezone(datetime.timezone.utc).hour
+            in self.DRUG_DATA_IMPORT_ALLOWED_HOURS
+        )
 
     @field_validator("EVENT_TYPES")
     @classmethod
