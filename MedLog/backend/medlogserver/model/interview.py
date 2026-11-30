@@ -100,6 +100,11 @@ def interview_self_delete_until(created_at: datetime) -> datetime:
 
 
 class InterviewRead(InterviewCreate, TimestampModel, table=False):
+    # A stored interview always has an id. Without this override the inherited
+    # default_factory marks `id` optional in the OpenAPI schema, which breaks the
+    # generated frontend types (InterviewRead not assignable to Interview).
+    id: uuid.UUID = Field()
+
     @computed_field(
         description=(
             "Until when (UTC) the interviewer who created the interview can delete it "
