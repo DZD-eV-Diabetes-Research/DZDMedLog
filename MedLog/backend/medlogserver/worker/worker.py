@@ -19,6 +19,10 @@ from medlogserver.worker.tasks import Tasks, import_task_class
 from medlogserver.worker.task import task_runner
 
 from medlogserver.utils import get_default_file_data, get_now_datetime
+from medlogserver.run_db_migrations import (
+    get_db_migration_heads,
+    get_known_db_migration_revisions,
+)
 from medlogserver.config import Config
 from medlogserver.log import get_logger
 from medlogserver.log import _log_queue
@@ -32,6 +36,78 @@ def _worker_init(q):
 
 log = get_logger(modulename="WORKER")
 config = Config()
+
+
+# How long the worker waits for the web server to finish the database migrations.
+# Much longer than the wait for the job table: a migration that builds an index on
+# a large drug database can take minutes, and in a deployment with a separate worker
+# container the web server container may start later than the worker.
+DB_MIGRATIONS_WAIT_TIMEOUT_SEC = 15 * 60
+
+
+async def _get_db_schema_revisions() -> Optional[set]:
+    """The revision(s) in `alembic_version`, None if the table does not exist yet."""
+    try:
+        async with get_async_session_context() as session:
+            result = await session.execute(text("SELECT version_num FROM alembic_version"))
+            return set(result.scalars().all())
+    except SQLAlchemyError:
+        return None
+
+
+async def _wait_for_db_migrations_at_head(
+    timeout_sec: float = DB_MIGRATIONS_WAIT_TIMEOUT_SEC,
+    poll_interval_sec: float = 2.0,
+    progress_log_interval_sec: float = 30.0,
+) -> bool:
+    """Wait until the database schema is at the migration head of this MedLog version.
+
+    Only the web server runs the migrations (at its start). On an existing database
+    the default worker jobs are already there, so without this wait a worker that
+    starts at the same time as an updated web server would run its jobs against the
+    old schema while the migrations are still running.
+
+    Returns True once the schema is at head, False (with a warning) when the
+    database is at a revision this MedLog version does not know (it was migrated by
+    a newer version), since waiting can not help then. Raises TimeoutError when the
+    schema does not reach head within `timeout_sec`.
+    """
+    expected = get_db_migration_heads()
+    known = get_known_db_migration_revisions()
+    loop = asyncio.get_event_loop()
+    start_time = loop.time()
+    last_progress_log = start_time
+    log.info(
+        f"Background worker waits for the database migrations to reach revision {sorted(expected)}..."
+    )
+    while True:
+        current = await _get_db_schema_revisions()
+        if current == expected:
+            log.info(
+                f"Database schema is at migration revision {sorted(current)}, which this worker expects."
+            )
+            return True
+        if current and not current <= known:
+            log.warning(
+                f"Database schema is at migration revision {sorted(current)}, which this MedLog version "
+                f"does not know (it expects {sorted(expected)}). The database was probably migrated by a "
+                "newer MedLog version. Starting the worker anyway."
+            )
+            return False
+        now = loop.time()
+        if now - start_time >= timeout_sec:
+            raise TimeoutError(
+                f"Database schema did not reach migration revision {sorted(expected)} within {timeout_sec} seconds "
+                f"(it is at {sorted(current) if current else 'no revision'}). The web server runs the database "
+                "migrations at its start, check its log."
+            )
+        if now - last_progress_log >= progress_log_interval_sec:
+            log.info(
+                f"Background worker still waits for the database migrations: schema is at "
+                f"{sorted(current) if current else 'no revision'}, expected {sorted(expected)}."
+            )
+            last_progress_log = now
+        await asyncio.sleep(poll_interval_sec)
 
 
 async def _wait_for_datascheme_healthy(timeout_sec=60):
@@ -64,9 +140,9 @@ async def _wait_for_datascheme_healthy(timeout_sec=60):
                 log.debug(f"job_count {job_count}")
                 if job_count >= default_jobs_count_awaited:
                     log.info(
-                        "Backroundworker found table worker_job default jobs deployed - database schema is healthy"
+                        "Backroundworker found table worker_job default jobs deployed"
                     )
-                    return True
+                    break
                 log.debug(
                     "Backroundworker wait for default jobs in job table to be created..."
                 )
@@ -81,6 +157,10 @@ async def _wait_for_datascheme_healthy(timeout_sec=60):
             )
 
         await asyncio.sleep(1)
+
+    await _wait_for_db_migrations_at_head()
+    log.info("Background worker found the database schema healthy")
+    return True
 
 
 async def _fence_stale_running_jobs():

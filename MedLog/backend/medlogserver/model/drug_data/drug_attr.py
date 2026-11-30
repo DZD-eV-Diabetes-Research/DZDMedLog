@@ -8,7 +8,7 @@ from sqlmodel import (
     JSON,
 )
 from sqlalchemy.orm import RelationshipProperty
-from sqlalchemy import String, Integer, Column, SmallInteger
+from sqlalchemy import String, Integer, Column, SmallInteger, Index
 import datetime
 from medlogserver.model.drug_data._base import (
     DrugModelTableBase,
@@ -108,6 +108,17 @@ class DrugValRef(DrugModelTableBase, table=True):
             deferrable=True,  # Only PostgreSQL will respect this
             initially="IMMEDIATE",
         ),
+        # PostgreSQL does not index the referencing side of a foreign key. Without
+        # this index every deleted LOV item scans the whole table (issue #411).
+        # Existing databases get it from migration e7f8a9b0c1d2, same name and
+        # column order.
+        Index(
+            "ix_drug_attr_ref_val_lov_item_fk",
+            "drug_dataset_version_fk",
+            "field_name",
+            "value",
+            "importer_name",
+        ),
         {"comment": "Definition of dataset specific fields and lookup fields"},
     )
 
@@ -204,6 +215,17 @@ class DrugValMultiRef(DrugModelTableBase, table=True):
             ],
             deferrable=True,  # Only PostgreSQL will respect this
             initially="IMMEDIATE",
+        ),
+        # PostgreSQL does not index the referencing side of a foreign key. Without
+        # this index every deleted LOV item scans the whole table (issue #411).
+        # Existing databases get it from migration e7f8a9b0c1d2, same name and
+        # column order.
+        Index(
+            "ix_drug_attr_multi_ref_val_lov_item_fk",
+            "drug_dataset_version_fk",
+            "field_name",
+            "value",
+            "importer_name",
         ),
         {"comment": "Definition of dataset specific fields and lookup fields"},
     )
