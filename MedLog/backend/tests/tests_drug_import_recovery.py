@@ -518,6 +518,7 @@ def test_stuck_instance_recovers_at_worker_start_without_manual_sql(
     # the index rebuild must not wait for the import hours
     outside_hours = [(_now().hour + 12) % 24]
     monkeypatch.setattr(run_ad_hoc_jobs.config, "DRUG_DATA_IMPORT_ALLOWED_HOURS", outside_hours)
+    monkeypatch.setattr(importer_base.config, "DRUG_IMPORTER_AUTO_UPDATE_DRUG_DB", True)
 
     async def scenario():
         async with get_async_session_context() as session:
@@ -553,12 +554,13 @@ def test_stuck_instance_recovers_at_worker_start_without_manual_sql(
         fenced = await _jobs(Tasks.DRUG_DATA_LOAD, WorkerJobState.FAILED)
         assert len(fenced) == 1 and "closedByWorkerRestart" in fenced[0].tags
 
-        # the release is offered for download again, and the status says why
+        # the release is offered for download again. The automatic update will
+        # download it, so the interrupted import is no error for the users yet.
         assert await _update_check() == STUCK
         status = await _update_status()
         assert status.update_available is True
         assert status.current_drug_data_version == ACTIVE
-        assert "Import interrupted" in status.last_update_run_error
+        assert status.last_update_run_error is None
 
         # a second worker start right away changes nothing and queues nothing
         report = await _recovery().recover_after_worker_start()

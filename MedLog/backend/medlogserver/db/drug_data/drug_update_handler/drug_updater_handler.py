@@ -16,6 +16,7 @@ from medlogserver.db.drug_data.drug_dataset_version import DrugDataSetVersionCRU
 from medlogserver.model.drug_data.drug_dataset_version import DrugDataSetVersion
 from medlogserver.model.drug_updater_status import DrugUpdaterStatus
 from medlogserver.db.drug_data.importers import DRUG_IMPORTERS
+from medlogserver.db.drug_data.importers._base import last_worked_on
 from medlogserver.utils import highest_version, is_version_higher
 
 
@@ -371,12 +372,19 @@ class DrugUpdateHandler:
         self, current_drug_dataset: Optional[DrugDataSetVersion]
     ) -> str | None:
         """The error of the newest release that is newer than the active one and
-        whose imports all failed, None if there is no such release.
+        whose imports all failed, None if there is no such release or if that
+        release will be imported again automatically.
 
         An interrupted import ends without a failed job (the worker closes it at its
         next start), so without this the status would not show it at all.
+
+        While a retry is pending (waiting for DRUG_DATA_IMPORT_ALLOWED_HOURS, for its
+        download or for its import) the failure is no error for the users yet. It is
+        reported once no automatic retry follows: the attempts are used up, or the
+        files are gone and the release can not be downloaded again automatically.
         """
-        rows = await DRUG_IMPORTER_CLASS().get_already_imported_datasets()
+        importer = DRUG_IMPORTER_CLASS()
+        rows = await importer.get_already_imported_datasets()
         not_failed_versions = {
             r.dataset_version for r in rows if r.import_status != "failed"
         }
@@ -396,13 +404,9 @@ class DrugUpdateHandler:
         if not failed_rows:
             return None
         newest_version = highest_version([r.dataset_version for r in failed_rows])
+        if await importer.automatic_import_retry_follows(newest_version, rows):
+            return None
         newest_rows = [r for r in failed_rows if r.dataset_version == newest_version]
-
-        def last_worked_on(row: DrugDataSetVersion) -> datetime.datetime:
-            moment = row.import_end_datetime_utc or row.import_start_datetime_utc
-            # SQLite returns naive, PostgreSQL aware timestamps, all of them UTC
-            return moment.replace(tzinfo=None) if moment else datetime.datetime.min
-
         return max(newest_rows, key=last_worked_on).import_error
 
     async def _get_drug_update_status(
