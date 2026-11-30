@@ -7,6 +7,7 @@ In-process style: no live server involved, the migrations run against a
 temporary SQLite database.
 """
 
+import json
 import os
 
 import pytest
@@ -94,6 +95,19 @@ DB_PASSWORD = "Sup3rS3cret-db-pw"
             "sqlite+aiosqlite:////opt/medlog/medlog.sqlite",
         ),
         ("sqlite+aiosqlite:///:memory:", "sqlite+aiosqlite:///:memory:"),
+        # libpq's passphrase of an encrypted client key
+        (
+            f"postgresql+psycopg://medlog@db.example/medlog?sslmode=verify-full&sslpassword={DB_PASSWORD}",
+            "postgresql+psycopg://medlog@db.example/medlog?sslmode=verify-full&sslpassword=%2A%2A%2A",
+        ),
+        # a percent-encoded "@" in the password
+        (
+            "postgresql+psycopg://medlog:Sup3r%40S3cret@db.example/medlog",
+            "postgresql+psycopg://medlog:***@db.example/medlog",
+        ),
+        # an unencoded "@" in the password: the parser would put "ss" into the host
+        ("postgresql+asyncpg://medlog:p@ss@db:5432/medlog", None),
+        (f"postgresql+asyncpg://medlog:{DB_PASSWORD}@x@db:5432/medlog", None),
         (f"no url at all {DB_PASSWORD}", None),
         ("", None),
     ],
@@ -104,10 +118,21 @@ def test_db_url_for_logging_masks_the_password(url, expected):
     assert db_url_for_logging(url) == expected
 
 
-def test_migrations_do_not_print_the_database_password(monkeypatch, capsys, caplog):
+@pytest.mark.parametrize(
+    "password, password_in_url",
+    [
+        (DB_PASSWORD, DB_PASSWORD),
+        # percent-encoded, the alembic config must not choke on the "%"
+        ("Sup3r@S3cret", "Sup3r%40S3cret"),
+    ],
+)
+def test_migrations_do_not_print_the_database_password(
+    monkeypatch, capsys, caplog, password, password_in_url
+):
     # Nothing listens on port 1, the migrations fail right after printing the URL.
     monkeypatch.setenv(
-        "SQL_DATABASE_URL", f"postgresql+psycopg://medlog:{DB_PASSWORD}@127.0.0.1:1/medlog"
+        "SQL_DATABASE_URL",
+        f"postgresql+psycopg://medlog:{password_in_url}@127.0.0.1:1/medlog",
     )
 
     with pytest.raises(Exception) as error:
@@ -116,8 +141,11 @@ def test_migrations_do_not_print_the_database_password(monkeypatch, capsys, capl
     captured = capsys.readouterr()
     output = captured.out + captured.err + caplog.text
     assert "RUN MIGRATIONS ON DB: postgresql+psycopg://medlog:***@127.0.0.1:1/medlog" in output
-    assert DB_PASSWORD not in output
-    assert DB_PASSWORD not in str(error.value)
+    for secret in (password, password_in_url):
+        assert secret not in output
+        assert secret not in str(error.value)
+    # the migrations got to the connection, the URL reached the engine
+    assert "interpolation" not in str(error.value)
     # the list of all metadata tables is no longer printed
     assert "SQLModel.metadata.tables" not in output
 
@@ -131,3 +159,32 @@ def test_migrations_print_no_url_that_can_not_be_parsed(monkeypatch, capsys):
     captured = capsys.readouterr()
     assert "RUN MIGRATIONS ON DB" in captured.out
     assert DB_PASSWORD not in captured.out + captured.err
+
+
+def test_migrations_keep_a_percent_sign_in_the_database_url(tmp_path, monkeypatch):
+    """The alembic config interpolates "%", the URL must reach the engine as it is."""
+    db_file = tmp_path / "100% medlog" / "migrations.sqlite"
+    db_file.parent.mkdir()
+    monkeypatch.setenv("SQL_DATABASE_URL", f"sqlite+aiosqlite:///{db_file}")
+
+    run_db_migrations()
+
+    assert db_file.exists()
+
+
+def test_config_dump_for_the_log_holds_no_secrets(monkeypatch):
+    storage_secret = "oidc-token-storage-secret-for-the-dump-test"
+    monkeypatch.setenv(
+        "SQL_DATABASE_URL", f"postgresql+psycopg://medlog:{DB_PASSWORD}@db.example/medlog"
+    )
+    monkeypatch.setenv("AUTH_OIDC_TOKEN_STORAGE_SECRET", storage_secret)
+    monkeypatch.setenv("SERVER_SESSION_SECRET", REAL_SESSION_SECRET)
+    monkeypatch.setenv("ADMIN_USER_PW", REAL_ADMIN_PW)
+
+    dump = _config_without_dotenv().dump_for_log()
+
+    dumped = json.dumps(dump)
+    for secret in (DB_PASSWORD, storage_secret, REAL_SESSION_SECRET, REAL_ADMIN_PW):
+        assert secret not in dumped
+    assert dump["SQL_DATABASE_URL"] == "postgresql+psycopg://medlog:***@db.example/medlog"
+    assert dump["AUTH_OIDC_TOKEN_STORAGE_SECRET"] == "**********"

@@ -8,6 +8,7 @@ from pydantic_settings import (
 )
 import os
 import datetime
+import json
 from pydantic import (
     Field,
     PrivateAttr,
@@ -22,11 +23,16 @@ from pathlib import Path, PurePath
 from textwrap import dedent
 from medlogserver import config_deprecations
 from medlogserver.utils import (
+    db_url_for_logging,
     get_random_string,
     val_means_true,
     slugify_string,
     normalize_sqlite_url,
 )
+
+# Settings that hold a secret as a plain string instead of a `SecretStr`. The
+# config dump in the server log masks them (see `Config.dump_for_log()`).
+_PLAIN_STRING_SECRET_SETTINGS = ("AUTH_OIDC_TOKEN_STORAGE_SECRET",)
 
 env_file_path = os.environ.get("MEDLOG_DOT_ENV_FILE", Path(__file__).parent / ".env")
 
@@ -851,6 +857,23 @@ class Config(BaseSettings):
                 )
             self.AUTH_OIDC_TOKEN_STORAGE_SECRET = get_random_string(64)
         return self
+
+    def dump_for_log(self) -> dict:
+        """The settings as a JSON compatible dict for the config dump in the server
+        log, without secrets.
+
+        Pydantic dumps `SecretStr` values as `**********`. The settings that hold a
+        secret as a plain string are masked the same way, and SQL_DATABASE_URL is
+        shown with its password masked (or not at all, see `db_url_for_logging()`).
+        """
+        dump = json.loads(self.model_dump_json())
+        for name in _PLAIN_STRING_SECRET_SETTINGS:
+            if dump.get(name) is not None:
+                dump[name] = "**********"
+        dump["SQL_DATABASE_URL"] = (
+            db_url_for_logging(self.SQL_DATABASE_URL) or "(not shown)"
+        )
+        return dump
 
     @field_validator("AUTH_OIDC_PROVIDERS")
     def unique_provider_names(cls, AUTH_OIDC_PROVIDERS: List[OpenIDConnectProvider]):

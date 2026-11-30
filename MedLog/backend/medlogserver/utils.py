@@ -92,35 +92,42 @@ def to_path(
     return result_path
 
 
-# Query parameters of a database URL that hold a password (libpq accepts it there too).
-_DB_URL_PASSWORD_QUERY_KEYS = {"password", "passwd", "pwd"}
+# A query parameter of a database URL whose lowercased name contains one of these
+# holds a secret (for example `password`, or libpq's `sslpassword` for the client key).
+_DB_URL_SECRET_QUERY_KEY_PARTS = ("password", "passwd", "pwd", "secret")
 
 
 def db_url_for_logging(db_url: str | None) -> str | None:
     """The database URL with its password masked, to write it into a log.
 
-    The password in the user info part and in a `password` query parameter is
-    replaced by `***`. A URL without a password is returned unchanged.
+    The password in the user info part and every query parameter whose name
+    contains `password`, `passwd`, `pwd` or `secret` are replaced by `***`. A URL
+    without a password is returned unchanged.
 
     Returns:
-        The masked URL, or None if the URL can not be parsed. Then nothing of it
-        may be logged, it could hold the password in a form not recognized here.
+        The masked URL, or None if the URL can not be parsed reliably. Then nothing
+        of it may be logged, it could hold the password in a form not recognized
+        here. That is also the case for a URL with more than one `@`: a password
+        with an unencoded `@` is split at it, and its rest would end up in the host.
     """
     if not db_url:
         return None
     from sqlalchemy.engine import make_url
 
+    raw_url = str(db_url)
+    if raw_url.count("@") > 1:
+        return None
     try:
-        url = make_url(str(db_url))
-        password_query_keys = [
-            key for key in url.query if key.lower() in _DB_URL_PASSWORD_QUERY_KEYS
+        url = make_url(raw_url)
+        secret_query_keys = [
+            key
+            for key in url.query
+            if any(part in key.lower() for part in _DB_URL_SECRET_QUERY_KEY_PARTS)
         ]
-        if url.password is None and not password_query_keys:
-            return str(db_url)
-        if password_query_keys:
-            url = url.update_query_dict(
-                {key: "***" for key in password_query_keys}
-            )
+        if url.password is None and not secret_query_keys:
+            return raw_url
+        if secret_query_keys:
+            url = url.update_query_dict({key: "***" for key in secret_query_keys})
         return url.render_as_string(hide_password=True)
     except Exception:
         return None

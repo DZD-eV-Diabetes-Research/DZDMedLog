@@ -39,13 +39,18 @@ from medlogserver.model.__tables__ import all_tables
 from medlogserver.utils import db_url_for_logging
 
 
-config.set_main_option("sqlalchemy.url", str(medlogserver_config.SQL_DATABASE_URL))
 # Never print the password of the database URL into the server log.
 _db_url_for_log = db_url_for_logging(medlogserver_config.SQL_DATABASE_URL)
 if _db_url_for_log is not None:
     print(f"RUN MIGRATIONS ON DB: {_db_url_for_log}")
 else:
     print("RUN MIGRATIONS ON DB (the database URL could not be parsed, not shown)")
+# The alembic config interpolates "%" (ConfigParser). A percent-encoded password
+# (the way to put "@", ":" or "/" into it) must reach the engine unchanged, and
+# must not end up in an interpolation error message.
+config.set_main_option(
+    "sqlalchemy.url", str(medlogserver_config.SQL_DATABASE_URL).replace("%", "%%")
+)
 target_metadata = SQLModel.metadata
 ##/Tim
 

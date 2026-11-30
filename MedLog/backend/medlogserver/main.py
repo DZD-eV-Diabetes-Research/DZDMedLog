@@ -89,10 +89,8 @@ def start():
     log.info(f"DATABASE URL: {db_url_for_log or '(could not be parsed, not shown)'}")
 
     log.info("Parse config for completeness...")
-    config_for_log = json.loads(config.model_dump_json())
-    config_for_log["SQL_DATABASE_URL"] = db_url_for_log or "(not shown)"
     log.debug(
-        f"----CONFIG-----\n\n{yaml.dump(config_for_log, sort_keys=False, indent=2)}\n\n----CONFIG-END-----"
+        f"----CONFIG-----\n\n{yaml.dump(config.dump_for_log(), sort_keys=False, indent=2)}\n\n----CONFIG-END-----"
     )
 
     log.info("...config ok!")
