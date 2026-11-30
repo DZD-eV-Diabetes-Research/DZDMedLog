@@ -13,23 +13,18 @@ and the search filter reads both signals. These tests cover the four states that
 combination can produce, plus the "yes" and "no" answers being complements of
 each other.
 
-They run against their own throwaway SQLite database rather than the session
-database, so they neither depend on nor disturb the live server the other tests
-share.
+They run against their own throwaway SQLite database (see `isolated_db.py`)
+rather than the session database, so they neither depend on nor disturb the live
+server the other tests share.
 """
 
 from typing import Dict, List, Optional
 import asyncio
 import datetime
-import os
 import uuid
 
 import pytest
-from sqlalchemy.ext.asyncio import create_async_engine
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import NullPool
-from sqlmodel import SQLModel, create_engine, select
-from sqlmodel.ext.asyncio.session import AsyncSession
+from sqlmodel import select
 
 from medlogserver.model.__tables__ import all_tables  # noqa: F401  (registers metadata)
 from medlogserver.db.drug_data.drug_search import GenericSQLDrugSearchCache
@@ -48,6 +43,8 @@ from medlogserver.model.drug_data.drug_code import DrugCode
 from medlogserver.model.drug_data.drug_code_system import DrugCodeSystem
 from medlogserver.db.drug_data.importers import DRUG_IMPORTERS
 from medlogserver.config import Config
+
+from isolated_db import isolated_database
 
 config = Config()
 # The dataset version lookups match on the configured importer's dataset name, so
@@ -89,54 +86,16 @@ NOT_ACCESSABLE = set(DRUGS) - ACCESSABLE
 
 
 @pytest.fixture
-def isolated_db(tmp_path, monkeypatch):
-    """An empty MedLog schema in a throwaway SQLite file, wired into the db layer.
+def isolated_db(request, tmp_path, monkeypatch):
+    """A throwaway SQLite database without foreign key enforcement.
 
-    `medlogserver.db._session` caches its engine in module globals, so pointing the
-    search engine at another database means replacing those. monkeypatch restores
-    them when the test ends.
+    The seeds here (and in the modules that import this fixture) do not satisfy
+    every foreign key: the mandatory attributes have no field definitions, and
+    one test removes a referenced LOV item on purpose. So unlike the shared
+    `isolated_db` fixture this one runs on SQLite with foreign keys off only.
     """
-    db_file = tmp_path / "market_accessability_test.sqlite"
-
-    SQLModel.metadata.create_all(create_engine(f"sqlite:///{db_file}"))
-
-    engine = create_async_engine(
-        f"sqlite+aiosqlite:///{db_file}",
-        future=True,
-        # every test drives its own asyncio.run(), so pooled connections must not
-        # outlive the loop that opened them
-        poolclass=NullPool,
-    )
-
-    from medlogserver.db import _session
-    from medlogserver.db.drug_data.drug_search import search_module_generic_sql
-
-    # The index build picks its SQL dialect from the configured database URL. The
-    # test session may run against postgres, so point it at the throwaway file the
-    # search engine actually talks to.
-    monkeypatch.setattr(
-        search_module_generic_sql.config,
-        "SQL_DATABASE_URL",
-        f"sqlite+aiosqlite:///{db_file}",
-    )
-
-    monkeypatch.setattr(_session, "_db_engine", engine)
-    monkeypatch.setattr(
-        _session,
-        "_async_session_factory",
-        sessionmaker(
-            engine, class_=AsyncSession, expire_on_commit=False, autoflush=False
-        ),
-    )
-    # _get_engine()/_get_session_factory() rebuild their globals whenever
-    # _engine_pid does not match the current process. Pinning it to this process
-    # is what keeps them from throwing our objects away and reconnecting to the
-    # session database named in the config.
-    monkeypatch.setattr(_session, "_engine_pid", os.getpid())
-
-    yield engine
-
-    asyncio.run(engine.dispose())
+    with isolated_database("sqlite_fk_off", request, tmp_path, monkeypatch) as db:
+        yield db
 
 
 def _search_engine() -> GenericSQLDrugSearchEngine:

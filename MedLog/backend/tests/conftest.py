@@ -331,6 +331,20 @@ def database(request):
         _teardown_postgres()
 
 
+@pytest.fixture(scope="session")
+def isolated_pg_template(database):
+    """Schema template for the scratch PostgreSQL databases of `isolated_db`.
+
+    Lives here so every test module that imports the `isolated_db` fixture sees
+    it. The import is deferred because isolated_db.py imports medlogserver, which
+    must not happen before pytest_configure() pinned the database URL.
+    """
+    from isolated_db import pg_template_database
+
+    with pg_template_database() as name:
+        yield name
+
+
 def _start_subprocess(
     label: str, cmd: list, extra_env: Optional[Dict[str, str]] = None
 ) -> subprocess.Popen:
