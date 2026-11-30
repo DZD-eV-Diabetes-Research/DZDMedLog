@@ -63,6 +63,11 @@ config = Config()
 log = get_logger(modulename="DRUGIMPORT")
 importername = "MMIPharmindex1_32"
 
+# Directory on the MMI FTP server that holds the release archives, one
+# `<release name>.zip` per release.
+MMI_REMOTE_DIR = "MMI_RohdatenR3"
+MMI_RELEASE_ARCHIVE_SUFFIX = ".zip"
+
 
 @dataclass
 class MmiPiDrugAttrRefFieldLovImportDefinition:
@@ -773,64 +778,83 @@ class MMIPharmindex1_32(DrugDataSetImporterBase):
         if ftp_client is None:
             return None
 
-        remote_file_list = ftp_client.list_files(remote_dir="MMI_RohdatenR3")
+        remote_file_list = ftp_client.list_files(remote_dir=MMI_REMOTE_DIR)
         remote_versions = [
-            d.name.rstrip(".zip") for d in remote_file_list if d.type_ == "file"
+            d.name.removesuffix(MMI_RELEASE_ARCHIVE_SUFFIX)
+            for d in remote_file_list
+            if d.type_ == "file" and d.name.endswith(MMI_RELEASE_ARCHIVE_SUFFIX)
         ]
         if not remote_versions:
             return None
         return highest_version(remote_versions)
 
-    async def download_remote_dataset_update(self) -> Self | None:
-        """Download a newer remote drug dataset if one is available."""
-        new_version_string = await self.check_for_remote_dataset_update_available()
+    async def download_remote_dataset_update(
+        self, version: str | None = None
+    ) -> Self | None:
+        """Download and extract a remote MMI Pharmindex release.
+
+        Args:
+            version: The release to download (the archive name without `.zip`).
+                When None, the remote update check decides which release to
+                download, and nothing is downloaded when it finds none.
+        """
+        new_version_string = version
+        if new_version_string is None:
+            new_version_string = await self.check_for_remote_dataset_update_available()
         if not new_version_string:
             return None
 
         ftp_client = self._get_ftp_client_for_remote_drug_data_source()
         if not ftp_client:
             return None
+
+        # Fetch exactly the archive of the release that was asked for. The listing
+        # can hold several releases, and taking any other archive would store its
+        # content under the wrong version name.
+        remote_zip_name = f"{new_version_string}{MMI_RELEASE_ARCHIVE_SUFFIX}"
+        remote_file_names = {
+            remote_obj.name
+            for remote_obj in ftp_client.list_files(remote_dir=MMI_REMOTE_DIR)
+            if remote_obj.type_ == "file"
+        }
+        if remote_zip_name not in remote_file_names:
+            log.warning(
+                f"Drug data release `{new_version_string}` is not available on "
+                f"`{ftp_client.host}` (no file `{MMI_REMOTE_DIR}/{remote_zip_name}`). "
+                "Nothing downloaded."
+            )
+            return None
+
         Path(config.DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR).mkdir(
             parents=True, exist_ok=True
         )
-
+        target_download_path = Path(
+            config.DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR, remote_zip_name
+        )
         target_unzip_dir_path = Path(
             config.DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR,
-            f"{new_version_string}",
+            new_version_string,
         )
-        new_remote_version_zip_file = None
-        for remote_obj in ftp_client.list_files(remote_dir="MMI_RohdatenR3"):
-            if remote_obj.type_ == "dir":
-                continue
-            elif remote_obj.name.endswith(".zip"):
-                new_remote_version_zip_file = remote_obj.name
-        if new_remote_version_zip_file is None:
-            return None
-        target_download_path = Path(
-            config.DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR,
-            f"{new_remote_version_zip_file}.zip",
-        )
-        remote_path = Path("MMI_RohdatenR3", new_remote_version_zip_file)
-        log.info(f"Download drug data update `{remote_path} from `{ftp_client.host}`")
+        remote_path = Path(MMI_REMOTE_DIR, remote_zip_name)
+        log.info(f"Download drug data update `{remote_path}` from `{ftp_client.host}`")
         ftp_client.download_file(
             remote_path=remote_path,
             local_path=target_download_path,
         )
         target_unzip_dir_path.mkdir(exist_ok=True)
-        dummy_dataset_dir = unzip(
+        dataset_dir = unzip(
             zip_path=target_download_path,
             destination=target_unzip_dir_path,
             unwrap_single_dir=True,
         )
 
-        self.source_dir = dummy_dataset_dir
+        self.source_dir = dataset_dir
         self.version = new_version_string
         return self
 
     async def get_already_imported_datasets(
         self,
     ) -> List[DrugDataSetVersion]:
-        print("DummyDrugs", self.dataset_name)
         all_rows = []
         async with get_async_session_context() as session:
             query = (

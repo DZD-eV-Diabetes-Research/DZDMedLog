@@ -67,6 +67,32 @@ class MarketAccessabilityDefinition:
     accessable_values: List[str]
 
 
+def _remote_check_cooldown_expired(
+    last_checked_iso: str | None,
+    now: datetime.datetime,
+    cooldown_sec: int | float,
+) -> bool:
+    """Tell whether the cached result of the remote version check is too old.
+
+    Args:
+        last_checked_iso: When the remote source was last asked, as stored in the
+            app state (ISO 8601). None means it was never asked.
+        now: The current time (timezone aware, UTC).
+        cooldown_sec: How long a cached result stays valid.
+
+    Returns:
+        True if the remote source has to be asked again.
+    """
+    if last_checked_iso is None:
+        return True
+    last_checked = datetime.datetime.fromisoformat(last_checked_iso)
+    if last_checked.tzinfo is None:
+        last_checked = last_checked.replace(tzinfo=datetime.timezone.utc)
+    # total_seconds(), not .seconds: .seconds drops the days, so a check one day
+    # and a few seconds ago would count as a few seconds old.
+    return (now - last_checked).total_seconds() > cooldown_sec
+
+
 # TODO: define as  Abstract Base Classes to be more of an correct interface
 # at the moment its a "stub"-class (for lack of a better word)
 class DrugDataSetImporterBase:
@@ -136,14 +162,24 @@ class DrugDataSetImporterBase:
             return latest_remote_version_name
         return None
 
-    async def download_remote_dataset_update(self) -> Self | None:
-        """Download (and maybe extract) remote dataset (if available)
+    async def download_remote_dataset_update(
+        self, version: str | None = None
+    ) -> Self | None:
+        """Download (and maybe extract) a remote dataset release.
+
+        Args:
+            version: The release to download. When None, the importer asks
+                `check_for_remote_dataset_update_available()` first and downloads
+                the release it returns. When given, that release is downloaded
+                without checking again (the caller has already decided).
 
         Raises:
-            NotImplementedError: _description_
+            NotImplementedError: The importer cannot download releases.
 
         Returns:
-            DrugDataSetVersion: _description_
+            The importer with `source_dir` and `version` set to the downloaded
+            release, or None if there was nothing to download or the release
+            could not be fetched.
         """
         raise NotImplementedError(
             "This drug module does not support remote dataset updating"
@@ -340,7 +376,6 @@ class DrugDataSetImporterBase:
     async def get_already_imported_datasets(
         self,
     ) -> List[DrugDataSetVersion]:
-        print("DummyDrugs", self.dataset_name)
         all_rows = []
         async with get_async_session_context() as session:
             query = (
@@ -568,13 +603,10 @@ class DrugDataSetImporterBase:
             )
 
             check_result = None
-            if (
-                last_time_checked is None
-                or (
-                    datetime.datetime.now(datetime.timezone.utc)
-                    - datetime.datetime.fromisoformat(last_time_checked)
-                ).seconds
-                > REMOTE_UPDATE_CHECK_COOLDOWN_TIME_SEC
+            if _remote_check_cooldown_expired(
+                last_checked_iso=last_time_checked,
+                now=datetime.datetime.now(datetime.timezone.utc),
+                cooldown_sec=REMOTE_UPDATE_CHECK_COOLDOWN_TIME_SEC,
             ):
                 log.debug(
                     f"check_for_remote_latest_dataset_version: Start check for remote datadrug set version"
