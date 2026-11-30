@@ -40,7 +40,10 @@ from medlogserver.model.drug_data.drug import DrugData
 from medlogserver.db._base_crud import create_crud_base
 from medlogserver.db.interview import Interview
 from medlogserver.api.paginator import QueryParamsInterface
-from medlogserver.model.drug_data.drug_dataset_version import DrugDataSetVersion
+from medlogserver.model.drug_data.drug_dataset_version import (
+    DrugDataSetVersion,
+    select_current_active_dataset_version,
+)
 from medlogserver.db.drug_data.importers import DRUG_IMPORTERS
 from medlogserver.db.drug_data.importers._base import DrugDataSetImporterBase
 
@@ -120,27 +123,22 @@ class DrugDataSetVersionCRUD(
         res = results.one_or_none()
         log.debug(f"DrugDataSetVersion get_latest {res}")
         return res
-        return results.one_or_none()
 
     async def get_current_active(self) -> DrugDataSetVersion | None:
-        query = (
-            select(DrugDataSetVersion)
-            .where(
-                and_(
-                    DrugDataSetVersion.dataset_source_name
-                    == self._get_current_dataset_name(),
-                    DrugDataSetVersion.is_custom_drugs_collection == False,
-                )
+        """The finished and activated drug dataset version.
+
+        None until a version has been imported completely and activated. A version
+        that is queued, importing or failed is never returned, see
+        `current_active_dataset_version_conditions`.
+        """
+        results = await self.session.exec(
+            statement=select_current_active_dataset_version(
+                self._get_current_dataset_name()
             )
-            .order_by(desc(DrugDataSetVersion.current_active))
-            .order_by(desc(DrugDataSetVersion.dataset_version))
-            .limit(1)
         )
-        results = await self.session.exec(statement=query)
         res = results.one_or_none()
         log.debug(f"DrugDataSetVersion get_current_active {res}")
         return res
-        return results.one_or_none()
 
     async def get_custom(
         self,

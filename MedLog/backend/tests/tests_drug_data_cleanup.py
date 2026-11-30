@@ -16,24 +16,19 @@ These tests therefore assert on the child tables, and run the whole thing twice:
   enforced. This is the case that catches a wrong delete order (a child row still
   pointing at a `drug` row we are about to remove aborts the batch).
 
-They run against their own throwaway SQLite database rather than the session
-database, so they neither depend on nor disturb the live server the other tests
-share.
+They run against their own throwaway database (see `isolated_db.py`) rather than
+the session database, so they neither depend on nor disturb the live server the
+other tests share. On `--db=postgres` runs they also run against a scratch
+PostgreSQL database.
 """
 
 from typing import Dict, Tuple
 import asyncio
 import datetime
-import os
 import uuid
 
 import pytest
-from sqlalchemy import event
-from sqlalchemy.ext.asyncio import create_async_engine
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import NullPool
-from sqlmodel import SQLModel, create_engine, func, select
-from sqlmodel.ext.asyncio.session import AsyncSession
+from sqlmodel import func, select
 
 from medlogserver.model.__tables__ import all_tables  # noqa: F401  (registers metadata)
 from medlogserver.db.drug_data.drug_search import GenericSQLDrugSearchCache
@@ -46,6 +41,9 @@ from medlogserver.model.drug_data.drug_attr import (
 )
 from medlogserver.model.drug_data.drug_code import DrugCode
 from medlogserver.model.intake import Intake
+
+# the shared throwaway database fixture
+from isolated_db import isolated_db  # noqa: F401
 
 IMPORTER = "mmi"
 CODE_SYSTEM = "PZN"
@@ -66,53 +64,6 @@ CHILD_MODELS = {
     "code": (DrugCode, DrugCode.drug_id),
     "search_cache": (GenericSQLDrugSearchCache, GenericSQLDrugSearchCache.id),
 }
-
-
-@pytest.fixture(params=[False, True], ids=["fk_off", "fk_on"])
-def isolated_db(request, tmp_path, monkeypatch):
-    """An empty MedLog schema in a throwaway SQLite file, wired into the db layer.
-
-    `medlogserver.db._session` caches its engine in module globals, so pointing the
-    cleanup at another database means replacing those. monkeypatch restores them
-    when the test ends.
-    """
-    enforce_foreign_keys = request.param
-    db_file = tmp_path / "cleanup_test.sqlite"
-
-    SQLModel.metadata.create_all(create_engine(f"sqlite:///{db_file}"))
-
-    engine = create_async_engine(
-        f"sqlite+aiosqlite:///{db_file}",
-        future=True,
-        # every test drives its own asyncio.run(), so pooled connections must not
-        # outlive the loop that opened them
-        poolclass=NullPool,
-    )
-    if enforce_foreign_keys:
-
-        @event.listens_for(engine.sync_engine, "connect")
-        def _enable_foreign_keys(dbapi_connection, connection_record):
-            cursor = dbapi_connection.cursor()
-            cursor.execute("PRAGMA foreign_keys=ON")
-            cursor.close()
-
-    from medlogserver.db import _session
-
-    monkeypatch.setattr(_session, "_db_engine", engine)
-    monkeypatch.setattr(
-        _session,
-        "_async_session_factory",
-        sessionmaker(engine, class_=AsyncSession, expire_on_commit=False, autoflush=False),
-    )
-    # _get_engine()/_get_session_factory() rebuild their globals whenever
-    # _engine_pid does not match the current process. Pinning it to this process
-    # is what keeps them from throwing our objects away and reconnecting to the
-    # session database named in the config.
-    monkeypatch.setattr(_session, "_engine_pid", os.getpid())
-
-    yield engine
-
-    asyncio.run(engine.dispose())
 
 
 def _drug_dataset(version: str, current_active: bool) -> DrugDataSetVersion:

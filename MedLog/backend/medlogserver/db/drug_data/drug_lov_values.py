@@ -16,7 +16,6 @@ from sqlmodel import (
     col,
     or_,
     and_,
-    desc,
 )
 from sqlmodel.sql import expression as sqlEpression
 import uuid
@@ -36,7 +35,10 @@ from medlogserver.model.drug_data.drug_attr_field_definition import (
 from medlogserver.db._base_crud import create_crud_base
 from medlogserver.db.interview import Interview
 from medlogserver.api.paginator import QueryParamsInterface
-from medlogserver.model.drug_data.drug_dataset_version import DrugDataSetVersion
+from medlogserver.model.drug_data.drug_dataset_version import (
+    DrugDataSetVersion,
+    current_active_dataset_version_id_subquery,
+)
 from medlogserver.db.drug_data.importers import DRUG_IMPORTERS
 
 log = get_logger()
@@ -58,15 +60,8 @@ class DrugAttrFieldLovItemCRUD(
         drug_importer = drug_importer_class()
         # todo: this probably can be optimized...
 
-        sub_query = (
-            select(DrugDataSetVersion.id)
-            .where(DrugDataSetVersion.dataset_source_name == drug_importer.dataset_name)
-            .where(DrugDataSetVersion.is_custom_drugs_collection.is_(False))
-            .order_by(desc(DrugDataSetVersion.current_active))
-            .order_by(desc(DrugDataSetVersion.dataset_version))
-            .limit(1)
-            .scalar_subquery()
-        )
+        # only the finished, activated dataset: never the one an import is writing to
+        sub_query = current_active_dataset_version_id_subquery(drug_importer.dataset_name)
         query = query.where(
             DrugAttrFieldLovItem.drug_dataset_version_fk == sub_query,
         )

@@ -194,6 +194,8 @@ Full documentation: [PERMISSIONS.md](docs/PERMISSIONS.md)
 
 MedLog requires a drug database to power the medication search. The database is pluggable via the `DRUG_IMPORTER_PLUGIN` setting.
 
+New releases of the drug data are imported by the background worker, automatically or when an administrator starts the update. Until an import has finished, the search keeps using the previous complete release. Failed or interrupted imports are cleaned up and tried again.
+
 Full documentation: [Drug Database](drug-database.md)
 
 ---
@@ -234,7 +236,9 @@ A background worker process runs alongside the web server and handles:
 - Running export jobs
 - Cleaning up expired API tokens, stale logins and old job records
 
-By default the worker runs in a second OS process spawned automatically. For containerised deployments with multiple replicas it can be separated: set `BACKGROUND_WORKER_START_IN_EXTRA_PROCESS=false` on the web server instances and run a dedicated worker container with `python main.py --run_worker_only`.
+By default the web server starts the worker in a second OS process, after the database migrations and before it serves requests, and stops it when it shuts down. For containerised deployments with multiple replicas it can be separated: set `BACKGROUND_WORKER_START_IN_EXTRA_PROCESS=false` on the web server instances and run a dedicated worker container with `python main.py --run_worker_only`.
+
+Exactly one background worker may run per MedLog instance. When the worker starts, it treats a drug data import that is still marked as running as interrupted: it marks the import as failed, removes its partial drug data and imports the release again (up to `DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS` times). A second worker would do this to an import that is in fact still running.
 
 ---
 

@@ -76,9 +76,9 @@ class DrugSearch:
                     "Could not find a valid drug search engine configuration. Search will not work."
                 )
 
-            search_engine = search_engine_class(
-                await self.get_current_dataset_version()
-            )
+            # The engine looks up the active drug dataset version itself. Its
+            # constructor takes an engine config, not a dataset version.
+            search_engine = search_engine_class()
             index_ready = await search_engine.index_ready()
             if index_ready:
                 self.search_engine = search_engine
@@ -100,19 +100,6 @@ class DrugSearch:
         except Exception as e:
             log.debug(f"Drug search healthcheck was negative with error: {e}")
             return False
-
-    async def get_current_dataset_version(
-        self,
-    ) -> DrugDataSetVersion:
-        if self._current_dataset_version is None:
-            async with DrugDataSetVersionCRUD.crud_context(
-                self.session
-            ) as dataset_version_crud:
-                dataset_version_crud: DrugDataSetVersionCRUD = dataset_version_crud
-                self._current_dataset_version = (
-                    await dataset_version_crud.get_current_active()
-                )
-        return self._current_dataset_version
 
     async def search(
         self,

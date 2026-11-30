@@ -37,7 +37,8 @@ from medlogserver.model.drug_data import (
     DrugAttrFieldDefinition,
     DrugData,
 )
-from medlogserver.db.drug_data.drug_search import SEARCH_ENGINES
+# also registers the search index tables for create_all() below
+from medlogserver.db.drug_data.drug_search import SEARCH_ENGINES  # noqa: F401
 from medlogserver.db.worker_job import WorkerJob, WorkerJobCRUD, WorkerJobCreate
 from medlogserver.db.drug_data.drug_dataset_version import DrugDataSetVersionCRUD
 from medlogserver.log import get_logger
@@ -127,35 +128,6 @@ async def create_admin_if_not_exists():
                 await user_auth_crud.create(admin_user_auth)
 
 
-async def reset_stuck_drugsearchindex_build_ups():
-    # reset drug_search_generic_sql_state.index_build_up_in_process on DZDMedLog boot if we are stuck from a recent crash or ungraceful shutdown
-    # see https://github.com/DZD-eV-Diabetes-Research/DZDMedLog/issues/83
-
-    from medlogserver.db.drug_data.drug_search._base import MedLogDrugSearchEngineBase
-    from medlogserver.db.drug_data.drug_search.search_module_generic_sql import (
-        GenericSQLDrugSearchEngine,
-    )
-
-    log.info("Build drug search index if needed...")
-    search_engine_class: Type[MedLogDrugSearchEngineBase] = SEARCH_ENGINES[
-        config.DRUG_SEARCHENGINE_CLASS
-    ]
-    search_engine = search_engine_class()
-
-    if search_engine_class == GenericSQLDrugSearchEngine:
-        search_engine: GenericSQLDrugSearchEngine = search_engine
-        state = await search_engine._get_state()
-        if state.index_build_up_in_process:
-            # we were in a "just running" state on exit.
-            # We assume the index is an undefinable state.
-            # lets reset it and force a rebuild.
-            state.index_build_up_in_process = False
-            state.last_index_build_based_on_drug_datasetversion_id = None
-            await search_engine._save_state(state)
-
-    return
-
-
 async def ensure_drug_importer_not_switched():
     # Switching the drug importer on a database that already holds data of another
     # importer is not supported. The definition tables (and the code system ids, which
@@ -209,6 +181,7 @@ async def sync_drug_field_definitions():
 async def create_inital_drug_data_loader_job():
     from medlogserver.worker.tasks import Tasks
     from medlogserver.worker.tasks.drug_data_load import TaskDrugDataLoading
+    from medlogserver.model.worker_job import WorkerJobState
     from medlogserver.db.drug_data.drug_update_handler.drug_updater_handler import (
         DrugUpdateHandler,
     )
@@ -225,22 +198,60 @@ async def create_inital_drug_data_loader_job():
                     session
                 ) as drug_dataset_version_crud,
             ):
-                drug_update_handler = DrugUpdateHandler()
-                drug_db_status = await drug_update_handler.get_drug_update_status(
-                    drug_dataset_version_crud, worker_job_crud
-                )
-                if drug_db_status.current_drug_data_version is None:
-                    log.debug("Create inital Drug Update Job")
-                    await drug_update_handler.trigger_drug_update_active(
+                # Check the database first: with drug data in place the web server
+                # does not contact the update source at all.
+                if await drug_dataset_version_crud.get_current_active() is not None:
+                    log.debug(
+                        "Drug data is in place. No initial drug data download needed."
+                    )
+                    return
+                log.debug("Create inital Drug Update Job")
+                try:
+                    await DrugUpdateHandler().trigger_drug_update_active(
                         drug_dataset_version_crud=drug_dataset_version_crud,
                         worker_job_crud=worker_job_crud,
                         extra_job_tags=["init-job", "drug-loading"],
                     )
+                except Exception:
+                    # An unreachable update source is no reason to keep the server
+                    # down. The automatic update of the worker, or a manual update by
+                    # an administrator, checks again.
+                    log.exception(
+                        "Could not check the drug data update source for an initial "
+                        "drug dataset. MedLog starts without drug data."
+                    )
 
     else:
+        # Import the dataset in DRUG_TABLE_PROVISIONING_SOURCE_DIR. The loader only
+        # does that while there is no dataset version yet. Once there is one, a load
+        # job would import nothing: the worker start already repairs interrupted
+        # imports and rebuilds an outdated search index.
         async with get_async_session_context() as session:
-            async with WorkerJobCRUD.crud_context(session) as worker_job_crud:
+            async with (
+                WorkerJobCRUD.crud_context(session) as worker_job_crud,
+                DrugDataSetVersionCRUD.crud_context(
+                    session
+                ) as drug_dataset_version_crud,
+            ):
                 worker_job_crud: WorkerJobCRUD = worker_job_crud
+                if await drug_dataset_version_crud.count() > 0:
+                    log.debug(
+                        "Drug dataset versions exist. No initial drug data load job needed."
+                    )
+                    return
+                queued_load_jobs = [
+                    job
+                    for job in await worker_job_crud.list(
+                        filter_task=Tasks.DRUG_DATA_LOAD,
+                        filter_job_state=WorkerJobState.QUEUED,
+                    )
+                    if not (job.task_params or {}).get("index_only")
+                ]
+                if queued_load_jobs:
+                    log.debug(
+                        "A drug data load job is already queued. No second initial job."
+                    )
+                    return
                 job_id = uuid.uuid4()
                 system_job = WorkerJobCreate(
                     id=job_id,
@@ -287,6 +298,5 @@ async def init_db():
         await ensure_drug_importer_not_switched()
         await sync_drug_field_definitions()
         await create_inital_drug_data_loader_job()
-        await reset_stuck_drugsearchindex_build_ups()
         await provision_base_data()
         await queue_export_schema_build_if_missing()

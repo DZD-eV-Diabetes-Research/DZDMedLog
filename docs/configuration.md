@@ -1362,7 +1362,7 @@ DRUG_IMPORTER_PLUGIN: MMIPharmindex1_32
 
 ## `DRUG_IMPORTER_AUTO_UPDATE_DRUG_DB`
 
-If True and the selected DRUG_IMPORTER_PLUGIN supports it, the drug database is updated automatically in the background when a newer version is detected on the remote source. If False, updates must be triggered manually via the REST API or web client.
+If True and the selected DRUG_IMPORTER_PLUGIN supports it, the drug database is updated automatically in the background when a newer version is detected on the remote source. The background worker checks for a new version at its start and then every 24 hours, or, when DRUG_DATA_IMPORT_ALLOWED_HOURS is set, only at the start of each of those hours. If False, updates must be triggered manually via the REST API or web client.
 
 | Property | Value |
 |---|---|
@@ -1512,7 +1512,7 @@ FTP password to authenticate against the MMI Pharmindex FTP server. Only require
 
 ## `DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR`
 
-Local directory where downloaded drug data archives are stored before and during import. The directory must be writable by the MedLog process. Use a persistent path (not /tmp) to avoid re-downloading data on every restart.
+Local directory where downloaded drug data archives are stored before and during import. The directory must be writable by the MedLog process. Use a persistent path (not /tmp) to avoid re-downloading data on every restart. MedLog deletes old downloaded releases in this directory (see DRUG_IMPORTER_KEEP_DOWNLOADED_DATASETS), so every MedLog instance needs a directory of its own.
 
 | Property | Value |
 |---|---|
@@ -1537,6 +1537,34 @@ DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR: /var/lib/medlog/drugdata
 
 ---
 
+## `DRUG_IMPORTER_KEEP_DOWNLOADED_DATASETS`
+
+Number of downloaded drug data releases (the archive and its unpacked directory) kept in DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR. Before and after each download and after each successful import, MedLog deletes older releases and keeps the newest ones. Releases that wait for their import, are being imported or wait for a retry of a failed import are never deleted, and neither are DRUG_TABLE_PROVISIONING_SOURCE_DIR and files in the directory that MedLog did not download. Set to null to keep all downloads.
+
+| Property | Value |
+|---|---|
+| Type | int |
+| Required | No |
+| Default | `2` |
+| Constraints | Ge(ge=0) |
+| Environment variable | `DRUG_IMPORTER_KEEP_DOWNLOADED_DATASETS` |
+
+**Examples:**
+
+*Example 1:*
+
+```yaml
+DRUG_IMPORTER_KEEP_DOWNLOADED_DATASETS: 2
+```
+
+*Example 2:*
+
+```yaml
+DRUG_IMPORTER_KEEP_DOWNLOADED_DATASETS: 3
+```
+
+---
+
 ## `DRUG_SEARCHENGINE_CLASS`
 
 Selects the search engine backend used to answer drug search requests. Currently only 'GenericSQLDrugSearch' is available, which uses SQL-based full-text search. This field exists as an extension point for future alternative search backends.
@@ -1553,7 +1581,7 @@ Selects the search engine backend used to answer drug search requests. Currently
 
 ## `DRUG_TABLE_PROVISIONING_SOURCE_DIR`
 
-Path to a directory containing a pre-built drug dataset in the expected import format. If MedLog starts with an empty drug database, it will automatically import from this directory. Useful for offline deployments or pre-seeding a fresh database without a remote FTP source.
+Path to a directory containing a pre-built drug dataset in the expected import format. If MedLog starts with an empty drug database, it will automatically import from this directory. Useful for offline deployments or pre-seeding a fresh database without a remote FTP source. An empty value means no directory: MedLog then gets its first dataset from the update source of DRUG_IMPORTER_PLUGIN.
 
 | Property | Value |
 |---|---|
@@ -1607,7 +1635,7 @@ DRUG_DATA_IMPORT_MAX_ROWS: 50000
 
 ## `DRUG_DATA_IMPORT_ALLOWED_HOURS`
 
-Restrict drug data imports to specific hours of the day (UTC, 0-23). Useful when multiple instances share a VM and you want to avoid simultaneous memory-intensive imports. E.g. [2, 3, 4, 5] allows imports only between 02:00 and 06:00 UTC. Null/unset means imports can start at any time.
+Hours of the day (UTC, 0 to 23) in which the automatic drug data update may run: the check for a new release, its download and its import. When set, the background worker no longer checks at its start but at the start of each listed hour, and an import that is still waiting only starts within these hours. This keeps long, memory intensive imports out of working hours and lets instances that share a VM use different windows. E.g. [2, 3, 4, 5] allows updates between 02:00 and 06:00 UTC, and [22, 23, 0, 1] is a window across midnight. The hours are UTC all year, so in local time the window moves by one hour with daylight saving time (02:00 UTC is 03:00 in Germany in winter and 04:00 in summer). List at least two hours, so that the download and the import fit into one window. Updates started by an administrator (PUT /drug/db/update), the first import of an instance without drug data and a rebuild of the drug search index start right away. Null/unset: the background worker checks at its start and then every 24 hours, and imports start at any time. An empty list or hours outside 0 to 23 stop MedLog at its start.
 
 | Property | Value |
 |---|---|
@@ -1632,9 +1660,38 @@ DRUG_DATA_IMPORT_ALLOWED_HOURS:
 
 ```yaml
 DRUG_DATA_IMPORT_ALLOWED_HOURS:
+- 22
+- 23
 - 0
 - 1
-- 2
+```
+
+---
+
+## `DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS`
+
+How often MedLog tries to import the same drug data release. An import that fails or is interrupted (for example by a restart of the background worker) is cleaned up and tried again at the next start of the background worker or the next automatic update run, until this number of attempts is reached. After that the release is skipped until a newer release is published or an administrator starts the update by hand.
+
+| Property | Value |
+|---|---|
+| Type | int |
+| Required | No |
+| Default | `3` |
+| Constraints | Ge(ge=1) |
+| Environment variable | `DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS` |
+
+**Examples:**
+
+*Example 1:*
+
+```yaml
+DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS: 3
+```
+
+*Example 2:*
+
+```yaml
+DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS: 5
 ```
 
 ---

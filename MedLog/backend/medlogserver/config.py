@@ -7,6 +7,7 @@ from pydantic_settings import (
     SettingsError,
 )
 import os
+import datetime
 from pydantic import (
     Field,
     PrivateAttr,
@@ -926,6 +927,8 @@ class Config(BaseSettings):
         description=(
             "If True and the selected DRUG_IMPORTER_PLUGIN supports it, the drug database is updated "
             "automatically in the background when a newer version is detected on the remote source. "
+            "The background worker checks for a new version at its start and then every 24 hours, or, when "
+            "DRUG_DATA_IMPORT_ALLOWED_HOURS is set, only at the start of each of those hours. "
             "If False, updates must be triggered manually via the REST API or web client."
         ),
     )
@@ -994,9 +997,24 @@ class Config(BaseSettings):
         description=(
             "Local directory where downloaded drug data archives are stored before and during import. "
             "The directory must be writable by the MedLog process. "
-            "Use a persistent path (not /tmp) to avoid re-downloading data on every restart."
+            "Use a persistent path (not /tmp) to avoid re-downloading data on every restart. "
+            "MedLog deletes old downloaded releases in this directory (see DRUG_IMPORTER_KEEP_DOWNLOADED_DATASETS), "
+            "so every MedLog instance needs a directory of its own."
         ),
         examples=["/tmp/medlog_drugdata", "/var/lib/medlog/drugdata"],
+    )
+    DRUG_IMPORTER_KEEP_DOWNLOADED_DATASETS: Optional[int] = Field(
+        default=2,
+        ge=0,
+        description=(
+            "Number of downloaded drug data releases (the archive and its unpacked directory) kept in "
+            "DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR. Before and after each download and after each successful "
+            "import, MedLog deletes older releases and keeps the newest ones. Releases that wait for their import, "
+            "are being imported or wait for a retry of a failed import are never deleted, and neither are "
+            "DRUG_TABLE_PROVISIONING_SOURCE_DIR and files in the directory that MedLog did not download. "
+            "Set to null to keep all downloads."
+        ),
+        examples=[2, 3],
     )
 
     DRUG_SEARCHENGINE_CLASS: Literal["GenericSQLDrugSearch"] = Field(
@@ -1011,7 +1029,9 @@ class Config(BaseSettings):
         description=(
             "Path to a directory containing a pre-built drug dataset in the expected import format. "
             "If MedLog starts with an empty drug database, it will automatically import from this directory. "
-            "Useful for offline deployments or pre-seeding a fresh database without a remote FTP source."
+            "Useful for offline deployments or pre-seeding a fresh database without a remote FTP source. "
+            "An empty value means no directory: MedLog then gets its first dataset from the update source of "
+            "DRUG_IMPORTER_PLUGIN."
         ),
         default=str(
             Path(
@@ -1032,13 +1052,34 @@ class Config(BaseSettings):
     )
     DRUG_DATA_IMPORT_ALLOWED_HOURS: Optional[List[int]] = Field(
         description=(
-            "Restrict drug data imports to specific hours of the day (UTC, 0-23). "
-            "Useful when multiple instances share a VM and you want to avoid simultaneous "
-            "memory-intensive imports. E.g. [2, 3, 4, 5] allows imports only between 02:00 and 06:00 UTC. "
-            "Null/unset means imports can start at any time."
+            "Hours of the day (UTC, 0 to 23) in which the automatic drug data update may run: the check for a "
+            "new release, its download and its import. When set, the background worker no longer checks at its "
+            "start but at the start of each listed hour, and an import that is still waiting only starts within "
+            "these hours. This keeps long, memory intensive imports out of working hours and lets instances that "
+            "share a VM use different windows. E.g. [2, 3, 4, 5] allows updates between 02:00 and 06:00 UTC, and "
+            "[22, 23, 0, 1] is a window across midnight. "
+            "The hours are UTC all year, so in local time the window moves by one hour with daylight saving "
+            "time (02:00 UTC is 03:00 in Germany in winter and 04:00 in summer). "
+            "List at least two hours, so that the download and the import fit into one window. "
+            "Updates started by an administrator (PUT /drug/db/update), the first import of an instance "
+            "without drug data and a rebuild of the drug search index start right away. "
+            "Null/unset: the background worker checks at its start and then every 24 hours, and imports start "
+            "at any time. An empty list or hours outside 0 to 23 stop MedLog at its start."
         ),
         default=None,
-        examples=[[2, 3, 4, 5], [0, 1, 2]],
+        examples=[[2, 3, 4, 5], [22, 23, 0, 1]],
+    )
+    DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS: int = Field(
+        default=3,
+        ge=1,
+        description=(
+            "How often MedLog tries to import the same drug data release. An import that fails or is "
+            "interrupted (for example by a restart of the background worker) is cleaned up and tried again "
+            "at the next start of the background worker or the next automatic update run, until this number "
+            "of attempts is reached. After that the release is skipped until a newer release is published "
+            "or an administrator starts the update by hand."
+        ),
+        examples=[3, 5],
     )
 
     EXPORT_CACHE_DIR: str = Field(
@@ -1063,6 +1104,66 @@ class Config(BaseSettings):
         ),
         examples=[["on-site visit", "remote interview"]],
     )
+
+    @field_validator("DRUG_DATA_IMPORT_ALLOWED_HOURS")
+    @classmethod
+    def validate_drug_data_import_allowed_hours(
+        cls, value: Optional[List[int]]
+    ) -> Optional[List[int]]:
+        if value is None:
+            return None
+        if not value:
+            raise ValueError(
+                "DRUG_DATA_IMPORT_ALLOWED_HOURS must not be an empty list, which would never allow an update. "
+                "Leave it unset to allow drug data updates at any hour, or list the allowed hours (UTC), "
+                "e.g. [2, 3, 4, 5]."
+            )
+        invalid = [hour for hour in value if not 0 <= hour <= 23]
+        if invalid:
+            raise ValueError(
+                f"DRUG_DATA_IMPORT_ALLOWED_HOURS must only contain hours from 0 to 23 (UTC), got {invalid}. "
+                "Midnight is 0, e.g. [22, 23, 0, 1] for a window from 22:00 to 02:00 UTC."
+            )
+        return sorted(set(value))
+
+    def drug_data_import_allowed_at(
+        self, moment: Optional[datetime.datetime] = None
+    ) -> bool:
+        """True if DRUG_DATA_IMPORT_ALLOWED_HOURS allows a drug data update at `moment`.
+
+        `moment` defaults to now. A naive datetime is taken as UTC, an aware one is
+        converted to UTC. Always True when no hours are configured.
+        """
+        if self.DRUG_DATA_IMPORT_ALLOWED_HOURS is None:
+            return True
+        if moment is None:
+            moment = datetime.datetime.now(datetime.timezone.utc)
+        elif moment.tzinfo is None:
+            moment = moment.replace(tzinfo=datetime.timezone.utc)
+        return (
+            moment.astimezone(datetime.timezone.utc).hour
+            in self.DRUG_DATA_IMPORT_ALLOWED_HOURS
+        )
+
+    @field_validator("DRUG_TABLE_PROVISIONING_SOURCE_DIR", mode="before")
+    @classmethod
+    def empty_provisioning_source_dir_means_none(cls, value):
+        # An environment variable can not be unset to null, an empty one is the way
+        # to say "no directory". Treated as a path, "" is the working directory, and
+        # every start would queue a drug data load job for it.
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @field_validator("DRUG_IMPORTER_KEEP_DOWNLOADED_DATASETS", mode="before")
+    @classmethod
+    def parse_keep_downloaded_datasets_null(cls, value):
+        # An environment variable is a string, and pydantic-settings does not parse
+        # `null` for a plain optional number. Without this the documented value
+        # that keeps all downloads would stop MedLog at its start.
+        if isinstance(value, str) and value.strip().lower() in ("null", "none"):
+            return None
+        return value
 
     @field_validator("EVENT_TYPES")
     @classmethod
