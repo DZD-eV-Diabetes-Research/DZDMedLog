@@ -92,7 +92,7 @@ If an import fails, or is interrupted (for example because the worker or its con
 - The release is imported again at the next start of the worker or the next automatic update run, within `DRUG_DATA_IMPORT_ALLOWED_HOURS` if that is set. MedLog uses the downloaded files when they are still complete, and downloads the release again otherwise (this needs `DRUG_IMPORTER_AUTO_UPDATE_DRUG_DB=true`).
 - After `DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS` attempts (default: 3) MedLog gives up on the release. It is skipped until a newer release is published or an administrator starts the update by hand with `PUT /drug/db/update`, which ignores the limit. A downloaded archive that can not be unpacked (it is damaged on the server) counts as an attempt too, so a broken release is not downloaded again and again.
 
-The update status (`GET /drug/db/update`) shows the error of the last failed or interrupted import.
+The update status (`GET /drug/db/update`) shows the error of the last failed or interrupted import. It reports an update as running only while a release is downloaded or imported. A release that waits for `DRUG_DATA_IMPORT_ALLOWED_HOURS` does not count as running.
 
 > [!IMPORTANT]
 > Run exactly one background worker per MedLog instance. A second worker would treat an import that is still running as interrupted. See [Separate background worker](production.md#separate-background-worker-optional).

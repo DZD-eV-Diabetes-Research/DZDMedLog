@@ -1,4 +1,5 @@
 from typing import Dict, List, AsyncIterator, Literal, Optional, Self, Type
+from dataclasses import dataclass
 import datetime
 import uuid
 
@@ -24,6 +25,27 @@ from medlogserver.config import Config
 log = get_logger(modulename="DRUG_UPDATE_HANDLER")
 config = Config()
 DRUG_IMPORTER_CLASS = DRUG_IMPORTERS[config.DRUG_IMPORTER_PLUGIN]
+
+
+@dataclass
+class UpdateInProgress:
+    """A drug data update that is in progress, see `_get_update_in_progress()`."""
+
+    # the dataset version being updated to, None if not known
+    version: Optional[str]
+    # True while the release is downloaded, before its import
+    is_download: bool = False
+
+
+def _job_dataset_version(job: WorkerJob) -> Optional[str]:
+    """The dataset version a download job fetches, None if the job does not say."""
+    version = (job.task_params or {}).get("version")
+    if version:
+        return version
+    return next(
+        (tag.removeprefix("version:") for tag in job.tags if tag.startswith("version:")),
+        None,
+    )
 
 
 class DrugUpdateHandler:
@@ -237,6 +259,73 @@ class DrugUpdateHandler:
             + loading_jobs_failed
         )
 
+    async def _get_update_in_progress(
+        self,
+        drug_dataset_version_crud: DrugDataSetVersionCRUD,
+        worker_job_crud: WorkerJobCRUD,
+        current_drug_dataset: Optional[DrugDataSetVersion],
+        now: Optional[datetime.datetime] = None,
+    ) -> Optional[UpdateInProgress]:
+        """The drug data update that is in progress right now, None if there is none.
+
+        An update is in progress while
+        - a dataset version is being imported (import status `running`),
+        - a download job runs or is queued (the job runner never holds one back),
+        - a load job runs or is about to run (queued and not held back by
+          DRUG_DATA_IMPORT_ALLOWED_HOURS) and there is a queued dataset version
+          for it to import.
+
+        A load job that waits for the allowed hours, a search index rebuild and a
+        load job with nothing to import (for example the job that MedLog queues at
+        its start) are no update in progress.
+        """
+        from medlogserver.worker.tasks.run_ad_hoc_jobs import drug_data_load_must_wait
+
+        running_versions = await drug_dataset_version_crud.list(
+            filter_import_status="running", filter_is_custom_drug_collection=False
+        )
+        if running_versions:
+            return UpdateInProgress(
+                version=highest_version([v.dataset_version for v in running_versions])
+            )
+
+        for state in (WorkerJobState.RUNNING, WorkerJobState.QUEUED):
+            download_jobs = await worker_job_crud.list(
+                filter_task=Tasks.DRUG_DATA_UPDATE_DOWNLOAD, filter_job_state=state
+            )
+            if download_jobs:
+                return UpdateInProgress(
+                    version=_job_dataset_version(download_jobs[0]), is_download=True
+                )
+
+        queued_versions = [
+            v.dataset_version
+            for v in await drug_dataset_version_crud.list(
+                filter_import_status="queued", filter_is_custom_drug_collection=False
+            )
+            # The loader skips a queued version that is not newer than the active one.
+            if current_drug_dataset is None
+            or is_version_higher(v.dataset_version, current_drug_dataset.dataset_version)
+        ]
+        if not queued_versions:
+            return None
+        if now is None:
+            now = datetime.datetime.now(tz=datetime.UTC)
+        has_active_dataset = current_drug_dataset is not None
+        for state in (WorkerJobState.RUNNING, WorkerJobState.QUEUED):
+            for job in await worker_job_crud.list(
+                filter_task=Tasks.DRUG_DATA_LOAD, filter_job_state=state
+            ):
+                if (job.task_params or {}).get("index_only"):
+                    continue
+                if state == WorkerJobState.QUEUED and drug_data_load_must_wait(
+                    job, config, now, has_active_dataset
+                ):
+                    continue
+                # The loader imports the highest queued version first.
+                return UpdateInProgress(version=highest_version(queued_versions))
+        return None
+
     async def _get_failed_import_error(
         self, current_drug_dataset: Optional[DrugDataSetVersion]
     ) -> str | None:
@@ -300,11 +389,18 @@ class DrugUpdateHandler:
 
         # generate DrugUpdaterStatus
 
-        active_loading_jobs: List[WorkerJob] = await self._get_drug_loading_worker_jobs(
+        update_running_version: str | None = None
+        update_in_progress = await self._get_update_in_progress(
+            drug_dataset_version_crud,
             worker_job_crud,
-            filter_drug_dataset_version_str=available_update_version,
-            filter_failed_jobs=False,
+            current_drug_dataset=current_drug_dataset,
         )
+        update_running = update_in_progress is not None
+        if update_in_progress is not None:
+            update_running_version = update_in_progress.version
+            if update_running_version is None and update_in_progress.is_download:
+                # A download job without a release fetches the available update.
+                update_running_version = available_update_version
         failed_loading_jobs: List[WorkerJob] = await self._get_drug_loading_worker_jobs(
             worker_job_crud,
             filter_drug_dataset_version_str=available_update_version,
@@ -317,29 +413,25 @@ class DrugUpdateHandler:
             last_error = await self._get_failed_import_error(current_drug_dataset)
 
         log.debug(
-            f"\n\n_get_drug_update_status active_loading_jobs {active_loading_jobs}\navailable_update_version: {available_update_version}\n"
-        )
-        log.debug(
-            f"\n\n_get_drug_update_status active_loading_jobs {active_loading_jobs}\navailable_update_version: {available_update_version}\n"
+            f"_get_drug_update_status update_in_progress: {update_in_progress}, "
+            f"available_update_version: {available_update_version}"
         )
 
-        update_running = True if active_loading_jobs else False
-
-        if active_loading_jobs and available_update_version:
-            version_tag = next(
-                (t for t in active_loading_jobs[0].tags if t.startswith("version:")),
-                None,
-            )
-            if version_tag and available_update_version in version_tag:
-                # if the update is allready running we wont show it as available to prevent multiple start up tries of the update
-                available_update_version = None
+        if (
+            update_running
+            and available_update_version
+            and update_running_version == available_update_version
+        ):
+            # Do not offer the release that is being updated to, so it is not
+            # started a second time.
+            available_update_version = None
         update_available = True if available_update_version else False
 
         return DrugUpdaterStatus(
             update_available=update_available,
             update_available_version=available_update_version,
             update_running=update_running,
-            update_running_version=available_update_version if update_running else None,
+            update_running_version=update_running_version if update_running else None,
             last_update_run_datetime_utc=latest_drug_dataset.import_end_datetime_utc
             if latest_drug_dataset
             else None,
