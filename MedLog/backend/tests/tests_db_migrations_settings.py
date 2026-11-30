@@ -18,6 +18,12 @@ REAL_SESSION_SECRET = "configured_session_secret_" + "x" * 64
 REAL_ADMIN_PW = "configured-admin-password"
 
 
+def _config_without_dotenv() -> Config:
+    # A local .env file (e.g. a developer's medlogserver/.env) takes precedence over
+    # secret files and must not decide what these tests see.
+    return Config(_env_file=None)
+
+
 @pytest.fixture
 def migration_db(tmp_path, monkeypatch):
     db_file = tmp_path / "migrations.sqlite"
@@ -34,7 +40,7 @@ def test_migrations_keep_configured_settings(migration_db, monkeypatch):
     assert migration_db.exists()
     assert os.environ["SERVER_SESSION_SECRET"] == REAL_SESSION_SECRET
     assert os.environ["ADMIN_USER_PW"] == REAL_ADMIN_PW
-    config = Config()
+    config = _config_without_dotenv()
     assert config.SERVER_SESSION_SECRET.get_secret_value() == REAL_SESSION_SECRET
     assert config.ADMIN_USER_PW.get_secret_value() == REAL_ADMIN_PW
 
@@ -56,6 +62,6 @@ def test_migrations_keep_settings_from_secret_files(
 
     assert "SERVER_SESSION_SECRET" not in os.environ
     assert "ADMIN_USER_PW" not in os.environ
-    config = Config()
+    config = _config_without_dotenv()
     assert config.SERVER_SESSION_SECRET.get_secret_value() == REAL_SESSION_SECRET
     assert config.ADMIN_USER_PW.get_secret_value() == REAL_ADMIN_PW
