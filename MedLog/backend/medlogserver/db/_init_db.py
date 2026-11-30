@@ -198,16 +198,27 @@ async def create_inital_drug_data_loader_job():
                     session
                 ) as drug_dataset_version_crud,
             ):
-                drug_update_handler = DrugUpdateHandler()
-                drug_db_status = await drug_update_handler.get_drug_update_status(
-                    drug_dataset_version_crud, worker_job_crud
-                )
-                if drug_db_status.current_drug_data_version is None:
-                    log.debug("Create inital Drug Update Job")
-                    await drug_update_handler.trigger_drug_update_active(
+                # Check the database first: with drug data in place the web server
+                # does not contact the update source at all.
+                if await drug_dataset_version_crud.get_current_active() is not None:
+                    log.debug(
+                        "Drug data is in place. No initial drug data download needed."
+                    )
+                    return
+                log.debug("Create inital Drug Update Job")
+                try:
+                    await DrugUpdateHandler().trigger_drug_update_active(
                         drug_dataset_version_crud=drug_dataset_version_crud,
                         worker_job_crud=worker_job_crud,
                         extra_job_tags=["init-job", "drug-loading"],
+                    )
+                except Exception:
+                    # An unreachable update source is no reason to keep the server
+                    # down. The automatic update of the worker, or a manual update by
+                    # an administrator, checks again.
+                    log.exception(
+                        "Could not check the drug data update source for an initial "
+                        "drug dataset. MedLog starts without drug data."
                     )
 
     else:

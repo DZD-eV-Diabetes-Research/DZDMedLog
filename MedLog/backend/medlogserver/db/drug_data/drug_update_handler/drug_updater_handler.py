@@ -326,6 +326,47 @@ class DrugUpdateHandler:
                 return UpdateInProgress(version=highest_version(queued_versions))
         return None
 
+    async def _is_download_active(
+        self, worker_job_crud: WorkerJobCRUD, version: str
+    ) -> bool:
+        """True if a queued or running download job fetches `version`.
+
+        A download job that does not name its release fetches the available update,
+        so it counts for every version.
+        """
+        for state in (WorkerJobState.RUNNING, WorkerJobState.QUEUED):
+            for job in await worker_job_crud.list(
+                filter_task=Tasks.DRUG_DATA_UPDATE_DOWNLOAD, filter_job_state=state
+            ):
+                if _job_dataset_version(job) in (None, version):
+                    return True
+        return False
+
+    async def _get_last_finished_dataset(
+        self, drug_dataset_version_crud: DrugDataSetVersionCRUD
+    ) -> Optional[DrugDataSetVersion]:
+        """The newest dataset version whose import has ended, None if there is none.
+
+        A version that is queued or being imported has no end time yet. It must not
+        hide when the previous update ended.
+        """
+        finished = [
+            row
+            for row in await drug_dataset_version_crud.list(
+                filter_is_custom_drug_collection=False
+            )
+            if row.import_end_datetime_utc is not None
+        ]
+        if not finished:
+            return None
+        newest_version = highest_version([row.dataset_version for row in finished])
+        # A release can have several rows (failed attempts and the one that worked).
+        # SQLite returns naive, PostgreSQL aware timestamps, all of them UTC.
+        return max(
+            (row for row in finished if row.dataset_version == newest_version),
+            key=lambda row: row.import_end_datetime_utc.replace(tzinfo=None),
+        )
+
     async def _get_failed_import_error(
         self, current_drug_dataset: Optional[DrugDataSetVersion]
     ) -> str | None:
@@ -372,7 +413,9 @@ class DrugUpdateHandler:
     ) -> DrugUpdaterStatus:
         # Obtain System Data
         current_drug_dataset = await drug_dataset_version_crud.get_current_active()
-        latest_drug_dataset = await drug_dataset_version_crud.get_latest()
+        last_finished_drug_dataset = await self._get_last_finished_dataset(
+            drug_dataset_version_crud
+        )
 
         # The status (GET) keeps the attempt limit, otherwise a release that keeps
         # failing would show as an available update for good.
@@ -417,13 +460,13 @@ class DrugUpdateHandler:
             f"available_update_version: {available_update_version}"
         )
 
-        if (
-            update_running
-            and available_update_version
-            and update_running_version == available_update_version
+        if available_update_version and (
+            (update_running and update_running_version == available_update_version)
+            or await self._is_download_active(worker_job_crud, available_update_version)
         ):
-            # Do not offer the release that is being updated to, so it is not
-            # started a second time.
+            # Do not offer the release that is being updated to or downloaded, so it
+            # is not started a second time. The reported update can be the import
+            # of an older release while a download of this one waits in the queue.
             available_update_version = None
         update_available = True if available_update_version else False
 
@@ -432,8 +475,8 @@ class DrugUpdateHandler:
             update_available_version=available_update_version,
             update_running=update_running,
             update_running_version=update_running_version if update_running else None,
-            last_update_run_datetime_utc=latest_drug_dataset.import_end_datetime_utc
-            if latest_drug_dataset
+            last_update_run_datetime_utc=last_finished_drug_dataset.import_end_datetime_utc
+            if last_finished_drug_dataset
             else None,
             last_update_run_error=last_error,
             current_drug_data_version=current_drug_dataset.dataset_version

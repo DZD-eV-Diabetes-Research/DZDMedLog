@@ -45,6 +45,8 @@ SOURCE_NAME = IMPORTER_CLASS().dataset_name
 ACTIVE = "20261201"
 NEXT = "20270101"
 OLDER = "20250101"
+# a release between the active one and NEXT
+BETWEEN = "20261215"
 
 
 #####
@@ -151,6 +153,22 @@ async def _status():
         ):
             return await drug_updater_handler.DrugUpdateHandler().get_drug_update_status(
                 version_crud, job_crud
+            )
+
+
+async def _trigger_update():
+    """What the automatic update of the worker does at an allowed hour."""
+    from medlogserver.db._session import get_async_session_context
+    from medlogserver.db.drug_data.drug_dataset_version import DrugDataSetVersionCRUD
+    from medlogserver.db.worker_job import WorkerJobCRUD
+
+    async with get_async_session_context() as session:
+        async with (
+            DrugDataSetVersionCRUD.crud_context(session) as version_crud,
+            WorkerJobCRUD.crud_context(session) as job_crud,
+        ):
+            return await drug_updater_handler.DrugUpdateHandler().trigger_drug_update_active(
+                drug_dataset_version_crud=version_crud, worker_job_crud=job_crud
             )
 
 
@@ -277,12 +295,12 @@ def test_queued_version_that_waits_for_the_allowed_hours_is_no_running_update(
     isolated_db, monkeypatch, no_remote_update
 ):
     _set_allowed_hours(monkeypatch, _hours_without_now())
+    active_end = datetime.datetime(2026, 12, 1, 2, 30)
 
     async def scenario():
-        await _add(
-            _version(ACTIVE, "done", current_active=True),
-            _version(NEXT, "queued"),
-        )
+        active = _version(ACTIVE, "done", current_active=True)
+        active.import_end_datetime_utc = active_end
+        await _add(active, _version(NEXT, "queued"))
         await _add_job(
             Tasks.DRUG_DATA_LOAD,
             WorkerJobState.QUEUED,
@@ -290,6 +308,43 @@ def test_queued_version_that_waits_for_the_allowed_hours_is_no_running_update(
         )
         status = await _status()
         assert status.update_running is False
+        # the footer shows the active version and when its update ended, the
+        # queued version has no end time yet
+        assert status.current_drug_data_version == ACTIVE
+        assert status.last_update_run_datetime_utc is not None
+        assert status.last_update_run_datetime_utc.replace(tzinfo=None) == active_end
+
+    asyncio.run(scenario())
+
+
+def test_last_update_end_is_the_newest_finished_version(
+    isolated_db, monkeypatch, no_remote_update
+):
+    """Of several rows of the newest finished release, the one that ended last counts."""
+    failed_end = datetime.datetime(2027, 1, 2, 1, 0)
+    done_end = datetime.datetime(2027, 1, 2, 3, 0)
+
+    async def scenario():
+        older = _version(ACTIVE, "done", current_active=False)
+        older.import_end_datetime_utc = datetime.datetime(2026, 12, 1, 2, 0)
+        failed = _version(NEXT, "failed")
+        failed.import_end_datetime_utc = failed_end
+        done = _version(NEXT, "done", current_active=True)
+        done.import_end_datetime_utc = done_end
+        await _add(older, failed, done)
+        status = await _status()
+        assert status.current_drug_data_version == NEXT
+        assert status.last_update_run_datetime_utc.replace(tzinfo=None) == done_end
+
+    asyncio.run(scenario())
+
+
+def test_no_finished_version_has_no_last_update_end(isolated_db, monkeypatch, no_remote_update):
+    async def scenario():
+        await _add(_version(ACTIVE, "queued"))
+        assert (await _status()).last_update_run_datetime_utc is None
+
+    asyncio.run(scenario())
 
     asyncio.run(scenario())
 
@@ -355,6 +410,75 @@ def test_download_job_without_a_version_names_the_available_update(isolated_db, 
         status = await _status()
         assert status.update_running is True
         assert status.update_running_version == NEXT
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("download_names_its_release", [True, False])
+@pytest.mark.parametrize("download_state", [WorkerJobState.QUEUED, WorkerJobState.RUNNING])
+def test_release_waiting_for_its_download_during_another_import_is_not_downloaded_twice(
+    isolated_db, monkeypatch, download_state, download_names_its_release
+):
+    """An import of one release runs while the download of a newer one waits.
+
+    The reported update is the running import, but the newer release must not be
+    offered again, or the next run of the automatic update queues a second download.
+    """
+    _patch_remote_latest(monkeypatch, NEXT)
+    _set_allowed_hours(monkeypatch, None)
+
+    async def scenario():
+        await _add(
+            _version(ACTIVE, "done", current_active=True),
+            _version(BETWEEN, "running"),
+        )
+        await _add_job(
+            Tasks.DRUG_DATA_LOAD,
+            WorkerJobState.RUNNING,
+            tags=["drug-loading", f"version:{BETWEEN}"],
+        )
+        if download_names_its_release:
+            await _add_job(
+                Tasks.DRUG_DATA_UPDATE_DOWNLOAD,
+                download_state,
+                tags=["drug-data-download", f"version:{NEXT}"],
+                task_params={"version": NEXT},
+            )
+        else:
+            await _add_job(
+                Tasks.DRUG_DATA_UPDATE_DOWNLOAD,
+                download_state,
+                tags=["drug-data-download"],
+            )
+        status = await _status()
+        assert status.update_running is True
+        assert status.update_running_version == BETWEEN
+        assert status.update_available is False
+        assert status.update_available_version is None
+
+        await _trigger_update()
+        assert len(await _jobs(Tasks.DRUG_DATA_UPDATE_DOWNLOAD)) == 1
+
+    asyncio.run(scenario())
+
+
+def test_download_of_an_older_release_does_not_hide_a_newer_one(isolated_db, monkeypatch):
+    """Only a download of the available release itself hides it."""
+    _patch_remote_latest(monkeypatch, NEXT)
+
+    async def scenario():
+        await _add(_version(ACTIVE, "done", current_active=True))
+        await _add_job(
+            Tasks.DRUG_DATA_UPDATE_DOWNLOAD,
+            WorkerJobState.QUEUED,
+            tags=["drug-data-download", f"version:{BETWEEN}"],
+            task_params={"version": BETWEEN},
+        )
+        status = await _status()
+        assert status.update_running is True
+        assert status.update_running_version == BETWEEN
+        assert status.update_available is True
+        assert status.update_available_version == NEXT
 
     asyncio.run(scenario())
 
@@ -492,6 +616,58 @@ def test_web_start_without_provisioning_dir_queues_no_load_job_when_data_exists(
             await create_inital_drug_data_loader_job()
         assert await _jobs() == []
         assert (await _status()).update_running is False
+
+    asyncio.run(scenario())
+
+
+def _patch_remote_check_fails(monkeypatch) -> List[int]:
+    """Let the remote update check fail as with an unreachable FTP server.
+
+    Returns:
+        A list that gets one entry per remote check.
+    """
+    calls: List[int] = []
+
+    async def unreachable(self):
+        calls.append(1)
+        raise ConnectionRefusedError("update source unreachable")
+
+    monkeypatch.setattr(
+        IMPORTER_CLASS, "_check_for_remote_latest_dataset_version_cached", unreachable
+    )
+    return calls
+
+
+def test_web_start_with_drug_data_does_not_contact_the_update_source(
+    isolated_db, monkeypatch
+):
+    from medlogserver.db._init_db import create_inital_drug_data_loader_job
+
+    _patch_provisioning_dir(monkeypatch, None)
+    calls = _patch_remote_check_fails(monkeypatch)
+
+    async def scenario():
+        await _add(_version(ACTIVE, "done", current_active=True))
+        await create_inital_drug_data_loader_job()
+        assert calls == []
+        assert await _jobs() == []
+
+    asyncio.run(scenario())
+
+
+def test_web_start_without_drug_data_survives_an_unreachable_update_source(
+    isolated_db, monkeypatch
+):
+    from medlogserver.db._init_db import create_inital_drug_data_loader_job
+
+    _patch_provisioning_dir(monkeypatch, None)
+    calls = _patch_remote_check_fails(monkeypatch)
+
+    async def scenario():
+        # raises nothing
+        await create_inital_drug_data_loader_job()
+        assert calls == [1]
+        assert await _jobs() == []
 
     asyncio.run(scenario())
 
