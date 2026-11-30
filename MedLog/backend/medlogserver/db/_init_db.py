@@ -44,7 +44,7 @@ from medlogserver.db.drug_data.drug_dataset_version import DrugDataSetVersionCRU
 from medlogserver.log import get_logger
 from medlogserver.config import Config
 from sqlalchemy.dialects.sqlite.aiosqlite import AsyncAdapt_aiosqlite_connection
-from medlogserver.utils import prepare_sqlite_parent_path_if_needed
+from medlogserver.utils import db_url_for_logging, prepare_sqlite_parent_path_if_needed
 
 log = get_logger()
 config = Config()
@@ -283,7 +283,9 @@ async def provision_base_data():
 
 
 async def init_db():
-    log.info(f"Init DB {config.SQL_DATABASE_URL}")
+    log.info(
+        f"Init DB {db_url_for_logging(config.SQL_DATABASE_URL) or '(URL could not be parsed, not shown)'}"
+    )
     sqlite_path = prepare_sqlite_parent_path_if_needed(config.SQL_DATABASE_URL)
     if sqlite_path:
         log.info(f"Using sqlite file at '{sqlite_path}'")

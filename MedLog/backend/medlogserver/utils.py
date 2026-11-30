@@ -92,6 +92,40 @@ def to_path(
     return result_path
 
 
+# Query parameters of a database URL that hold a password (libpq accepts it there too).
+_DB_URL_PASSWORD_QUERY_KEYS = {"password", "passwd", "pwd"}
+
+
+def db_url_for_logging(db_url: str | None) -> str | None:
+    """The database URL with its password masked, to write it into a log.
+
+    The password in the user info part and in a `password` query parameter is
+    replaced by `***`. A URL without a password is returned unchanged.
+
+    Returns:
+        The masked URL, or None if the URL can not be parsed. Then nothing of it
+        may be logged, it could hold the password in a form not recognized here.
+    """
+    if not db_url:
+        return None
+    from sqlalchemy.engine import make_url
+
+    try:
+        url = make_url(str(db_url))
+        password_query_keys = [
+            key for key in url.query if key.lower() in _DB_URL_PASSWORD_QUERY_KEYS
+        ]
+        if url.password is None and not password_query_keys:
+            return str(db_url)
+        if password_query_keys:
+            url = url.update_query_dict(
+                {key: "***" for key in password_query_keys}
+            )
+        return url.render_as_string(hide_password=True)
+    except Exception:
+        return None
+
+
 def get_db_type(
     db_url: str, raise_if_unknown: Exception = None
 ) -> Literal["sqlite", "postgres", "sqlite-memory"] | None:

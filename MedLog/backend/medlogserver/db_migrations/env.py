@@ -36,11 +36,16 @@ medlogserver_config = MedLogServerConfig(
 
 from sqlmodel import SQLModel
 from medlogserver.model.__tables__ import all_tables
+from medlogserver.utils import db_url_for_logging
 
 
 config.set_main_option("sqlalchemy.url", str(medlogserver_config.SQL_DATABASE_URL))
-print(f"RUN MIGRATIONS ON DB: {medlogserver_config.SQL_DATABASE_URL}")
-print("SQLModel.metadata.tables", SQLModel.metadata.tables)
+# Never print the password of the database URL into the server log.
+_db_url_for_log = db_url_for_logging(medlogserver_config.SQL_DATABASE_URL)
+if _db_url_for_log is not None:
+    print(f"RUN MIGRATIONS ON DB: {_db_url_for_log}")
+else:
+    print("RUN MIGRATIONS ON DB (the database URL could not be parsed, not shown)")
 target_metadata = SQLModel.metadata
 ##/Tim
 
