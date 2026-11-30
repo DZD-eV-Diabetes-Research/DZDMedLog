@@ -1512,7 +1512,7 @@ FTP password to authenticate against the MMI Pharmindex FTP server. Only require
 
 ## `DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR`
 
-Local directory where downloaded drug data archives are stored before and during import. The directory must be writable by the MedLog process. Use a persistent path (not /tmp) to avoid re-downloading data on every restart.
+Local directory where downloaded drug data archives are stored before and during import. The directory must be writable by the MedLog process. Use a persistent path (not /tmp) to avoid re-downloading data on every restart. MedLog deletes old downloaded releases in this directory (see DRUG_IMPORTER_KEEP_DOWNLOADED_DATASETS), so every MedLog instance needs a directory of its own.
 
 | Property | Value |
 |---|---|
@@ -1533,6 +1533,34 @@ DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR: /tmp/medlog_drugdata
 
 ```yaml
 DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR: /var/lib/medlog/drugdata
+```
+
+---
+
+## `DRUG_IMPORTER_KEEP_DOWNLOADED_DATASETS`
+
+Number of downloaded drug data releases (the archive and its unpacked directory) kept in DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR. Before and after each download and after each successful import, MedLog deletes older releases and keeps the newest ones. Releases that wait for their import, are being imported or wait for a retry of a failed import are never deleted, and neither are DRUG_TABLE_PROVISIONING_SOURCE_DIR and files in the directory that MedLog did not download. Set to null to keep all downloads.
+
+| Property | Value |
+|---|---|
+| Type | int |
+| Required | No |
+| Default | `2` |
+| Constraints | Ge(ge=0) |
+| Environment variable | `DRUG_IMPORTER_KEEP_DOWNLOADED_DATASETS` |
+
+**Examples:**
+
+*Example 1:*
+
+```yaml
+DRUG_IMPORTER_KEEP_DOWNLOADED_DATASETS: 2
+```
+
+*Example 2:*
+
+```yaml
+DRUG_IMPORTER_KEEP_DOWNLOADED_DATASETS: 3
 ```
 
 ---

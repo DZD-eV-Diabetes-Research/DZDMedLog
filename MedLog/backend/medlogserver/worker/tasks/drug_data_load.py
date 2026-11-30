@@ -196,6 +196,9 @@ class DrugDataLoader:
             self.importer._ensured_dataset_version = drug_dataset
             dataset_imported = await self.importer.start_import_process()
             gc.collect()
+            if dataset_imported:
+                # Older downloads are not needed any more.
+                await self.importer.prune_downloaded_releases()
             break
         # Always verify the search index is healthy, regardless of whether new data
         # was loaded. This ensures a stale/incomplete index (e.g. from a previous

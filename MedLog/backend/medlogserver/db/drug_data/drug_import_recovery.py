@@ -26,6 +26,8 @@ from medlogserver.db._session import get_async_session_context
 from medlogserver.db.drug_data.importers._base import (
     DrugDataSetImporterBase,
     count_started_import_attempts,
+    newer_releases_not_failed,
+    newest_failed_release,
 )
 from medlogserver.db.worker_job import WorkerJobCRUD
 from medlogserver.log import get_logger
@@ -171,33 +173,14 @@ class DrugImportRecovery:
         Returns:
             The new queued version row and its loader job, or None.
         """
+        # The same rules decide which downloaded files the storage cleanup keeps
+        # (see `release_waiting_for_retry()`), so a retry finds its files.
         rows = await self._list_versions()
-        by_version: Dict[str, List[DrugDataSetVersion]] = {}
-        for row in rows:
-            by_version.setdefault(row.dataset_version, []).append(row)
-
-        done_versions = [
-            version
-            for version, version_rows in by_version.items()
-            if any(r.import_status == "done" for r in version_rows)
-        ]
-        highest_done = highest_version(done_versions) if done_versions else None
-        candidates = [
-            version
-            for version, version_rows in by_version.items()
-            if all(r.import_status == "failed" for r in version_rows)
-            and (highest_done is None or is_version_higher(version, highest_done))
-        ]
-        if not candidates:
+        version = newest_failed_release(rows)
+        if version is None:
             return None
-        version = highest_version(candidates)
 
-        newer_in_flight = [
-            v
-            for v, version_rows in by_version.items()
-            if is_version_higher(v, version)
-            and any(r.import_status != "failed" for r in version_rows)
-        ]
+        newer_in_flight = newer_releases_not_failed(rows, version)
         if newer_in_flight:
             log.info(
                 f"Drug data release `{version}` failed before, but the newer release "
@@ -206,7 +189,11 @@ class DrugImportRecovery:
             )
             return None
 
-        failed_rows = sorted(by_version[version], key=_sort_time, reverse=True)
+        failed_rows = sorted(
+            (r for r in rows if r.dataset_version == version),
+            key=_sort_time,
+            reverse=True,
+        )
         attempts = count_started_import_attempts(failed_rows).get(version, 0)
         max_attempts = config.DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS
         if attempts >= max_attempts:

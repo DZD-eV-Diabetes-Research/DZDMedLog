@@ -104,6 +104,8 @@ class DrugDataUpdateDownloader:
         log.info(
             "[DRUG DATA DOWNLOADER]: New drug dataset downloaded and registered. Waiting for ingesting worker..."
         )
+        # The new release is queued now, so it is protected. Older downloads go.
+        await self.importer.prune_downloaded_releases()
         return True
 
     async def _get_registered_dataset_version(

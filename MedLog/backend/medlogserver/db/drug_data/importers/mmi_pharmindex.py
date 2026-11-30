@@ -10,6 +10,7 @@ from typing import (
     AsyncGenerator,
     Self,
 )
+import re
 import uuid
 import time
 from pathlib import Path
@@ -43,6 +44,9 @@ from medlogserver.db.drug_data.importers._base import (
     DrugDataSetImporterCapabilities,
     MarketAccessabilityDefinition,
 )
+from medlogserver.db.drug_data.importers._download_storage import (
+    fetch_and_extract_release,
+)
 from medlogserver.model.drug_data.drug_code_system import DrugCodeSystem
 from medlogserver.model.drug_data.drug import DrugData
 from medlogserver.model.drug_data.drug_code import DrugCode
@@ -54,7 +58,6 @@ from medlogserver.utils import (
     FTPClient,
     is_version_higher,
     highest_version,
-    unzip,
 )
 import gc
 
@@ -743,6 +746,11 @@ def get_attr_multi_ref_definitions() -> List[DrugAttrFieldDefinitionContainer]:
 
 
 class MMIPharmindex1_32(DrugDataSetImporterBase):
+    # Release names as on the FTP server, e.g. `mmiPharmindexR3_20261201MAIN`.
+    downloaded_release_name_pattern = re.compile(
+        r"mmiPharmindex[A-Za-z0-9]*_\d{8}[A-Za-z0-9]*"
+    )
+
     def __init__(self):
         self.dataset_name = "MMI Pharmindex"
         self.api_name = importername
@@ -845,27 +853,17 @@ class MMIPharmindex1_32(DrugDataSetImporterBase):
             )
             return None
 
-        Path(config.DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR).mkdir(
-            parents=True, exist_ok=True
-        )
-        target_download_path = Path(
-            config.DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR, remote_zip_name
-        )
-        target_unzip_dir_path = Path(
-            config.DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR,
-            new_version_string,
-        )
+        storage_dir = Path(config.DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR)
+        storage_dir.mkdir(parents=True, exist_ok=True)
+        # Make room before a download of several GB.
+        await self._prune_before_download(new_version_string, storage_dir)
         remote_path = Path(MMI_REMOTE_DIR, remote_zip_name)
         log.info(f"Download drug data update `{remote_path}` from `{ftp_client.host}`")
-        ftp_client.download_file(
+        dataset_dir = fetch_and_extract_release(
+            ftp_client,
             remote_path=remote_path,
-            local_path=target_download_path,
-        )
-        target_unzip_dir_path.mkdir(exist_ok=True)
-        dataset_dir = unzip(
-            zip_path=target_download_path,
-            destination=target_unzip_dir_path,
-            unwrap_single_dir=True,
+            storage_dir=storage_dir,
+            version=new_version_string,
         )
 
         self.source_dir = dataset_dir

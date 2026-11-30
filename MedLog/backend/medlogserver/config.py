@@ -997,9 +997,24 @@ class Config(BaseSettings):
         description=(
             "Local directory where downloaded drug data archives are stored before and during import. "
             "The directory must be writable by the MedLog process. "
-            "Use a persistent path (not /tmp) to avoid re-downloading data on every restart."
+            "Use a persistent path (not /tmp) to avoid re-downloading data on every restart. "
+            "MedLog deletes old downloaded releases in this directory (see DRUG_IMPORTER_KEEP_DOWNLOADED_DATASETS), "
+            "so every MedLog instance needs a directory of its own."
         ),
         examples=["/tmp/medlog_drugdata", "/var/lib/medlog/drugdata"],
+    )
+    DRUG_IMPORTER_KEEP_DOWNLOADED_DATASETS: Optional[int] = Field(
+        default=2,
+        ge=0,
+        description=(
+            "Number of downloaded drug data releases (the archive and its unpacked directory) kept in "
+            "DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR. Before and after each download and after each successful "
+            "import, MedLog deletes older releases and keeps the newest ones. Releases that wait for their import, "
+            "are being imported or wait for a retry of a failed import are never deleted, and neither are "
+            "DRUG_TABLE_PROVISIONING_SOURCE_DIR and files in the directory that MedLog did not download. "
+            "Set to null to keep all downloads."
+        ),
+        examples=[2, 3],
     )
 
     DRUG_SEARCHENGINE_CLASS: Literal["GenericSQLDrugSearch"] = Field(

@@ -95,6 +95,7 @@ def _downloaded_importer(version: str):
         version=version,
         source_dir=Path("/does/not/matter", version),
         _ensure_drug_dataset_version=_CallRecorder("ensured-row"),
+        prune_downloaded_releases=_CallRecorder([]),
     )
 
 
@@ -139,6 +140,8 @@ def test_downloader_registers_downloaded_release():
         ((), {"version": "20251228"})
     ]
     assert len(downloaded._ensure_drug_dataset_version.calls) == 1
+    # old downloads are cleaned up once the new release is registered (queued)
+    assert downloaded.prune_downloaded_releases.calls == [((), {})]
     assert downloader.importer is downloaded
 
 
@@ -359,6 +362,8 @@ def test_mmi_download_fetches_matching_archive_with_single_suffix(
         ]
     )
     importer = _mmi_importer_with_ftp(monkeypatch, ftp)
+    prune = _CallRecorder([])
+    monkeypatch.setattr(importer, "prune_downloaded_releases", prune)
     if explicit_version:
         monkeypatch.setattr(
             importer,
@@ -373,14 +378,19 @@ def test_mmi_download_fetches_matching_archive_with_single_suffix(
         assert len(check.calls) == 1
 
     assert result is importer
+    # downloaded under a temporary name, renamed when complete
     assert ftp.downloads == [
         (
             Path(mmi_pharmindex.MMI_REMOTE_DIR, f"{MMI_TARGET}.zip"),
-            mmi_storage_dir / f"{MMI_TARGET}.zip",
+            mmi_storage_dir / f"{MMI_TARGET}.zip.part",
         )
     ]
     assert (mmi_storage_dir / f"{MMI_TARGET}.zip").is_file()
     assert not list(mmi_storage_dir.glob("*.zip.zip"))
+    assert not list(mmi_storage_dir.glob("*.part"))
+    # room was made before the download, keeping the release being fetched
+    assert len(prune.calls) == 1
+    assert prune.calls[0][1]["extra_protected_versions"] == {MMI_TARGET}
     assert importer.version == MMI_TARGET
     assert Path(importer.source_dir) == mmi_storage_dir / MMI_TARGET
     assert (Path(importer.source_dir) / "PACKAGE.CSV").read_text() == (

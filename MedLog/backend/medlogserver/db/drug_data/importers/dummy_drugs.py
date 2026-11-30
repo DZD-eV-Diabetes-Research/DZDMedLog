@@ -44,6 +44,9 @@ from medlogserver.db.drug_data.importers._base import (
     DrugDataSetImporterBase,
     DrugDataSetImporterCapabilities,
 )
+from medlogserver.db.drug_data.importers._download_storage import (
+    fetch_and_extract_release,
+)
 from medlogserver.model.drug_data.drug_code_system import DrugCodeSystem
 from medlogserver.model.drug_data.drug import DrugData
 from medlogserver.model.drug_data.drug_code import DrugCode
@@ -55,7 +58,6 @@ from medlogserver.utils import (
     FTPClient,
     highest_version,
     is_version_higher,
-    unzip,
 )
 
 config = Config()
@@ -392,6 +394,9 @@ attr_multi_ref_definitions: List[DrugAttrFieldDefinitionContainer] = [
 
 
 class DummyDrugImporterV1(DrugDataSetImporterBase):
+    # Release names of the dummy data sets, e.g. `20251228`.
+    downloaded_release_name_pattern = re.compile(r"\d{8}")
+
     def __init__(self):
         self.dataset_name = "DummyDrugs"
         self.api_name = importername
@@ -474,17 +479,6 @@ class DummyDrugImporterV1(DrugDataSetImporterBase):
 
         ftp_client = self._get_ftp_client_for_remote_drug_data_source()
         if ftp_client:
-            Path(config.DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR).mkdir(
-                parents=True, exist_ok=True
-            )
-            target_download_path = Path(
-                config.DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR,
-                f"{new_version_string}.zip",
-            )
-            target_unzip_dir_path = Path(
-                config.DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR,
-                new_version_string,
-            )
             remote_release_files = ftp_client.list_files(new_version_string)
             if not remote_release_files:
                 log.warning(
@@ -493,15 +487,14 @@ class DummyDrugImporterV1(DrugDataSetImporterBase):
                 )
                 return None
             new_remote_version_zip_file = remote_release_files[0].name
-            ftp_client.download_file(
+            storage_dir = Path(config.DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR)
+            storage_dir.mkdir(parents=True, exist_ok=True)
+            await self._prune_before_download(new_version_string, storage_dir)
+            dummy_dataset_dir = fetch_and_extract_release(
+                ftp_client,
                 remote_path=Path(new_version_string, new_remote_version_zip_file),
-                local_path=target_download_path,
-            )
-            target_unzip_dir_path.mkdir(exist_ok=True)
-            dummy_dataset_dir = unzip(
-                zip_path=target_download_path,
-                destination=target_unzip_dir_path,
-                unwrap_single_dir=True,
+                storage_dir=storage_dir,
+                version=new_version_string,
             )
         else:
             # we just work with the local dummy drug data files directly

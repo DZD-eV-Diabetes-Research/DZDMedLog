@@ -1,5 +1,18 @@
-from typing import Dict, List, AsyncIterator, Literal, Optional, Self, Type, Final
+from typing import (
+    AsyncIterator,
+    ClassVar,
+    Dict,
+    Final,
+    Iterable,
+    List,
+    Literal,
+    Optional,
+    Self,
+    Type,
+)
+import asyncio
 import traceback
+import re
 from pathlib import Path
 from dataclasses import dataclass
 import datetime
@@ -28,6 +41,10 @@ from medlogserver.utils import (
     is_version_higher,
 )
 from medlogserver.model.drug_data.drug import DrugAttrTypeName
+from medlogserver.db.drug_data.importers._download_storage import (
+    delete_storage_entries,
+    select_releases_to_delete,
+)
 
 from medlogserver.db.app_state import AppState, AppStateCRUD
 
@@ -138,6 +155,65 @@ def versions_blocking_update(
     return blocking
 
 
+def newest_failed_release(dataset_versions: List[DrugDataSetVersion]) -> Optional[str]:
+    """The newest release whose rows all failed and that is newer than every
+    imported (done) release, or None."""
+    by_version: Dict[str, List[DrugDataSetVersion]] = {}
+    for row in dataset_versions:
+        by_version.setdefault(row.dataset_version, []).append(row)
+    done_versions = [
+        version
+        for version, rows in by_version.items()
+        if any(r.import_status == "done" for r in rows)
+    ]
+    highest_done = highest_version(done_versions) if done_versions else None
+    candidates = [
+        version
+        for version, rows in by_version.items()
+        if all(r.import_status == "failed" for r in rows)
+        and (highest_done is None or is_version_higher(version, highest_done))
+    ]
+    return highest_version(candidates) if candidates else None
+
+
+def newer_releases_not_failed(
+    dataset_versions: List[DrugDataSetVersion], version: str
+) -> List[str]:
+    """Releases newer than `version` that have a row which is not failed (queued,
+    running or done)."""
+    return sorted(
+        {
+            row.dataset_version
+            for row in dataset_versions
+            if row.import_status != "failed"
+            and is_version_higher(row.dataset_version, version)
+        }
+    )
+
+
+def release_waiting_for_retry(
+    dataset_versions: List[DrugDataSetVersion], max_attempts: int
+) -> Optional[str]:
+    """The failed release that will be imported again, or None.
+
+    That is the newest release whose rows all failed, when it is newer than every
+    imported release, no newer release is queued or importing, and it failed fewer
+    than `max_attempts` started times. Its files must be kept, a retry can import
+    them without a new download.
+    """
+    version = newest_failed_release(dataset_versions)
+    if version is None or newer_releases_not_failed(dataset_versions, version):
+        return None
+    attempts = count_started_import_attempts(dataset_versions).get(version, 0)
+    if attempts >= max_attempts:
+        return None
+    return version
+
+
+# Default of `prune_downloaded_releases(keep_newest=...)`: take the number from the config.
+_KEEP_FROM_CONFIG: Final = object()
+
+
 # TODO: define as  Abstract Base Classes to be more of an correct interface
 # at the moment its a "stub"-class (for lack of a better word)
 class DrugDataSetImporterBase:
@@ -145,6 +221,11 @@ class DrugDataSetImporterBase:
     # this. None means: judge availability by market_exit_date alone. Declared on the
     # class, not in __init__, because subclasses here do not call super().__init__().
     market_accessability: Optional[MarketAccessabilityDefinition] = None
+    # Names of the releases this importer downloads into
+    # DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR (matched against the whole name). Old
+    # downloads are only deleted when their name matches this or is a dataset
+    # version known in the database. Declared on the class for the same reason.
+    downloaded_release_name_pattern: ClassVar[Optional[re.Pattern]] = None
 
     def __init__(self):
         self.dataset_name: str = "Base Example"
@@ -339,6 +420,109 @@ class DrugDataSetImporterBase:
             return False
         path = Path(path)
         return path.is_dir() and any(path.iterdir())
+
+    async def prune_downloaded_releases(
+        self,
+        keep_newest: Optional[int] | object = _KEEP_FROM_CONFIG,
+        extra_protected_versions: Iterable[str] = (),
+        storage_dir: Path | str | None = None,
+    ) -> List[Path]:
+        """Delete old downloaded releases from DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR.
+
+        Keeps the newest `keep_newest` releases (default:
+        DRUG_IMPORTER_KEEP_DOWNLOADED_DATASETS, None keeps all) and never deletes:
+
+        - releases that are queued or being imported, and their import paths,
+        - a failed release that waits for its retry (see `release_waiting_for_retry()`),
+        - the releases in `extra_protected_versions`,
+        - DRUG_TABLE_PROVISIONING_SOURCE_DIR,
+        - anything that is not a release of this importer (see
+          `downloaded_release_name_pattern`) and symlinks.
+
+        Does nothing for importers that can not download releases. Never raises:
+        a problem is logged, so it can not fail a download or an import.
+
+        Returns:
+            The deleted paths.
+        """
+        try:
+            if not self.capabilities.can_download_remote_updates:
+                return []
+            if keep_newest is _KEEP_FROM_CONFIG:
+                keep_newest = config.DRUG_IMPORTER_KEEP_DOWNLOADED_DATASETS
+            if keep_newest is None:
+                return []
+            storage_dir = Path(
+                storage_dir or config.DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR
+            )
+            if not storage_dir.is_dir():
+                return []
+
+            rows = await self.get_already_imported_datasets()
+            known_versions = {row.dataset_version for row in rows}
+            protected_rows = [
+                row for row in rows if row.import_status not in ("done", "failed")
+            ]
+            retry_version = release_waiting_for_retry(
+                rows, max_attempts=config.DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS
+            )
+            if retry_version is not None:
+                protected_rows.extend(
+                    row for row in rows if row.dataset_version == retry_version
+                )
+            protected_versions = {row.dataset_version for row in protected_rows}
+            protected_versions.update(extra_protected_versions)
+            protected_paths = [row.import_path for row in protected_rows if row.import_path]
+            if config.DRUG_TABLE_PROVISIONING_SOURCE_DIR:
+                protected_paths.append(config.DRUG_TABLE_PROVISIONING_SOURCE_DIR)
+
+            pattern = self.downloaded_release_name_pattern
+
+            def is_release_name(name: str) -> bool:
+                return name in known_versions or (
+                    pattern is not None and pattern.fullmatch(name) is not None
+                )
+
+            to_delete = select_releases_to_delete(
+                storage_dir,
+                keep_newest=keep_newest,
+                is_release_name=is_release_name,
+                protected_versions=protected_versions,
+                protected_paths=protected_paths,
+            )
+            if not to_delete:
+                return []
+            log.info(
+                f"Delete {len(to_delete)} old drug data download(s) from `{storage_dir}` "
+                f"(keeping the newest {keep_newest} and every release still needed)..."
+            )
+            # Deleting an unpacked release can take a while. Keep the worker loop free.
+            deleted = await asyncio.to_thread(delete_storage_entries, to_delete)
+            for path in deleted:
+                log.info(f"Deleted old drug data download `{path}`.")
+            return deleted
+        except Exception:
+            log.warning(
+                "Cleaning up old drug data downloads failed. Nothing else is affected; "
+                "it is tried again after the next download or import.",
+                exc_info=True,
+            )
+            return []
+
+    async def _prune_before_download(self, version: str, storage_dir: Path | str):
+        """Make room for the release about to be downloaded.
+
+        Keeps one release less than DRUG_IMPORTER_KEEP_DOWNLOADED_DATASETS, so that
+        with the new release the configured number is not exceeded.
+        """
+        keep = config.DRUG_IMPORTER_KEEP_DOWNLOADED_DATASETS
+        if keep is None:
+            return
+        await self.prune_downloaded_releases(
+            keep_newest=max(keep - 1, 0),
+            extra_protected_versions={version},
+            storage_dir=storage_dir,
+        )
 
     async def start_import_process(self) -> bool:
         """Import the dataset in `source_dir`.

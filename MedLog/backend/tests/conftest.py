@@ -5,6 +5,7 @@ import time
 import threading
 import subprocess
 import logging
+import tempfile
 from pathlib import Path
 from typing import Dict, Optional
 
@@ -79,6 +80,12 @@ def set_config_for_test_env():
     # Off by default. The live suite needs it on, the "switched off" behaviour is
     # covered in-process in tests_api_token_management.py.
     os.environ["API_TOKEN_MANAGEMENT_ENABLED"] = "true"
+    # MedLog deletes old drug data downloads in this directory. Keep the tests away
+    # from the default one, which a local dev server may use.
+    os.environ.setdefault(
+        "DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR",
+        str(Path(tempfile.gettempdir(), f"medlog_tests_drugdata_{os.getpid()}")),
+    )
 
 
 # Set env vars at module level so they're in place before any test module is
