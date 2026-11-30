@@ -1143,6 +1143,16 @@ class Config(BaseSettings):
             in self.DRUG_DATA_IMPORT_ALLOWED_HOURS
         )
 
+    @field_validator("DRUG_IMPORTER_KEEP_DOWNLOADED_DATASETS", mode="before")
+    @classmethod
+    def parse_keep_downloaded_datasets_null(cls, value):
+        # An environment variable is a string, and pydantic-settings does not parse
+        # `null` for a plain optional number. Without this the documented value
+        # that keeps all downloads would stop MedLog at its start.
+        if isinstance(value, str) and value.strip().lower() in ("null", "none"):
+            return None
+        return value
+
     @field_validator("EVENT_TYPES")
     @classmethod
     def validate_event_types(cls, value: List[str]) -> List[str]:

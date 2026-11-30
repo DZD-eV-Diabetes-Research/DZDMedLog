@@ -17,7 +17,7 @@ from pathlib import Path
 from dataclasses import dataclass
 import datetime
 import time
-from sqlmodel import select, and_, or_
+from sqlmodel import select, and_, or_, update
 from sqlalchemy.sql.operators import is_
 
 from medlogserver.db._session import get_async_session_context
@@ -84,12 +84,22 @@ class MarketAccessabilityDefinition:
     accessable_values: List[str]
 
 
+# How much earlier than the cooldown a cached remote check counts as expired. The
+# automatic update runs at the start of each hour in DRUG_DATA_IMPORT_ALLOWED_HOURS,
+# exactly one default cooldown (3600 s) apart. A run that starts a few seconds earlier
+# relative to the last one would otherwise get the cached answer and skip that hour.
+REMOTE_CHECK_COOLDOWN_TOLERANCE_SEC = 300
+
+
 def _remote_check_cooldown_expired(
     last_checked_iso: str | None,
     now: datetime.datetime,
     cooldown_sec: int | float,
 ) -> bool:
     """Tell whether the cached result of the remote version check is too old.
+
+    The cache counts as expired a little before `cooldown_sec` (at most
+    REMOTE_CHECK_COOLDOWN_TOLERANCE_SEC, and at most a tenth of the cooldown).
 
     Args:
         last_checked_iso: When the remote source was last asked, as stored in the
@@ -107,7 +117,12 @@ def _remote_check_cooldown_expired(
         last_checked = last_checked.replace(tzinfo=datetime.timezone.utc)
     # total_seconds(), not .seconds: .seconds drops the days, so a check one day
     # and a few seconds ago would count as a few seconds old.
-    return (now - last_checked).total_seconds() > cooldown_sec
+    tolerance = min(REMOTE_CHECK_COOLDOWN_TOLERANCE_SEC, cooldown_sec / 10)
+    return (now - last_checked).total_seconds() >= cooldown_sec - tolerance
+
+
+class DrugDatasetActivationRefused(Exception):
+    """A dataset version was not activated, its stored import status changed."""
 
 
 def count_started_import_attempts(
@@ -580,44 +595,72 @@ class DrugDataSetImporterBase:
     async def activate_dataset(self, mark_done: bool = False) -> DrugDataSetVersion:
         """Make this importer's dataset version the active one and deactivate all others.
 
+        The version is only activated while its stored import status is still the
+        expected one: `running` with `mark_done`, else `done`. The check and the
+        activation are one statement, so a version that was marked failed in the
+        meantime (for example by the recovery of a second background worker, whose
+        cleaner then deletes its rows) can never replace the active dataset.
+
         Args:
             mark_done: Also mark the version as successfully imported, in the same
                 transaction as the activation.
+
+        Raises:
+            DrugDatasetActivationRefused: The stored status is not the expected one.
+                Nothing was changed.
         """
         dataset_version: DrugDataSetVersion = await self._ensure_drug_dataset_version()
-        query_other_active_dataset_versions = select(DrugDataSetVersion).where(
-            and_(
-                DrugDataSetVersion.id != dataset_version.id,
-                is_(DrugDataSetVersion.is_custom_drugs_collection, False),
-                is_(DrugDataSetVersion.current_active, True),
+        expected_status = "running" if mark_done else "done"
+        now = get_now_datetime()
+        values = {"current_active": True, "activated_date_datetime_utc": now}
+        if mark_done:
+            values.update(
+                import_status="done", import_error=None, import_end_datetime_utc=now
             )
-        )
         async with get_async_session_context() as session:
-            result_other_active_dataset_versions = await session.exec(
-                query_other_active_dataset_versions
+            result = await session.exec(
+                update(DrugDataSetVersion)
+                .where(
+                    DrugDataSetVersion.id == dataset_version.id,
+                    DrugDataSetVersion.import_status == expected_status,
+                )
+                .values(**values)
             )
-            other_dataset_versionss = result_other_active_dataset_versions.all()
-            # in theory there should always be just one active drug dataset.
-            # but for good measrue we assume there could be more than one because of a mistake
-            now = get_now_datetime()
-            for other_dataset in other_dataset_versionss:
+            if result.rowcount != 1:
+                await session.rollback()
+                stored = await session.get(DrugDataSetVersion, dataset_version.id)
+                stored_status = stored.import_status if stored else "deleted"
+                raise DrugDatasetActivationRefused(
+                    f"Drug dataset `{dataset_version.dataset_source_name}` version "
+                    f"`{dataset_version.dataset_version}` (id {dataset_version.id}) is not "
+                    f"activated: its import status is `{stored_status}`, expected "
+                    f"`{expected_status}`. Another background worker probably marked the "
+                    "import as failed. MedLog supports exactly one background worker."
+                )
+            # In theory there is always just one active drug dataset, but for good
+            # measure every other active one is deactivated.
+            result_other_active_dataset_versions = await session.exec(
+                select(DrugDataSetVersion).where(
+                    and_(
+                        DrugDataSetVersion.id != dataset_version.id,
+                        is_(DrugDataSetVersion.is_custom_drugs_collection, False),
+                        is_(DrugDataSetVersion.current_active, True),
+                    )
+                )
+            )
+            for other_dataset in result_other_active_dataset_versions.all():
                 other_dataset.current_active = False
                 other_dataset.disabled_date_datetime_utc = now
                 log.debug(
                     f"Deactivate drug dataset {other_dataset.dataset_source_name} version: {other_dataset.dataset_version}"
                 )
                 session.add(other_dataset)
-            if mark_done:
-                dataset_version.import_status = "done"
-                dataset_version.import_error = None
-                dataset_version.import_end_datetime_utc = now
-            dataset_version.current_active = True
-            dataset_version.activated_date_datetime_utc = now
             log.debug(
                 f"Activate drug dataset {dataset_version.dataset_source_name} version: {dataset_version.dataset_version}"
             )
-            session.add(dataset_version)
             await session.commit()
+        for name, value in values.items():
+            setattr(dataset_version, name, value)
         return dataset_version
 
     async def get_already_imported_datasets(
@@ -858,9 +901,13 @@ class DrugDataSetImporterBase:
             )
 
             check_result = None
+            # The time the check starts, not the time it ends: the cooldown then
+            # starts when the next scheduled run does, however long the remote
+            # listing takes.
+            checked_at = datetime.datetime.now(datetime.timezone.utc)
             if _remote_check_cooldown_expired(
                 last_checked_iso=last_time_checked,
-                now=datetime.datetime.now(datetime.timezone.utc),
+                now=checked_at,
                 cooldown_sec=REMOTE_UPDATE_CHECK_COOLDOWN_TIME_SEC,
             ):
                 log.debug(
@@ -870,7 +917,7 @@ class DrugDataSetImporterBase:
 
                 await app_state_crud.set(
                     key=STATE_NAME_LAST_TIME_CHECKED,
-                    value=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                    value=checked_at.isoformat(),
                 )
                 await app_state_crud.set(
                     key=STATE_NAME_CACHED_VALUE,

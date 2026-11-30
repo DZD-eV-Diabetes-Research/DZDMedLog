@@ -75,7 +75,7 @@ With this setting:
 - The hours are UTC all year. In local time the window moves by one hour with daylight saving time: 02:00 UTC is 03:00 in Germany in winter and 04:00 in summer.
 - A window may cross midnight, for example `[22,23,0,1]`.
 - List at least two hours, so that the download and the import fit into one window.
-- An update started by an administrator (`PUT /drug/db/update`), the first import of an instance without drug data and a rebuild of the drug search index start right away, also outside the window.
+- An update started by an administrator (`PUT /drug/db/update`), the first import of an instance without drug data and a rebuild of the drug search index start right away, also outside the window. This includes a release that is already downloaded and waits for the window, for example a release queued again after a restart: `PUT /drug/db/update` starts its import right away.
 - An empty list or hours outside 0 to 23 stop MedLog at its start with an error message.
 
 Without the setting, the worker checks at its start and then every 24 hours, and imports start at any time.
@@ -88,9 +88,9 @@ If an import fails, or is interrupted (for example because the worker or its con
 
 - At its next start the worker marks an import that is still marked as running as failed.
 - The drug data of the failed import is removed. Drugs that recorded intakes refer to are kept, so the intakes stay complete.
-- The drug search index is rebuilt from the active release if it does not match it. Until the rebuild is done, the search answers that the index is not ready yet (HTTP 425).
+- The drug search index is rebuilt from the active release if it does not match it. The rebuild runs before the release is imported again. Until the rebuild is done, the search answers that the index is not ready yet (HTTP 425).
 - The release is imported again at the next start of the worker or the next automatic update run, within `DRUG_DATA_IMPORT_ALLOWED_HOURS` if that is set. MedLog uses the downloaded files when they are still complete, and downloads the release again otherwise (this needs `DRUG_IMPORTER_AUTO_UPDATE_DRUG_DB=true`).
-- After `DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS` attempts (default: 3) MedLog gives up on the release. It is skipped until a newer release is published or an administrator starts the update by hand with `PUT /drug/db/update`, which ignores the limit.
+- After `DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS` attempts (default: 3) MedLog gives up on the release. It is skipped until a newer release is published or an administrator starts the update by hand with `PUT /drug/db/update`, which ignores the limit. A downloaded archive that can not be unpacked (it is damaged on the server) counts as an attempt too, so a broken release is not downloaded again and again.
 
 The update status (`GET /drug/db/update`) shows the error of the last failed or interrupted import.
 

@@ -627,8 +627,9 @@ def test_fetch_and_extract_does_not_retry_a_fresh_broken_download(tmp_path):
             _corrupt_zip_data(Path(local_path))
 
     ftp = _BrokenFtp()
-    with pytest.raises(storage._BROKEN_ARCHIVE_ERRORS):
+    with pytest.raises(storage.BrokenReleaseArchiveError) as raised:
         storage.fetch_and_extract_release(ftp, "remote/x.zip", storage_dir, MMI_0101)
+    assert isinstance(raised.value.__cause__, storage._BROKEN_ARCHIVE_ERRORS)
     assert len(ftp.downloads) == 1
     assert not (storage_dir / f"{MMI_0101}.extracting").exists()
     assert not (storage_dir / MMI_0101).exists()
@@ -904,9 +905,11 @@ def test_mmi_update_download_cleans_up_on_the_database(
 
     Storage before: two releases from an older MedLog version (`.zip.zip`), the
     imported one, a failed newer one waiting for its retry, and the leftovers of
-    an interrupted download of the new release. With the default of two kept
-    releases, the old ones go before the download, the failed one is kept while
-    it waits for its retry and goes once the new release is imported.
+    an interrupted download of the new release. With one kept release, the cleanup
+    before the download keeps no release for its count, so only the retry
+    protection keeps the failed one while the new release downloads. The old ones
+    go. Once the new release is queued, the failed one is no longer retried and
+    the cleanup after the download deletes it.
     """
     from medlogserver.db._session import get_async_session_context
 
@@ -944,29 +947,42 @@ def test_mmi_update_download_cleans_up_on_the_database(
     monkeypatch.setattr(
         importer, "_check_for_remote_latest_dataset_version_cached", _CallRecorder(MMI_0401)
     )
+    seen_at_download = []
+    fake_download = ftp.download_file
+
+    def download_file(remote_path, local_path, callback=None):
+        seen_at_download.append(_names(storage_dir))
+        return fake_download(remote_path, local_path, callback)
+
+    ftp.download_file = download_file
     downloader = DrugDataUpdateDownloader.__new__(DrugDataUpdateDownloader)
     downloader.importer_class = MMIPharmindex1_32
     downloader.importer = importer
+    # the cleanup before the download keeps max(1 - 1, 0) = 0 releases for its count
+    monkeypatch.setattr(importer_base.config, "DRUG_IMPORTER_KEEP_DOWNLOADED_DATASETS", 1)
 
     assert asyncio.run(downloader.download_new_drug_data_update_if_available()) is True
 
-    # the newest release before the download was the failed one, which is also
-    # waiting for its retry; the two older ones went to make room
-    assert _names(storage_dir) == {
-        MMI_0301,
-        f"{MMI_0301}.zip",
-        MMI_0401,
-        f"{MMI_0401}.zip",
-        "notes.txt",
-    }
+    # during the download: only the failed release waiting for its retry is kept
+    # (and the leftovers of the interrupted download of the new release)
+    assert len(seen_at_download) == 1
+    assert {MMI_0301, f"{MMI_0301}.zip"} <= seen_at_download[0]
+    assert not {
+        MMI_0101,
+        f"{MMI_0101}.zip.zip",
+        MMI_0201,
+        f"{MMI_0201}.zip.zip",
+    } & seen_at_download[0]
+    # after the download the new release is queued, so the failed one is not
+    # retried any more and goes like any other old release
+    assert _names(storage_dir) == {MMI_0401, f"{MMI_0401}.zip", "notes.txt"}
     assert [d[1].name for d in ftp.downloads] == [f"{MMI_0401}.zip.part"]
     registered = asyncio.run(importer.get_already_imported_datasets())
     queued = [r for r in registered if r.dataset_version == MMI_0401]
     assert len(queued) == 1 and queued[0].import_status == "queued"
     assert Path(queued[0].import_path) == (storage_dir / MMI_0401).resolve()
 
-    # the new release is imported and active: the failed one is not retried any
-    # more and is deleted like any other old release
+    # the new release is imported and active, the cleanup keeps it
     async def _finish_import():
         async with get_async_session_context() as session:
             for row in registered:
@@ -979,6 +995,101 @@ def test_mmi_update_download_cleans_up_on_the_database(
             await session.commit()
 
     asyncio.run(_finish_import())
-    monkeypatch.setattr(importer_base.config, "DRUG_IMPORTER_KEEP_DOWNLOADED_DATASETS", 1)
     asyncio.run(importer.prune_downloaded_releases())
     assert _names(storage_dir) == {MMI_0401, f"{MMI_0401}.zip", "notes.txt"}
+
+
+def test_broken_release_archive_counts_as_an_import_attempt(
+    isolated_db, storage_dir, monkeypatch
+):
+    """A release whose archive on the server can not be extracted.
+
+    Without a record of the failure the update check offered the release at every
+    run, and every run downloaded it again, until the source replaced the archive.
+    Each broken download is recorded as a failed attempt now, so the automatic
+    update stops at DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS. A manual update still tries.
+    """
+    from medlogserver.db._session import get_async_session_context
+
+    monkeypatch.setattr(importer_base.config, "DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS", 2)
+    importer = MMIPharmindex1_32()
+    active = _row(MMI_0201, "done", current_active=True)
+    active.dataset_source_name = importer.dataset_name
+
+    async def _seed():
+        async with get_async_session_context() as session:
+            session.add(active)
+            await session.commit()
+
+    asyncio.run(_seed())
+
+    class _BrokenFtp(_FakeFtp):
+        def download_file(self, remote_path, local_path, callback=None):
+            self.downloads.append((Path(remote_path), Path(local_path)))
+            Path(local_path).write_bytes(
+                _zip_bytes({"PACKAGE.CSV": _NOISE}, compression=zipfile.ZIP_DEFLATED)
+            )
+            _corrupt_zip_data(Path(local_path))
+
+    ftp = _BrokenFtp(listing=[FTPClient.RemoteObject(name=f"{MMI_0301}.zip", type_="file")])
+    monkeypatch.setattr(importer, "_get_ftp_client_for_remote_drug_data_source", lambda: ftp)
+    monkeypatch.setattr(
+        importer, "_check_for_remote_latest_dataset_version_cached", _CallRecorder(MMI_0301)
+    )
+    downloader = DrugDataUpdateDownloader.__new__(DrugDataUpdateDownloader)
+    downloader.importer_class = MMIPharmindex1_32
+    downloader.importer = importer
+
+    for attempt in (1, 2):
+        assert asyncio.run(importer.check_for_remote_dataset_update_available()) == MMI_0301
+        with pytest.raises(storage.BrokenReleaseArchiveError):
+            asyncio.run(downloader.download_new_drug_data_update_if_available())
+        rows = [
+            r
+            for r in asyncio.run(importer.get_already_imported_datasets())
+            if r.dataset_version == MMI_0301
+        ]
+        assert len(rows) == attempt
+        assert all(r.import_status == "failed" for r in rows)
+        assert all(r.import_start_datetime_utc is not None for r in rows)
+        assert all(r.cleaned_date_datetime_utc is not None for r in rows)
+        assert all(r.current_active is None for r in rows)
+        assert all("can not be extracted" in r.import_error for r in rows)
+    assert len(ftp.downloads) == 2
+
+    # the automatic update gives up, a manual update tries again
+    assert asyncio.run(importer.check_for_remote_dataset_update_available()) is None
+    assert (
+        asyncio.run(
+            importer.check_for_remote_dataset_update_available(ignore_attempt_limit=True)
+        )
+        == MMI_0301
+    )
+    # the active dataset is untouched
+    current = asyncio.run(importer.get_currently_activated_dataset())
+    assert current.id == active.id
+
+
+@pytest.mark.parametrize(
+    "env_value, expected",
+    [("null", None), ("NULL", None), (" none ", None), ("0", 0), ("3", 3)],
+)
+def test_keep_downloaded_datasets_accepts_null_from_the_environment(
+    monkeypatch, env_value, expected
+):
+    """The documented value `null` (keep every download) must not stop the start."""
+    from medlogserver.config import Config
+
+    monkeypatch.setenv("DRUG_IMPORTER_KEEP_DOWNLOADED_DATASETS", env_value)
+    assert Config().DRUG_IMPORTER_KEEP_DOWNLOADED_DATASETS == expected
+
+
+@pytest.mark.parametrize("env_value", ["", "-1", "two"])
+def test_keep_downloaded_datasets_rejects_other_values(monkeypatch, env_value):
+    from pydantic import ValidationError
+
+    from medlogserver.config import Config
+
+    monkeypatch.setenv("DRUG_IMPORTER_KEEP_DOWNLOADED_DATASETS", env_value)
+    with pytest.raises(ValidationError):
+        Config()

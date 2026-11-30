@@ -115,11 +115,13 @@ class DrugImportRecovery:
         3. marks `queued` versions whose source files are gone as failed (not
            counted as an attempt),
         4. queues a loader job for `queued` versions that have none,
-        5. schedules a retry of a failed release (see `schedule_retries()`),
-        6. queues a search index rebuild when the index is not built from the
+        5. queues a search index rebuild when the index is not built from the
            active version (it never imports anything, so the import hours do not
-           hold it back),
-        7. queues the cleaning job when failed or replaced versions still hold rows.
+           hold it back, and the job runner runs it before any import),
+        6. schedules a retry of a failed release (see `schedule_retries()`),
+        7. queues the cleaning job when failed or replaced versions still hold rows,
+        8. queues the export schema build when the active version has none (an
+           import that was stopped after its activation never queued it).
 
         Every step is idempotent, so a second run changes nothing.
         """
@@ -128,16 +130,19 @@ class DrugImportRecovery:
         await self._activate_or_supersede_unactivated_versions(report)
         report.versions_without_source = await self._fail_queued_imports_without_source()
         report.queued_jobs.extend(await self._ensure_load_job_for_queued_imports())
+        index_job = await self._ensure_search_index_matches_active_version(report)
+        if index_job is not None:
+            report.queued_jobs.append(index_job)
         retry = await self.schedule_retries()
         if retry is not None:
             report.retry_version, retry_job = retry
             report.queued_jobs.append(retry_job)
-        index_job = await self._ensure_search_index_matches_active_version(report)
-        if index_job is not None:
-            report.queued_jobs.append(index_job)
         cleaning_job = await self._ensure_cleaning_job_if_needed()
         if cleaning_job is not None:
             report.queued_jobs.append(cleaning_job)
+        export_schema_job = await self._ensure_export_schema_build_if_missing()
+        if export_schema_job is not None:
+            report.queued_jobs.append(export_schema_job)
         if report.changed_anything:
             log.info(
                 "Drug import recovery at worker start: "
@@ -350,16 +355,6 @@ class DrugImportRecovery:
             await self.importer.activate_dataset()
         finally:
             self.importer._ensured_dataset_version = previous
-        try:
-            from medlogserver.worker.tasks.export_schema_build import (
-                queue_export_schema_build_if_missing,
-            )
-
-            await queue_export_schema_build_if_missing()
-        except Exception:
-            log.exception(
-                "Could not queue the export schema build for the activated drug dataset."
-            )
 
     async def _mark_superseded(
         self,
@@ -538,6 +533,26 @@ class DrugImportRecovery:
             task=Tasks.DRUG_DATA_CLEANING,
             tags=["drug-cleaning", "drug-import-recovery"],
         )
+
+    async def _ensure_export_schema_build_if_missing(self) -> Optional[WorkerJob]:
+        """Queue the export schema build when the active version has no schemas.
+
+        An import queues the build as a follow-up job after its search index build.
+        A worker stop in between left the active version without export schemas,
+        and with a separate worker container nothing else queued the build until
+        the web server restarted.
+        """
+        from medlogserver.worker.tasks.export_schema_build import (
+            queue_export_schema_build_if_missing,
+        )
+
+        try:
+            return await queue_export_schema_build_if_missing()
+        except Exception:
+            log.exception(
+                "Could not queue the export schema build for the active drug dataset."
+            )
+            return None
 
     # ------------------------------------------------------------------ jobs
 

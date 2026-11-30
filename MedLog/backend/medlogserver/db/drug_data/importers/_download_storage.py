@@ -267,6 +267,14 @@ def extract_release(archive: Path | str, target_dir: Path | str) -> Path:
 _BROKEN_ARCHIVE_ERRORS = (zipfile.BadZipFile, zlib.error, EOFError)
 
 
+class BrokenReleaseArchiveError(Exception):
+    """The archive of a release was downloaded completely but can not be extracted.
+
+    Raised by `fetch_and_extract_release()` with the extraction error as its cause.
+    A download that breaks off raises the error of the transfer instead.
+    """
+
+
 def fetch_and_extract_release(
     ftp_client, remote_path: Path | str, storage_dir: Path | str, version: str
 ) -> Path:
@@ -278,6 +286,10 @@ def fetch_and_extract_release(
 
     Returns:
         The directory holding the release files (see `extract_release()`).
+
+    Raises:
+        BrokenReleaseArchiveError: The freshly downloaded archive can not be
+            extracted.
     """
     storage_dir = Path(storage_dir)
     storage_dir.mkdir(parents=True, exist_ok=True)
@@ -285,13 +297,22 @@ def fetch_and_extract_release(
     downloaded = fetch_release_archive(ftp_client, remote_path, archive)
     try:
         return extract_release(archive, storage_dir / version)
-    except _BROKEN_ARCHIVE_ERRORS:
+    except _BROKEN_ARCHIVE_ERRORS as error:
         if downloaded:
-            raise
+            raise BrokenReleaseArchiveError(
+                f"The downloaded drug data archive `{archive}` of release `{version}` "
+                f"can not be extracted: {error!r}"
+            ) from error
         log.warning(
             f"Drug data archive `{archive}` from an earlier download is broken. "
             "Downloading it again."
         )
         archive.unlink(missing_ok=True)
-        fetch_release_archive(ftp_client, remote_path, archive)
+    fetch_release_archive(ftp_client, remote_path, archive)
+    try:
         return extract_release(archive, storage_dir / version)
+    except _BROKEN_ARCHIVE_ERRORS as error:
+        raise BrokenReleaseArchiveError(
+            f"The downloaded drug data archive `{archive}` of release `{version}` "
+            f"can not be extracted: {error!r}"
+        ) from error

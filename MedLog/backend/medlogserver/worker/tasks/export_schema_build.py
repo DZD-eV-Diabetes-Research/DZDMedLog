@@ -5,7 +5,8 @@ dataset (reference list values), so they are built by a worker job:
 
 * as follow-up of a successful drug data load (`TaskDrugDataLoading`),
 * on startup, when no schema exists for the running MedLog version and the active
-  drug dataset version (`queue_export_schema_build_if_missing()`, called by `init_db()`).
+  drug dataset version (`queue_export_schema_build_if_missing()`, called by `init_db()`
+  and by the drug import recovery at worker start).
 
 The API only reads the stored result, see `api/routes/routes_export.py`.
 """
@@ -24,7 +25,7 @@ from medlogserver.db.drug_data.drug_lov_values import DrugAttrFieldLovItemCRUD
 from medlogserver.db.drug_data.importers import DRUG_IMPORTERS
 from medlogserver.model.drug_data.drug_dataset_version import DrugDataSetVersion
 from medlogserver.model.export_schema import ExportSchema, ExportSchemaFormat
-from medlogserver.model.worker_job import WorkerJobCreate, WorkerJobState
+from medlogserver.model.worker_job import WorkerJob, WorkerJobCreate, WorkerJobState
 from medlogserver.worker.task import TaskBase
 from medlogserver.worker.tasks import Tasks
 from medlogserver.worker.tasks.export_layout import ExportLayout
@@ -134,19 +135,22 @@ async def create_export_schema_build_job(
     async with get_async_session_context() as session:
         async with WorkerJobCRUD.crud_context(session) as worker_job_crud:
             log.debug(f"Create Task ExportSchemaBuild Job {job}")
-            await worker_job_crud.create(job)
+            return await worker_job_crud.create(job)
 
 
-async def queue_export_schema_build_if_missing():
+async def queue_export_schema_build_if_missing() -> Optional[WorkerJob]:
     """Startup check: queue a build if the stored schemas do not fit the running version.
 
     The fixed export columns change with the MedLog code, so a new release needs new
     schemas even without a new drug import. Nothing is queued while no drug dataset is
     active (the drug data load queues the build) or while a build job is pending.
+
+    Returns:
+        The queued build job, or None if nothing was queued.
     """
     drug_dataset = await get_active_drug_dataset()
     if drug_dataset is None:
-        return
+        return None
     async with get_async_session_context() as session:
         async with ExportSchemaCRUD.crud_context(session) as export_schema_crud:
             export_schema_crud: ExportSchemaCRUD = export_schema_crud
@@ -155,7 +159,7 @@ async def queue_export_schema_build_if_missing():
                 drug_dataset_version=drug_dataset.dataset_version,
             )
         if set(existing_formats) == set(ExportSchemaFormat):
-            return
+            return None
         async with WorkerJobCRUD.crud_context(session) as worker_job_crud:
             worker_job_crud: WorkerJobCRUD = worker_job_crud
             pending_jobs = [
@@ -166,12 +170,12 @@ async def queue_export_schema_build_if_missing():
                 if job.get_state() in (WorkerJobState.QUEUED, WorkerJobState.RUNNING)
             ]
     if pending_jobs:
-        return
+        return None
     log.info(
         f"No export schemas for MedLog version '{medlog_version()}' and drug dataset "
         f"version '{drug_dataset.dataset_version}'. Queue a build job."
     )
-    await create_export_schema_build_job(tags=["init-job"])
+    return await create_export_schema_build_job(tags=["init-job"])
 
 
 class TaskBuildExportSchemas(TaskBase):

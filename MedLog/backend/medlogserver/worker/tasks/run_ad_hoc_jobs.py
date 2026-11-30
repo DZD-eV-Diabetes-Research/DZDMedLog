@@ -59,6 +59,26 @@ def drug_data_load_must_wait(
     return drug_data_load_window_exemption(job, has_active_dataset) is None
 
 
+def order_queued_jobs(jobs: List[WorkerJob]) -> List[WorkerJob]:
+    """The order in which one runner tick runs its queued jobs.
+
+    Jobs run one after another, and the database returns them in no defined order.
+    A drug search index rebuild goes first: it takes far less time than an import
+    or a download, and while the index is not built from the active dataset the
+    drug search is unavailable. After a worker restart the recovery can queue a
+    retry of an interrupted import next to such a rebuild; run in the other order,
+    the search would stay unavailable for the whole import. All other jobs keep
+    their order.
+    """
+
+    def is_index_rebuild(job: WorkerJob) -> bool:
+        return job.task_name == Tasks.DRUG_DATA_LOAD.name and bool(
+            (job.task_params or {}).get("index_only")
+        )
+
+    return sorted(jobs, key=lambda job: not is_index_rebuild(job))
+
+
 async def _has_active_drug_dataset() -> bool:
     from medlogserver.db.drug_data.drug_dataset_version import DrugDataSetVersionCRUD
 
@@ -110,7 +130,9 @@ class WorkerAdHocJobRunner:
         return jobs
 
     async def _pick_up_queued_jobs(self) -> List[WorkerJob]:
-        return await self._get_jobs(filter_job_state=WorkerJobState.QUEUED)
+        return order_queued_jobs(
+            await self._get_jobs(filter_job_state=WorkerJobState.QUEUED)
+        )
 
     async def _process_jobs(self, jobs: List[WorkerJob]) -> List[WorkerJob]:
         finished_jobs: List[WorkerJob] = []

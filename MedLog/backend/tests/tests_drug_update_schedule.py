@@ -515,3 +515,32 @@ def test_runner_starts_every_job_inside_the_window(isolated_db, monkeypatch):
 
     assert [job.id for job in started] == [scheduled.id]
     assert lookups == 0
+
+
+#####
+# Order of the queued jobs
+#####
+
+
+def test_runner_runs_a_search_index_rebuild_before_other_jobs():
+    """After a restart the recovery can queue a retry import next to an index rebuild.
+
+    The rebuild takes far less time and brings the drug search back, so it runs
+    first, whatever order the database returns. The other jobs keep their order.
+    """
+    retry = _job(Tasks.DRUG_DATA_LOAD)
+    download = _job(Tasks.DRUG_DATA_UPDATE_DOWNLOAD)
+    rebuild = _job(Tasks.DRUG_DATA_LOAD, task_params={"index_only": True})
+    cleaning = _job(Tasks.DRUG_DATA_CLEANING)
+    # an index_only parameter of another task means nothing
+    other = _job(Tasks.DRUG_DATA_CLEANING, task_params={"index_only": True})
+
+    ordered = run_ad_hoc_jobs.order_queued_jobs([retry, download, other, rebuild, cleaning])
+
+    assert [job.id for job in ordered] == [
+        rebuild.id,
+        retry.id,
+        download.id,
+        other.id,
+        cleaning.id,
+    ]

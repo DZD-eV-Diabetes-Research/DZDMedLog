@@ -472,7 +472,15 @@ _NOW = datetime.datetime(2026, 11, 30, 2, 0, 5, tzinfo=datetime.timezone.utc)
         (_NOW - datetime.timedelta(days=3), 3600, True),
         (_NOW - datetime.timedelta(seconds=3601), 3600, True),
         (_NOW - datetime.timedelta(seconds=10), 3600, False),
-        (_NOW - datetime.timedelta(seconds=3599), 3600, False),
+        # The hourly schedule: the run at the next full hour starts a few seconds
+        # less than an hour after the last one stored its time, and must not get
+        # the cached answer.
+        (_NOW - datetime.timedelta(seconds=3599), 3600, True),
+        (_NOW - datetime.timedelta(seconds=3300), 3600, True),
+        (_NOW - datetime.timedelta(seconds=3299), 3600, False),
+        # a short cooldown keeps a tolerance of a tenth of it
+        (_NOW - datetime.timedelta(seconds=53), 60, False),
+        (_NOW - datetime.timedelta(seconds=54), 60, True),
         (_NOW - datetime.timedelta(days=1, seconds=5), 2 * 86400, False),
         (None, 3600, True),
     ],
@@ -535,3 +543,46 @@ def test_cached_remote_check_asks_again_after_a_day(isolated_db, monkeypatch):
         == "20991231"
     )
     assert len(remote_check.calls) == 1
+
+
+def test_cached_remote_check_stores_the_time_it_started(isolated_db, monkeypatch):
+    """The next hourly run measures the cooldown from the start of this check.
+
+    A slow remote listing must not push the stored time towards the next run.
+    """
+    from medlogserver.db._session import get_async_session_context
+    from medlogserver.db.app_state import AppStateCRUD
+
+    monkeypatch.setattr(
+        importer_base.config, "DRUG_IMPORTER_REMOTE_VERSION_CHECK_COOLDOWN_TIME_SEC", 3600
+    )
+    importer = DummyDrugImporterV1()
+    asked_at = []
+
+    async def slow_remote_check():
+        asked_at.append(datetime.datetime.now(datetime.timezone.utc))
+        return "20991231"
+
+    monkeypatch.setattr(importer, "check_for_remote_latest_dataset_version", slow_remote_check)
+
+    async def _stored_time() -> datetime.datetime:
+        async with get_async_session_context() as session:
+            value = await AppStateCRUD(session=session).get(
+                key="LAST_CHECK_DRUG_DATETIME_UTC_UPDATE_AVAILABLE"
+            )
+        return datetime.datetime.fromisoformat(value)
+
+    async def _clear():
+        async with get_async_session_context() as session:
+            await AppStateCRUD(session=session).set(
+                key="LAST_CHECK_DRUG_DATETIME_UTC_UPDATE_AVAILABLE",
+                value=(
+                    datetime.datetime.now(datetime.timezone.utc)
+                    - datetime.timedelta(days=2)
+                ).isoformat(),
+            )
+
+    asyncio.run(_clear())
+    assert asyncio.run(importer._check_for_remote_latest_dataset_version_cached()) == "20991231"
+    assert len(asked_at) == 1
+    assert asyncio.run(_stored_time()) <= asked_at[0]

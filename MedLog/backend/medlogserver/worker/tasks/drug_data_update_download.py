@@ -14,7 +14,10 @@ import gc
 from medlogserver.config import Config
 from medlogserver.log import get_logger
 from medlogserver.db.drug_data.importers._base import DrugDataSetImporterBase
-from medlogserver.utils import to_path, get_default_file_data
+from medlogserver.db.drug_data.importers._download_storage import (
+    BrokenReleaseArchiveError,
+)
+from medlogserver.utils import to_path, get_default_file_data, get_now_datetime
 from medlogserver.db._session import get_async_session_context
 from medlogserver.model import MedLogBaseModel
 from medlogserver.db._base_crud import CRUDBase
@@ -83,9 +86,13 @@ class DrugDataUpdateDownloader:
                 )
                 return False
         log.info(f"[DRUG DATA DOWNLOADER]: Download drug dataset update `{version}`...")
-        downloaded_importer = await self.importer.download_remote_dataset_update(
-            version=version
-        )
+        try:
+            downloaded_importer = await self.importer.download_remote_dataset_update(
+                version=version
+            )
+        except BrokenReleaseArchiveError as error:
+            await self._register_broken_release(version, error)
+            raise
         if downloaded_importer is None:
             log.warning(
                 f"[DRUG DATA DOWNLOADER]: Drug dataset update `{version}` could not be "
@@ -107,6 +114,41 @@ class DrugDataUpdateDownloader:
         # The new release is queued now, so it is protected. Older downloads go.
         await self.importer.prune_downloaded_releases()
         return True
+
+    async def _register_broken_release(
+        self, version: str, error: BrokenReleaseArchiveError
+    ) -> DrugDataSetVersion:
+        """Record a release whose archive can not be extracted as a failed attempt.
+
+        Without a dataset version row the update check would offer the release at
+        every run, and every run would download several GB again until the source
+        replaces the archive. The row counts as a started import attempt, so
+        DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS ends this, and a manual update can still
+        try again. It holds no drug data, so it is marked as cleaned.
+        """
+        now = get_now_datetime()
+        row = DrugDataSetVersion(
+            dataset_version=version,
+            dataset_source_name=self.importer.dataset_name,
+            dataset_link=self.importer.dataset_link,
+            is_custom_drugs_collection=False,
+            current_active=None,
+            import_path=None,
+            import_status="failed",
+            import_start_datetime_utc=now,
+            import_end_datetime_utc=now,
+            import_error=str(error),
+            cleaned_date_datetime_utc=now,
+        )
+        async with get_async_session_context() as session:
+            session.add(row)
+            await session.commit()
+            await session.refresh(row)
+        log.error(
+            f"[DRUG DATA DOWNLOADER]: {error} Recorded as a failed import attempt of "
+            f"release `{version}`."
+        )
+        return row
 
     async def _get_registered_dataset_version(
         self, version: str

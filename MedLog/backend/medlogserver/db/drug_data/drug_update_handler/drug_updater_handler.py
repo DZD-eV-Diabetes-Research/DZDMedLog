@@ -89,11 +89,46 @@ class DrugUpdateHandler:
             data_download_job = await worker_job_crud.create(data_download_job)
             if http_response:
                 http_response.status_code = status.HTTP_201_CREATED
+        elif self.user_id is not None:
+            # A release that is already downloaded (or queued for a retry by the
+            # recovery) blocks a new download. Its load job may wait for
+            # DRUG_DATA_IMPORT_ALLOWED_HOURS; a manual update starts it right away.
+            if await self._start_waiting_imports_now(worker_job_crud) and http_response:
+                http_response.status_code = status.HTTP_201_CREATED
         return await self._get_drug_update_status(
             drug_dataset_version_crud,
             worker_job_crud,
             ignore_attempt_limit=ignore_attempt_limit,
         )
+
+    async def _start_waiting_imports_now(self, worker_job_crud: WorkerJobCRUD) -> bool:
+        """Hand the queued drug data load jobs that no user started to this user.
+
+        The job runner holds back a load job outside DRUG_DATA_IMPORT_ALLOWED_HOURS
+        unless a user started it, so the job starts at the next runner tick.
+
+        Returns:
+            True if a job was handed over.
+        """
+        waiting_jobs = [
+            job
+            for job in await worker_job_crud.list(
+                filter_task=Tasks.DRUG_DATA_LOAD,
+                filter_job_state=WorkerJobState.QUEUED,
+            )
+            if job.user_id is None and not (job.task_params or {}).get("index_only")
+        ]
+        for job in waiting_jobs:
+            log.info(
+                f"Drug data load job (id={job.id}, tags {job.tags}) is started by a manual "
+                f"update of user {self.user_id} and no longer waits for "
+                "DRUG_DATA_IMPORT_ALLOWED_HOURS."
+            )
+            job.user_id = self.user_id
+            worker_job_crud.session.add(job)
+        if waiting_jobs:
+            await worker_job_crud.session.commit()
+        return bool(waiting_jobs)
 
     async def _get_drug_loading_worker_jobs(
         self,

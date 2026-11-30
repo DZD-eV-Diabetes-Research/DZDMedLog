@@ -629,6 +629,62 @@ def test_stuck_instance_recovers_at_worker_start_without_manual_sql(
     asyncio.run(scenario())
 
 
+def test_stuck_instance_with_its_files_serves_the_search_during_the_retry(
+    isolated_db, tmp_path, monkeypatch
+):
+    """The files of the interrupted release survived the restart (persistent storage).
+
+    The recovery queues a retry of the import next to the index rebuild. The
+    rebuild from the complete dataset runs first, so the search works again during
+    the whole retry and not only after it.
+    """
+    from medlogserver.db._session import get_async_session_context
+    from medlogserver.worker.tasks.run_ad_hoc_jobs import WorkerAdHocJobRunner
+
+    _patch_remote_latest(monkeypatch, STUCK)
+    monkeypatch.setattr(run_ad_hoc_jobs.config, "DRUG_DATA_IMPORT_ALLOWED_HOURS", None)
+    calls = []
+    index_ready_during_import = []
+    fake_import = _fake_run_import(3, False, calls)
+
+    async def run_import(self):
+        index_ready_during_import.append(await GenericSQLDrugSearchEngine().index_ready())
+        await fake_import(self)
+
+    monkeypatch.setattr(IMPORTER_CLASS, "run_import", run_import)
+
+    async def scenario():
+        release = str(_complete_release_dir(tmp_path, STUCK))
+        async with get_async_session_context() as session:
+            seeded = await _seed_stuck_instance(session, release)
+        rows = seeded["rows"]
+
+        await worker_module._fence_stale_running_jobs()
+        report = await _recovery().recover_after_worker_start()
+
+        assert report.retry_version is not None
+        queued_loads = _queued(await _jobs(Tasks.DRUG_DATA_LOAD))
+        assert sorted(bool((j.task_params or {}).get("index_only")) for j in queued_loads) == [
+            False,
+            True,
+        ]
+        picked = await WorkerAdHocJobRunner()._pick_up_queued_jobs()
+        assert picked[0].task_params == {"index_only": True}
+
+        await WorkerAdHocJobRunner(delete_finished_jobs_after_n_minutes=None).run()
+
+        # the search was built from the complete dataset before the retry started
+        assert index_ready_during_import == [True]
+        assert calls == [report.retry_version.id]
+        retried = await _get(report.retry_version.id)
+        assert (retried.import_status, retried.current_active) == ("done", True)
+        assert (await _get(rows["active"].id)).current_active is False
+        state = await _index_state()
+        assert state.last_index_build_based_on_drug_datasetversion_id == retried.id
+
+    asyncio.run(scenario())
+
+
 def test_fresh_instance_stuck_on_its_first_import_recovers(isolated_db, tmp_path, monkeypatch):
     """No complete dataset at all: the first import was interrupted."""
     from medlogserver.db._session import get_async_session_context
@@ -1177,6 +1233,88 @@ def test_finished_but_never_activated_version_is_activated_at_worker_start(isola
     asyncio.run(scenario())
 
 
+def test_import_marked_failed_by_another_worker_is_never_activated(
+    isolated_db, tmp_path, monkeypatch
+):
+    """Two workers at once: the second one's recovery fails the running import.
+
+    The first worker's import must then not activate the version when it ends:
+    the second worker's cleaner deletes its rows, and the complete dataset would
+    be replaced by a partial one.
+    """
+    calls = []
+    fake_import = _fake_run_import(4, False, calls)
+
+    async def run_import(self):
+        await fake_import(self)
+        # meanwhile another worker starts and treats the import as interrupted
+        await _recovery()._fail_interrupted_imports()
+
+    monkeypatch.setattr(IMPORTER_CLASS, "run_import", run_import)
+
+    async def scenario():
+        await _seed_field_definitions()
+        active = _version(ACTIVE, "done", current_active=True)
+        queued = _version(
+            STUCK, "queued", started=False, import_path=str(_complete_release_dir(tmp_path, STUCK))
+        )
+        await _add(active, queued)
+
+        job = await _run_load_job()
+
+        assert job.get_state() == WorkerJobState.FAILED
+        assert "is not activated" in job.last_error
+        assert calls == [queued.id]
+        not_activated = await _get(queued.id)
+        assert not_activated.import_status == "failed"
+        assert not_activated.current_active is None
+        assert not_activated.import_error.startswith("Import interrupted")
+        still_active = await _get(active.id)
+        assert (still_active.import_status, still_active.current_active) == ("done", True)
+        assert still_active.disabled_date_datetime_utc is None
+        assert (await _get_current_active()).id == active.id
+        # its rows are removed
+        assert len(_queued(await _jobs(Tasks.DRUG_DATA_CLEANING))) == 1
+
+    asyncio.run(scenario())
+
+
+def test_recovery_activation_is_refused_when_the_status_changed(isolated_db):
+    async def scenario():
+        active = _version(ACTIVE, "done", current_active=True)
+        failed = _version(NEWER, "failed")
+        await _add(active, failed)
+
+        with pytest.raises(importer_base.DrugDatasetActivationRefused):
+            await _recovery()._activate(failed)
+
+        assert (await _get(failed.id)).current_active is None
+        assert (await _get_current_active()).id == active.id
+
+    asyncio.run(scenario())
+
+
+def test_recovery_queues_the_export_schema_build_for_the_active_version(isolated_db):
+    """An import was stopped after its activation, before its follow-up jobs."""
+
+    async def scenario():
+        replaced = _version(ACTIVE, "done", current_active=False)
+        active = _version(NEWER, "done", current_active=True, activated_date_datetime_utc=_now())
+        await _add(replaced, active)
+
+        report = await _recovery().recover_after_worker_start()
+
+        builds = _queued(await _jobs(Tasks.EXPORT_SCHEMA_BUILD))
+        assert len(builds) == 1
+        assert builds[0].id in [j.id for j in report.queued_jobs]
+
+        # queued once
+        await _recovery().recover_after_worker_start()
+        assert len(_queued(await _jobs(Tasks.EXPORT_SCHEMA_BUILD))) == 1
+
+    asyncio.run(scenario())
+
+
 def test_finished_but_never_activated_older_version_is_superseded(isolated_db):
     async def scenario():
         active = _version(NEWER, "done", current_active=True)
@@ -1302,6 +1440,72 @@ def test_admin_update_ignores_the_attempt_limit_and_the_download_does_not_check_
         assert sorted(r.import_status for r in stuck_rows) == ["failed"] * 3 + ["queued"]
         loads = _queued(await _jobs(Tasks.DRUG_DATA_LOAD))
         assert len(loads) == 1 and f"version:{STUCK}" in loads[0].tags
+
+    asyncio.run(scenario())
+
+
+def test_admin_update_starts_an_import_that_waits_for_the_allowed_hours(
+    isolated_db, tmp_path, monkeypatch
+):
+    """The recovery queued a retry outside the window, an administrator starts it."""
+    from medlogserver.api.routes import routes_drug_db_updater
+    from medlogserver.db._session import get_async_session_context
+    from medlogserver.db.drug_data.drug_dataset_version import DrugDataSetVersionCRUD
+    from medlogserver.db.worker_job import WorkerJobCRUD
+
+    _patch_remote_latest(monkeypatch, STUCK)
+    monkeypatch.setattr(
+        routes_drug_db_updater.config, "DRUG_IMPORTER_ALLOW_MANUAL_UPDATE_DRUG_DB", True
+    )
+    outside_hours = [(_now().hour + 12) % 24]
+    monkeypatch.setattr(run_ad_hoc_jobs.config, "DRUG_DATA_IMPORT_ALLOWED_HOURS", outside_hours)
+    admin_id = uuid.uuid4()
+
+    async def scenario():
+        from medlogserver.model.user import User
+
+        await _add(User(id=admin_id, user_name="issue411-admin"))
+        await _add(
+            _version(ACTIVE, "done", current_active=True),
+            _version(STUCK, "failed", import_path=str(_complete_release_dir(tmp_path, STUCK))),
+        )
+        await _recovery().recover_after_worker_start()
+        [retry_job] = [
+            j for j in _queued(await _jobs(Tasks.DRUG_DATA_LOAD)) if not j.task_params
+        ]
+        assert retry_job.user_id is None
+        assert run_ad_hoc_jobs.drug_data_load_must_wait(
+            retry_job, run_ad_hoc_jobs.config, _now(), has_active_dataset=True
+        )
+
+        response = Response()
+        async with get_async_session_context() as session:
+            async with (
+                DrugDataSetVersionCRUD.crud_context(session) as version_crud,
+                WorkerJobCRUD.crud_context(session) as job_crud,
+            ):
+                result = await routes_drug_db_updater.trigger_drug_update_active(
+                    response=response,
+                    user=SimpleNamespace(id=admin_id),
+                    is_admin=True,
+                    drug_dataset_version_crud=version_crud,
+                    worker_job_crud=job_crud,
+                )
+
+        assert response.status_code == 201
+        assert result.update_running is True
+        # no second download of a release that is already on disk
+        assert await _jobs(Tasks.DRUG_DATA_UPDATE_DOWNLOAD) == []
+        [started] = [j for j in await _jobs(Tasks.DRUG_DATA_LOAD) if j.id == retry_job.id]
+        assert started.user_id == admin_id
+        assert not run_ad_hoc_jobs.drug_data_load_must_wait(
+            started, run_ad_hoc_jobs.config, _now(), has_active_dataset=True
+        )
+        # the index rebuild is no import and keeps running on its own
+        index_jobs = [
+            j for j in await _jobs(Tasks.DRUG_DATA_LOAD) if (j.task_params or {}).get("index_only")
+        ]
+        assert all(j.user_id is None for j in index_jobs)
 
     asyncio.run(scenario())
 
