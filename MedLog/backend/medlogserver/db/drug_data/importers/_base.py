@@ -8,7 +8,10 @@ from sqlmodel import select, and_
 from sqlalchemy.sql.operators import is_
 
 from medlogserver.db._session import get_async_session_context
-from medlogserver.model.drug_data.drug_dataset_version import DrugDataSetVersion
+from medlogserver.model.drug_data.drug_dataset_version import (
+    DrugDataSetVersion,
+    select_current_active_dataset_version,
+)
 from medlogserver.model.drug_data._base import DrugModelTableBase
 from medlogserver.model.drug_data.drug_attr_field_definition import (
     DrugAttrFieldDefinition,
@@ -274,17 +277,30 @@ class DrugDataSetImporterBase:
         return True
 
     async def _finish_import(self):
-        await self._set_dataset_version_status("done")
-        await self.activate_dataset()
+        # Marking the version done and activating it must happen in one transaction.
+        # With two commits, a crash in between leaves a complete version that is
+        # never activated and, being "done", is never imported again.
+        await self.activate_dataset(mark_done=True)
 
     async def get_currently_activated_dataset(self) -> DrugDataSetVersion | None:
-        datasets = await self.get_already_imported_datasets()
-        for dataset in datasets:
-            if dataset.current_active:
-                return dataset
-        return None
+        """The finished and activated dataset version of this importer, None if there is none.
 
-    async def activate_dataset(self) -> DrugDataSetVersion:
+        Same definition as `DrugDataSetVersionCRUD.get_current_active()`, so the export
+        schema, custom drugs and the drug search all use the same dataset version.
+        """
+        async with get_async_session_context() as session:
+            result = await session.exec(
+                select_current_active_dataset_version(self.dataset_name)
+            )
+            return result.one_or_none()
+
+    async def activate_dataset(self, mark_done: bool = False) -> DrugDataSetVersion:
+        """Make this importer's dataset version the active one and deactivate all others.
+
+        Args:
+            mark_done: Also mark the version as successfully imported, in the same
+                transaction as the activation.
+        """
         dataset_version: DrugDataSetVersion = await self._ensure_drug_dataset_version()
         query_other_active_dataset_versions = select(DrugDataSetVersion).where(
             and_(
@@ -300,15 +316,20 @@ class DrugDataSetImporterBase:
             other_dataset_versionss = result_other_active_dataset_versions.all()
             # in theory there should always be just one active drug dataset.
             # but for good measrue we assume there could be more than one because of a mistake
+            now = get_now_datetime()
             for other_dataset in other_dataset_versionss:
                 other_dataset.current_active = False
-                other_dataset.disabled_date_datetime_utc = get_now_datetime()
+                other_dataset.disabled_date_datetime_utc = now
                 log.debug(
                     f"Deactivate drug dataset {other_dataset.dataset_source_name} version: {other_dataset.dataset_version}"
                 )
                 session.add(other_dataset)
+            if mark_done:
+                dataset_version.import_status = "done"
+                dataset_version.import_error = None
+                dataset_version.import_end_datetime_utc = now
             dataset_version.current_active = True
-            dataset_version.activated_date_datetime_utc = get_now_datetime()
+            dataset_version.activated_date_datetime_utc = now
             log.debug(
                 f"Activate drug dataset {dataset_version.dataset_source_name} version: {dataset_version.dataset_version}"
             )

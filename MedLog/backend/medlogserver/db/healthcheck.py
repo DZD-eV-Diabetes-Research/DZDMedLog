@@ -66,10 +66,10 @@ class HealthcheckRead(DatabaseInteractionBase):
             self.session
         ) as dataset_version_crud:
             dataset_version_crud: DrugDataSetVersionCRUD = dataset_version_crud
-            dataset_version = await dataset_version_crud.get_current_active()
-            print("dataset_version", dataset_version)
-            if dataset_version and dataset_version.import_status == "done":
-                healthcheck.drugs_imported = True
+            # only finished, activated versions count, an import in progress does not
+            healthcheck.drugs_imported = (
+                await dataset_version_crud.get_current_active()
+            ) is not None
         # drug search check
         async with get_drug_search_context(self.session) as drug_search:
             healthcheck.drug_search_index_working = await drug_search.healthy()

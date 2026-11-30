@@ -1,8 +1,9 @@
 from typing import List, Self, Optional, Literal
 import uuid
 import datetime
-from sqlmodel import Field, SQLModel
+from sqlmodel import Field, SQLModel, select, desc
 from sqlalchemy import String, Integer, Column, SmallInteger
+from sqlalchemy.sql.operators import is_
 
 from medlogserver.model.drug_data._base import (
     DrugModelTableBase,
@@ -66,4 +67,51 @@ class DrugDataSetVersion(DrugModelTableBase, table=True):
     cleaned_date_datetime_utc: Optional[datetime.datetime] = Field(
         default=None,
         description="Datetime when the dataset was cleaned of unused drug data after being disabled.",
+    )
+
+
+# The one definition of "the active drug dataset". Everything that decides which
+# drugs users see (the drug list, the search index, the reference value lists, the
+# export schema, the health report) has to agree on it, so it lives here, where the
+# db layer and the importers can both import it.
+
+
+def current_active_dataset_version_conditions(dataset_source_name: str) -> list:
+    """WHERE conditions matching the finished and activated (non custom) dataset version.
+
+    A queued, running or failed version never matches, so an import that is in
+    progress, was interrupted or failed can not replace the previous complete dataset
+    (issue #411). Do not select the active version by sorting on `current_active`
+    instead: versions that were never activated have `current_active` NULL, and
+    PostgreSQL sorts NULL first in descending order.
+    """
+    return [
+        DrugDataSetVersion.dataset_source_name == dataset_source_name,
+        is_(DrugDataSetVersion.is_custom_drugs_collection, False),
+        is_(DrugDataSetVersion.current_active, True),
+        DrugDataSetVersion.import_status == "done",
+    ]
+
+
+def select_current_active_dataset_version(dataset_source_name: str):
+    """Query for the active dataset version of a source. Yields no row before the
+    first import of that source has finished."""
+    return (
+        select(DrugDataSetVersion)
+        .where(*current_active_dataset_version_conditions(dataset_source_name))
+        # Activation deactivates every other version, so there is at most one row.
+        # The order only makes the result deterministic should that ever break.
+        .order_by(desc(DrugDataSetVersion.dataset_version))
+        .limit(1)
+    )
+
+
+def current_active_dataset_version_id_subquery(dataset_source_name: str):
+    """Scalar subquery for the id of the active dataset version (NULL if there is none)."""
+    return (
+        select(DrugDataSetVersion.id)
+        .where(*current_active_dataset_version_conditions(dataset_source_name))
+        .order_by(desc(DrugDataSetVersion.dataset_version))
+        .limit(1)
+        .scalar_subquery()
     )

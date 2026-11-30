@@ -198,9 +198,9 @@ class DrugUpdateHandler:
             await DRUG_IMPORTER_CLASS().check_for_remote_dataset_update_available()
         )
 
-        current_drug_data_ready_to_use = False
-        if current_drug_dataset and current_drug_dataset.import_status == "done":
-            current_drug_data_ready_to_use = True
+        # get_current_active() only returns a finished, activated version. During an
+        # update it stays at the previous version until the new one is complete.
+        current_drug_data_ready_to_use = current_drug_dataset is not None
 
         # generate DrugUpdaterStatus
 

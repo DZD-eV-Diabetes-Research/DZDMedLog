@@ -98,6 +98,14 @@ class GenericSQLDrugSearchCache(SQLModel, table=True):
     is_custom_drug: bool = Field(default=False)
 
 
+def _is_finished_and_active(dataset_version: DrugDataSetVersion) -> bool:
+    """Only a completely imported and activated dataset version may back the index."""
+    return (
+        dataset_version.import_status == "done"
+        and dataset_version.current_active is True
+    )
+
+
 class GenericSQLDrugSearchEngine(MedLogDrugSearchEngineBase):
     description: str = "'Build-in' search engine. Works with every SQL Database. Does not need any additional setup. Maybe perfoms poor concerning speed and result quality."
 
@@ -156,6 +164,17 @@ class GenericSQLDrugSearchEngine(MedLogDrugSearchEngineBase):
             log.info(
                 "Skip build_index for 'GenericSQLDrugSearchEngine'-Engine: "
                 "no active drug dataset version available yet (no drug data loaded)."
+            )
+            return
+        if not _is_finished_and_active(target_drug_dataset_version):
+            # `get_current_active()` only returns finished, activated versions. Keep
+            # this guard anyway: an index built from a version whose import has not
+            # finished would look "up to date" for good (issue #411).
+            log.warning(
+                "Skip build_index for 'GenericSQLDrugSearchEngine'-Engine: drug dataset "
+                f"version '{target_drug_dataset_version.dataset_version}' is not finished "
+                f"and active (import_status={target_drug_dataset_version.import_status}, "
+                f"current_active={target_drug_dataset_version.current_active})."
             )
             return
         custom_drug_dataset_version = await self._get_custom_drugs_dataset_version()
@@ -667,6 +686,7 @@ class GenericSQLDrugSearchEngine(MedLogDrugSearchEngineBase):
         current_dataset_version = await self._get_current_dataset_version()
         return (
             current_dataset_version is not None
+            and _is_finished_and_active(current_dataset_version)
             and state.last_index_build_based_on_drug_datasetversion_id
             == current_dataset_version.id
         )
