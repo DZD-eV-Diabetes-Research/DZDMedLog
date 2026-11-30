@@ -99,7 +99,7 @@ The update status (`GET /drug/db/update`) shows the error of the last failed or 
 
 ### Downloaded files
 
-Downloads are stored in `DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR`, one archive (`<release>.zip`) and its unpacked directory per release. Use a persistent path, so a restart does not download a release again. An archive that was downloaded earlier and is complete is reused.
+Downloads are stored in `DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR`, one archive (`<release>.zip`) and its unpacked directory per release. Use a persistent path, so a restart does not download a release again. The first download creates the directory, parent directories included. If it can not be created or written to, the download fails and the update status shows why. An archive that was downloaded earlier and is complete is reused.
 
 MedLog deletes old releases in this directory before and after each download and after each successful import, and keeps the newest `DRUG_IMPORTER_KEEP_DOWNLOADED_DATASETS` (default: 2; `null` keeps all). It never deletes:
 

@@ -45,6 +45,7 @@ from medlogserver.db.drug_data.importers._base import (
     DrugDataSetImporterCapabilities,
 )
 from medlogserver.db.drug_data.importers._download_storage import (
+    ensure_storage_dir,
     fetch_and_extract_release,
 )
 from medlogserver.model.drug_data.drug_code_system import DrugCodeSystem
@@ -487,8 +488,10 @@ class DummyDrugImporterV1(DrugDataSetImporterBase):
                 )
                 return None
             new_remote_version_zip_file = remote_release_files[0].name
-            storage_dir = Path(config.DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR)
-            storage_dir.mkdir(parents=True, exist_ok=True)
+            # The first download creates the directory (parents included).
+            storage_dir = ensure_storage_dir(
+                config.DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR
+            )
             await self._prune_before_download(new_version_string, storage_dir)
             dummy_dataset_dir = fetch_and_extract_release(
                 ftp_client,

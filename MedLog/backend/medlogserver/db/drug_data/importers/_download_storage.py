@@ -267,6 +267,38 @@ def extract_release(archive: Path | str, target_dir: Path | str) -> Path:
 _BROKEN_ARCHIVE_ERRORS = (zipfile.BadZipFile, zlib.error, EOFError)
 
 
+class DrugDataStorageDirError(Exception):
+    """DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR can not be created or written to."""
+
+
+def ensure_storage_dir(storage_dir: Path | str) -> Path:
+    """Create the download directory, parents included, if it does not exist yet.
+
+    Raises:
+        DrugDataStorageDirError: The directory can not be created, is no
+            directory, or the MedLog process can not write to it.
+    """
+    storage_dir = Path(storage_dir)
+    hint = (
+        "Create it, or set DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR to a directory "
+        "the MedLog process can write to."
+    )
+    try:
+        storage_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        raise DrugDataStorageDirError(
+            f"The drug data download directory `{storage_dir}` "
+            f"(DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR) can not be created: {error}. {hint}"
+        ) from error
+    if not os.access(storage_dir, os.W_OK | os.X_OK):
+        raise DrugDataStorageDirError(
+            f"The drug data download directory `{storage_dir}` "
+            f"(DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR) is not writable for the MedLog "
+            f"process. {hint}"
+        )
+    return storage_dir
+
+
 class BrokenReleaseArchiveError(Exception):
     """The archive of a release was downloaded completely but can not be extracted.
 
@@ -290,9 +322,9 @@ def fetch_and_extract_release(
     Raises:
         BrokenReleaseArchiveError: The freshly downloaded archive can not be
             extracted.
+        DrugDataStorageDirError: `storage_dir` can not be created or written to.
     """
-    storage_dir = Path(storage_dir)
-    storage_dir.mkdir(parents=True, exist_ok=True)
+    storage_dir = ensure_storage_dir(storage_dir)
     archive = release_archive_path(storage_dir, version)
     downloaded = fetch_release_archive(ftp_client, remote_path, archive)
     try:

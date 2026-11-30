@@ -9,6 +9,8 @@ Covers:
   the suffix (not the characters `.`, `z`, `i`, `p`).
 - The MMI download fetches exactly the archive of the requested release and
   stores it with a single `.zip` suffix.
+- The first download creates a missing storage directory, parents included, and
+  fails with a clear error when it can not.
 - The cooldown of the cached remote version check counts whole days.
 
 Most tests need no database. The cached check test uses the isolated database.
@@ -16,6 +18,7 @@ Most tests need no database. The cached check test uses the isolated database.
 
 import asyncio
 import datetime
+import os
 import uuid
 import zipfile
 from pathlib import Path
@@ -30,6 +33,10 @@ from medlogserver.db.drug_data.importers import mmi_pharmindex
 from medlogserver.db.drug_data.importers import dummy_drugs
 from medlogserver.db.drug_data.importers.mmi_pharmindex import MMIPharmindex1_32
 from medlogserver.db.drug_data.importers.dummy_drugs import DummyDrugImporterV1
+from medlogserver.db.drug_data.importers._download_storage import (
+    DrugDataStorageDirError,
+    ensure_storage_dir,
+)
 from medlogserver.model.drug_data.drug_dataset_version import DrugDataSetVersion
 from medlogserver.utils import FTPClient
 from medlogserver.worker.tasks.drug_data_update_download import (
@@ -419,6 +426,81 @@ def test_mmi_download_without_update_returns_none(monkeypatch, mmi_storage_dir: 
 
     assert asyncio.run(importer.download_remote_dataset_update()) is None
     assert ftp.downloads == []
+
+
+def test_mmi_first_download_creates_a_missing_storage_dir_with_its_parents(
+    tmp_path, monkeypatch
+):
+    """A newly configured storage dir does not exist before the first download."""
+    storage_dir = tmp_path / "data" / "tmp" / "drugdata"
+    monkeypatch.setattr(
+        mmi_pharmindex.config, "DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR", str(storage_dir)
+    )
+    ftp = _FakeMmiFtp([_file(f"{MMI_TARGET}.zip")])
+    importer = _mmi_importer_with_ftp(monkeypatch, ftp)
+    monkeypatch.setattr(importer, "prune_downloaded_releases", _CallRecorder([]))
+    assert not (tmp_path / "data").exists()
+
+    assert asyncio.run(importer.download_remote_dataset_update(version=MMI_TARGET)) is importer
+
+    assert storage_dir.is_dir()
+    assert (storage_dir / f"{MMI_TARGET}.zip").is_file()
+    assert Path(importer.source_dir) == storage_dir / MMI_TARGET
+
+
+def test_mmi_download_fails_clearly_when_the_storage_dir_can_not_be_created(
+    tmp_path, monkeypatch
+):
+    blocker = tmp_path / "data"
+    blocker.write_text("a file where a directory is expected")
+    storage_dir = blocker / "drugdata"
+    monkeypatch.setattr(
+        mmi_pharmindex.config, "DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR", str(storage_dir)
+    )
+    ftp = _FakeMmiFtp([_file(f"{MMI_TARGET}.zip")])
+    importer = _mmi_importer_with_ftp(monkeypatch, ftp)
+    prune = _CallRecorder([])
+    monkeypatch.setattr(importer, "prune_downloaded_releases", prune)
+
+    with pytest.raises(DrugDataStorageDirError) as error:
+        asyncio.run(importer.download_remote_dataset_update(version=MMI_TARGET))
+
+    message = str(error.value)
+    assert str(storage_dir) in message
+    assert "DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR" in message
+    assert "can not be created" in message
+    assert ftp.downloads == []
+    assert prune.calls == []
+
+
+def test_ensure_storage_dir_rejects_a_file(tmp_path):
+    a_file = tmp_path / "drugdata"
+    a_file.write_text("not a directory")
+    with pytest.raises(DrugDataStorageDirError, match="DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR"):
+        ensure_storage_dir(a_file)
+
+
+@pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0,
+    reason="root can write to any directory",
+)
+def test_ensure_storage_dir_rejects_a_directory_it_can_not_write_to(tmp_path):
+    read_only = tmp_path / "drugdata"
+    read_only.mkdir()
+    read_only.chmod(0o555)
+    try:
+        with pytest.raises(DrugDataStorageDirError, match="not writable"):
+            ensure_storage_dir(read_only)
+    finally:
+        read_only.chmod(0o755)
+
+
+def test_ensure_storage_dir_keeps_an_existing_dir(tmp_path):
+    storage_dir = tmp_path / "drugdata"
+    storage_dir.mkdir()
+    (storage_dir / "keep.txt").write_text("x")
+    assert ensure_storage_dir(str(storage_dir)) == storage_dir
+    assert (storage_dir / "keep.txt").read_text() == "x"
 
 
 #####

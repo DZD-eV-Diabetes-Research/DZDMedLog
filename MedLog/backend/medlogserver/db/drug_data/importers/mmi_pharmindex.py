@@ -45,6 +45,7 @@ from medlogserver.db.drug_data.importers._base import (
     MarketAccessabilityDefinition,
 )
 from medlogserver.db.drug_data.importers._download_storage import (
+    ensure_storage_dir,
     fetch_and_extract_release,
 )
 from medlogserver.model.drug_data.drug_code_system import DrugCodeSystem
@@ -853,8 +854,8 @@ class MMIPharmindex1_32(DrugDataSetImporterBase):
             )
             return None
 
-        storage_dir = Path(config.DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR)
-        storage_dir.mkdir(parents=True, exist_ok=True)
+        # The first download creates the directory (parents included).
+        storage_dir = ensure_storage_dir(config.DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR)
         # Make room before a download of several GB.
         await self._prune_before_download(new_version_string, storage_dir)
         remote_path = Path(MMI_REMOTE_DIR, remote_zip_name)
