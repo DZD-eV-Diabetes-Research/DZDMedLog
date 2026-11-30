@@ -21,14 +21,17 @@ from pathlib import Path
 MODULE_DIR = Path(__file__).parent.parent
 MODULE_PARENT_DIR = MODULE_DIR.parent.absolute()
 sys.path.insert(0, os.path.normpath(MODULE_PARENT_DIR))
-os.environ["SERVER_SESSION_SECRET"] = (
-    "PLACEHOLDER_with_64_chars08weozhfkjdshm,ujkghizutg7izulkjfjdet7g"
-)
-os.environ["ADMIN_USER_PW"] = "PLACEHOLDER"
-
 from medlogserver.config import Config as MedLogServerConfig
 
-medlogserver_config = MedLogServerConfig()
+# The migrations only need the database URL. Placeholders for the required
+# settings that have nothing to do with it let the alembic CLI run without a
+# full configuration. They are passed to this one config object only and never
+# written to os.environ: the server runs the migrations in its own process, and
+# every config object created afterwards must still see the configured values.
+medlogserver_config = MedLogServerConfig(
+    SERVER_SESSION_SECRET="PLACEHOLDER_with_64_chars08weozhfkjdshm,ujkghizutg7izulkjfjdet7g",
+    ADMIN_USER_PW="PLACEHOLDER",
+)
 
 
 from sqlmodel import SQLModel

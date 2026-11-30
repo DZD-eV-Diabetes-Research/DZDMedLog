@@ -1,0 +1,61 @@
+"""Running the database migrations must not change the settings of the process.
+
+The server runs the alembic migrations in its own process before it builds the
+web app. Every Config object created after that must still see the values the
+operator configured, not values the migration environment needed for itself.
+In-process style: no live server involved, the migrations run against a
+temporary SQLite database.
+"""
+
+import os
+
+import pytest
+
+from medlogserver.config import Config
+from medlogserver.run_db_migrations import run_db_migrations
+
+REAL_SESSION_SECRET = "configured_session_secret_" + "x" * 64
+REAL_ADMIN_PW = "configured-admin-password"
+
+
+@pytest.fixture
+def migration_db(tmp_path, monkeypatch):
+    db_file = tmp_path / "migrations.sqlite"
+    monkeypatch.setenv("SQL_DATABASE_URL", f"sqlite+aiosqlite:///{db_file}")
+    return db_file
+
+
+def test_migrations_keep_configured_settings(migration_db, monkeypatch):
+    monkeypatch.setenv("SERVER_SESSION_SECRET", REAL_SESSION_SECRET)
+    monkeypatch.setenv("ADMIN_USER_PW", REAL_ADMIN_PW)
+
+    run_db_migrations()
+
+    assert migration_db.exists()
+    assert os.environ["SERVER_SESSION_SECRET"] == REAL_SESSION_SECRET
+    assert os.environ["ADMIN_USER_PW"] == REAL_ADMIN_PW
+    config = Config()
+    assert config.SERVER_SESSION_SECRET.get_secret_value() == REAL_SESSION_SECRET
+    assert config.ADMIN_USER_PW.get_secret_value() == REAL_ADMIN_PW
+
+
+def test_migrations_keep_settings_from_secret_files(
+    migration_db, tmp_path, monkeypatch
+):
+    # Environment variables take precedence over secret files (e.g. Docker
+    # secrets), so the migrations must not leave any value in the environment.
+    secrets_dir = tmp_path / "secrets"
+    secrets_dir.mkdir()
+    (secrets_dir / "SERVER_SESSION_SECRET").write_text(REAL_SESSION_SECRET + "\n")
+    (secrets_dir / "ADMIN_USER_PW").write_text(REAL_ADMIN_PW + "\n")
+    monkeypatch.setenv("MEDLOG_SECRETS_DIR", str(secrets_dir))
+    monkeypatch.delenv("SERVER_SESSION_SECRET", raising=False)
+    monkeypatch.delenv("ADMIN_USER_PW", raising=False)
+
+    run_db_migrations()
+
+    assert "SERVER_SESSION_SECRET" not in os.environ
+    assert "ADMIN_USER_PW" not in os.environ
+    config = Config()
+    assert config.SERVER_SESSION_SECRET.get_secret_value() == REAL_SESSION_SECRET
+    assert config.ADMIN_USER_PW.get_secret_value() == REAL_ADMIN_PW
