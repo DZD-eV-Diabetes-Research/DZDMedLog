@@ -37,10 +37,10 @@ or
 ### Run backend worker seperate
 
 Start server without background worker
-`docker run -v ./data:/data -e DEMO_MODE=true -e BACKGROUND_WORKER_IN_EXTRA_PROCESS=false dzdde/dzdmedlog-server`
+`docker run -v ./data:/data -e DEMO_MODE=true -e BACKGROUND_WORKER_START_IN_EXTRA_PROCESS=false dzdde/dzdmedlog-server`
 
 
 Start extra container with background worker
-`docker run -v ./data:/data -e BACKGROUND_WORKER_IN_EXTRA_PROCESS=false dzdde/dzdmedlog-server --run_worker_only`
+`docker run -v ./data:/data dzdde/dzdmedlog-server --run_worker_only`
 
 > test comment. ignore this

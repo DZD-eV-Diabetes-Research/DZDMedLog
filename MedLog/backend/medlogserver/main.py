@@ -134,12 +134,6 @@ def start():
     )
     uvicorn_server = uvicorn.Server(config=uvicorn_config)
 
-    async def _run():
-        await init_db()
-        await uvicorn_server.serve()
-
-    asyncio.run(_run())
-
     if config.DEMO_MODE:
         log.warning(
             f"Hey, we are in demo mode. Login as admin with the following account:"
@@ -147,37 +141,45 @@ def start():
         log.info(
             f"USERNAME: {config.ADMIN_USER_NAME}\nPASSWORD: {config.ADMIN_USER_PW.get_secret_value()}"
         )
-    cancel_background_worker_func = lambda: log.info(
-        "No background worker shutdown neccessary"
-    )
+
+    background_worker: Optional[multiprocessing.Process] = None
     if config.BACKGROUND_WORKER_START_IN_EXTRA_PROCESS:
-        # Start background worker in second process
+        # Start the worker before the web server runs: serving blocks until the
+        # server shuts down. The fork happens before this process has an event loop
+        # or an open database connection, so the worker inherits neither. The
+        # migrations have run, and the worker waits on its own for the default jobs
+        # that init_db() creates.
         background_worker = run_background_worker(run_in_extra_process=True)
 
-        def cancel_background_worker():
-            log.info("Stop background worker process...")
-            background_worker.terminate()
-            time.sleep(3)
-            if background_worker.is_alive():
-                log.info("Kill background worker...")
-                background_worker.kill()
-            background_worker.join()
-
-        cancel_background_worker_func = cancel_background_worker
-        fast_api_app_container.add_shutdown_callback(cancel_background_worker)
+    async def _run():
+        await init_db()
+        await uvicorn_server.serve()
 
     try:
-        log.debug("Start uvicorn server...")
-        event_loop.run_until_complete(uvicorn_server.serve())
-    except (KeyboardInterrupt, Exception) as e:
-        if isinstance(e, KeyboardInterrupt):
-            log.info("KeyboardInterrupt shutdown...")
-        if isinstance(e, Exception):
-            log.info("Panic shutdown...")
-        if background_worker is not None and background_worker.is_alive():
-            cancel_background_worker_func()
-        if isinstance(e, Exception):
-            raise e
+        asyncio.run(_run())
+    except KeyboardInterrupt:
+        log.info("KeyboardInterrupt shutdown...")
+    finally:
+        if background_worker is not None:
+            stop_background_worker(background_worker)
+
+
+def stop_background_worker(
+    background_worker: multiprocessing.Process, timeout_sec: float = 3
+):
+    """Terminate the worker process started with the web server, kill it if needed."""
+    from medlogserver.log import get_logger
+
+    log = get_logger()
+    if not background_worker.is_alive():
+        return
+    log.info("Stop background worker process...")
+    background_worker.terminate()
+    background_worker.join(timeout=timeout_sec)
+    if background_worker.is_alive():
+        log.info("Kill background worker...")
+        background_worker.kill()
+        background_worker.join()
 
 
 if __name__ == "__main__":

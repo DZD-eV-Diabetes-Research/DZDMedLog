@@ -397,7 +397,12 @@ def live_server(database):
     server_proc = _start_subprocess(
         "server",
         [sys.executable, str(MEDLOG_MAIN)],
-        extra_env={"LOG_LEVEL": os.environ.get("LOG_LEVEL", "DEBUG")},
+        extra_env={
+            "LOG_LEVEL": os.environ.get("LOG_LEVEL", "DEBUG"),
+            # The worker runs in its own subprocess below. MedLog supports exactly
+            # one background worker, so the web server must not start a second one.
+            "BACKGROUND_WORKER_START_IN_EXTRA_PROCESS": "false",
+        },
     )
     logger.info("Starting background worker subprocess...")
     worker_proc = _start_subprocess("worker", [sys.executable, str(MEDLOG_MAIN), "--run_worker_only"])
