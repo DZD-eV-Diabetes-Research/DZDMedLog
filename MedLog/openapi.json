@@ -9008,6 +9008,7 @@
         "required": [
           "proband_has_taken_meds",
           "proband_external_id",
+          "id",
           "event_id",
           "interviewer_user_id",
           "self_delete_until_utc"
