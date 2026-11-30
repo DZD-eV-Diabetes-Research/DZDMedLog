@@ -16,7 +16,10 @@ from medlogserver.db.drug_data.drug_dataset_version import DrugDataSetVersionCRU
 from medlogserver.model.drug_data.drug_dataset_version import DrugDataSetVersion
 from medlogserver.model.drug_updater_status import DrugUpdaterStatus
 from medlogserver.db.drug_data.importers import DRUG_IMPORTERS
-from medlogserver.db.drug_data.importers._base import last_worked_on
+from medlogserver.db.drug_data.importers._base import (
+    last_worked_on,
+    newer_releases_not_failed,
+)
 from medlogserver.utils import highest_version, is_version_higher
 
 
@@ -369,19 +372,32 @@ class DrugUpdateHandler:
         )
 
     async def _get_failed_import_error(
-        self, current_drug_dataset: Optional[DrugDataSetVersion]
+        self,
+        current_drug_dataset: Optional[DrugDataSetVersion],
+        worker_job_crud: WorkerJobCRUD,
+        available_update_version: Optional[str],
     ) -> str | None:
         """The error of the newest release that is newer than the active one and
-        whose imports all failed, None if there is no such release or if that
-        release will be imported again automatically.
+        whose imports all failed, None if there is no such release or if an update
+        follows without an administrator stepping in.
 
         An interrupted import ends without a failed job (the worker closes it at its
         next start), so without this the status would not show it at all.
 
-        While a retry is pending (waiting for DRUG_DATA_IMPORT_ALLOWED_HOURS, for its
-        download or for its import) the failure is no error for the users yet. It is
-        reported once no automatic retry follows: the attempts are used up, or the
+        The failure is no error for the users (the status shows the update in
+        progress or nothing) while
+        - a newer release is queued or being imported (the retry gives up the
+          failed release for it, see `release_waiting_for_retry()`),
+        - the failed release is being downloaded again (also by a manual update),
+        - the automatic update will download a newer release,
+        - an automatic retry of the failed release is pending (waiting for
+          DRUG_DATA_IMPORT_ALLOWED_HOURS, for its download or for its import).
+        It is reported once none of that follows: the attempts are used up, or the
         files are gone and the release can not be downloaded again automatically.
+
+        Args:
+            worker_job_crud: To find a download of the failed release.
+            available_update_version: The update the update check offers.
         """
         importer = DRUG_IMPORTER_CLASS()
         rows = await importer.get_already_imported_datasets()
@@ -404,6 +420,16 @@ class DrugUpdateHandler:
         if not failed_rows:
             return None
         newest_version = highest_version([r.dataset_version for r in failed_rows])
+        if newer_releases_not_failed(rows, newest_version):
+            return None
+        if await self._is_download_active(worker_job_crud, newest_version):
+            return None
+        if (
+            available_update_version
+            and is_version_higher(available_update_version, newest_version)
+            and importer.updates_automatically()
+        ):
+            return None
         if await importer.automatic_import_retry_follows(newest_version, rows):
             return None
         newest_rows = [r for r in failed_rows if r.dataset_version == newest_version]
@@ -457,7 +483,9 @@ class DrugUpdateHandler:
         if failed_loading_jobs:
             last_error = failed_loading_jobs[0].last_error
         if last_error is None:
-            last_error = await self._get_failed_import_error(current_drug_dataset)
+            last_error = await self._get_failed_import_error(
+                current_drug_dataset, worker_job_crud, available_update_version
+            )
 
         log.debug(
             f"_get_drug_update_status update_in_progress: {update_in_progress}, "

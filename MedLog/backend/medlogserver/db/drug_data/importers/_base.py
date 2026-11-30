@@ -478,6 +478,18 @@ class DrugDataSetImporterBase:
                 return row
         return None
 
+    def updates_automatically(self) -> bool:
+        """True if the automatic update runs for this importer and can download
+        releases: DRUG_IMPORTER_AUTO_UPDATE_DRUG_DB is on and the importer can
+        download remote updates.
+
+        Only then is a release downloaded (and imported) without an administrator.
+        """
+        return bool(
+            config.DRUG_IMPORTER_AUTO_UPDATE_DRUG_DB
+            and self.capabilities.can_download_remote_updates
+        )
+
     async def automatic_import_retry_follows(
         self,
         version: str,
@@ -487,11 +499,20 @@ class DrugDataSetImporterBase:
         administrator stepping in.
 
         No retry follows when the release reached `DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS`
-        started attempts, or when its files are not complete on disk any more and it
-        can not be downloaded again automatically (DRUG_IMPORTER_AUTO_UPDATE_DRUG_DB
-        is off, or this importer can not download releases). Otherwise the retry
-        (from the local files, or after a new download) is only a matter of time,
-        for example waiting for DRUG_DATA_IMPORT_ALLOWED_HOURS.
+        started attempts. Otherwise a retry follows
+        - from the local files, when they are still complete and the automatic
+          update runs (DRUG_IMPORTER_AUTO_UPDATE_DRUG_DB is on): it calls
+          `DrugImportRecovery.schedule_retries()` before every update check,
+        - after a new download, when the automatic update can download releases
+          (see `updates_automatically()`).
+        Then the retry is only a matter of time, for example waiting for
+        DRUG_DATA_IMPORT_ALLOWED_HOURS.
+
+        With the automatic update off, only the recovery at the next worker start
+        retries from the local files. An interrupted import is retried that way
+        right away (the recovery queues the retry while it marks the import as
+        failed), any other failed import waits for a restart or an administrator,
+        so no retry follows for it.
 
         The retry itself is scheduled by `DrugImportRecovery.schedule_retries()` and
         the update check, which use the same rules.
@@ -507,11 +528,13 @@ class DrugDataSetImporterBase:
             dataset_versions, version, config.DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS
         ):
             return False
-        if await self.newest_failed_row_with_complete_files(dataset_versions, version):
+        if self.updates_automatically():
             return True
         return bool(
             config.DRUG_IMPORTER_AUTO_UPDATE_DRUG_DB
-            and self.capabilities.can_download_remote_updates
+            and await self.newest_failed_row_with_complete_files(
+                dataset_versions, version
+            )
         )
 
     async def prune_downloaded_releases(
