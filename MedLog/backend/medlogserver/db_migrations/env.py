@@ -21,23 +21,36 @@ from pathlib import Path
 MODULE_DIR = Path(__file__).parent.parent
 MODULE_PARENT_DIR = MODULE_DIR.parent.absolute()
 sys.path.insert(0, os.path.normpath(MODULE_PARENT_DIR))
-os.environ["SERVER_SESSION_SECRET"] = (
-    "PLACEHOLDER_with_64_chars08weozhfkjdshm,ujkghizutg7izulkjfjdet7g"
-)
-os.environ["ADMIN_USER_PW"] = "PLACEHOLDER"
-
 from medlogserver.config import Config as MedLogServerConfig
 
-medlogserver_config = MedLogServerConfig()
+# The migrations only need the database URL. Placeholders for the required
+# settings that have nothing to do with it let the alembic CLI run without a
+# full configuration. They are passed to this one config object only and never
+# written to os.environ: the server runs the migrations in its own process, and
+# every config object created afterwards must still see the configured values.
+medlogserver_config = MedLogServerConfig(
+    SERVER_SESSION_SECRET="PLACEHOLDER_with_64_chars08weozhfkjdshm,ujkghizutg7izulkjfjdet7g",
+    ADMIN_USER_PW="PLACEHOLDER",
+)
 
 
 from sqlmodel import SQLModel
 from medlogserver.model.__tables__ import all_tables
+from medlogserver.utils import db_url_for_logging
 
 
-config.set_main_option("sqlalchemy.url", str(medlogserver_config.SQL_DATABASE_URL))
-print(f"RUN MIGRATIONS ON DB: {medlogserver_config.SQL_DATABASE_URL}")
-print("SQLModel.metadata.tables", SQLModel.metadata.tables)
+# Never print the password of the database URL into the server log.
+_db_url_for_log = db_url_for_logging(medlogserver_config.SQL_DATABASE_URL)
+if _db_url_for_log is not None:
+    print(f"RUN MIGRATIONS ON DB: {_db_url_for_log}")
+else:
+    print("RUN MIGRATIONS ON DB (the database URL could not be parsed, not shown)")
+# The alembic config interpolates "%" (ConfigParser). A percent-encoded password
+# (the way to put "@", ":" or "/" into it) must reach the engine unchanged, and
+# must not end up in an interpolation error message.
+config.set_main_option(
+    "sqlalchemy.url", str(medlogserver_config.SQL_DATABASE_URL).replace("%", "%%")
+)
 target_metadata = SQLModel.metadata
 ##/Tim
 

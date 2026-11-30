@@ -44,6 +44,10 @@ from medlogserver.db.drug_data.importers._base import (
     DrugDataSetImporterBase,
     DrugDataSetImporterCapabilities,
 )
+from medlogserver.db.drug_data.importers._download_storage import (
+    ensure_storage_dir,
+    fetch_and_extract_release,
+)
 from medlogserver.model.drug_data.drug_code_system import DrugCodeSystem
 from medlogserver.model.drug_data.drug import DrugData
 from medlogserver.model.drug_data.drug_code import DrugCode
@@ -55,7 +59,6 @@ from medlogserver.utils import (
     FTPClient,
     highest_version,
     is_version_higher,
-    unzip,
 )
 
 config = Config()
@@ -392,6 +395,9 @@ attr_multi_ref_definitions: List[DrugAttrFieldDefinitionContainer] = [
 
 
 class DummyDrugImporterV1(DrugDataSetImporterBase):
+    # Release names of the dummy data sets, e.g. `20251228`.
+    downloaded_release_name_pattern = re.compile(r"\d{8}")
+
     def __init__(self):
         self.dataset_name = "DummyDrugs"
         self.api_name = importername
@@ -439,7 +445,6 @@ class DummyDrugImporterV1(DrugDataSetImporterBase):
         if ftp_client is None:
             # we just work with the local dummy drug data files directly
             dummy_datasets_base_dir = self.get_dummy_dataset_base_path()
-            print("dummy_datasets_base_dir", dummy_datasets_base_dir)
             # MedLog/backend/medlogserver/db/drug_data/importers/dummy_drugs.py
             # MedLog/backend/tests/provisioning_data
             remote_versions = [
@@ -454,45 +459,45 @@ class DummyDrugImporterV1(DrugDataSetImporterBase):
             return None
         return highest_version(remote_versions)
 
-    async def download_remote_dataset_update(self) -> Self | None:
+    async def download_remote_dataset_update(
+        self, version: str | None = None
+    ) -> Self | None:
         """This dummy function checks if the second dummy set was allready imported and if not return a new dataloader with thew path.
         This way we can simulate an update one time.
 
-        Raises:
-            NotImplementedError: _description_
+        Args:
+            version: The release to fetch. When None, the remote update check
+                decides, and nothing is fetched when it finds no update.
 
         Returns:
-            DrugDataSetVersion: _description_
+            The importer pointing at the release, or None.
         """
-        new_version_string = await self.check_for_remote_dataset_update_available()
+        new_version_string = version
+        if new_version_string is None:
+            new_version_string = await self.check_for_remote_dataset_update_available()
         if not new_version_string:
             return None
 
         ftp_client = self._get_ftp_client_for_remote_drug_data_source()
         if ftp_client:
-            Path(config.DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR).mkdir(
-                parents=True, exist_ok=True
+            remote_release_files = ftp_client.list_files(new_version_string)
+            if not remote_release_files:
+                log.warning(
+                    f"Drug data release `{new_version_string}` is not available on "
+                    f"`{ftp_client.host}`. Nothing downloaded."
+                )
+                return None
+            new_remote_version_zip_file = remote_release_files[0].name
+            # The first download creates the directory (parents included).
+            storage_dir = ensure_storage_dir(
+                config.DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR
             )
-            target_download_path = Path(
-                config.DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR,
-                f"{new_version_string}.zip",
-            )
-            target_unzip_dir_path = Path(
-                config.DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR,
-                new_version_string,
-            )
-            new_remote_version_zip_file = ftp_client.list_files(new_version_string)[
-                0
-            ].name
-            ftp_client.download_file(
+            await self._prune_before_download(new_version_string, storage_dir)
+            dummy_dataset_dir = fetch_and_extract_release(
+                ftp_client,
                 remote_path=Path(new_version_string, new_remote_version_zip_file),
-                local_path=target_download_path,
-            )
-            target_unzip_dir_path.mkdir(exist_ok=True)
-            dummy_dataset_dir = unzip(
-                zip_path=target_download_path,
-                destination=target_unzip_dir_path,
-                unwrap_single_dir=True,
+                storage_dir=storage_dir,
+                version=new_version_string,
             )
         else:
             # we just work with the local dummy drug data files directly
@@ -500,6 +505,12 @@ class DummyDrugImporterV1(DrugDataSetImporterBase):
             dummy_datasets_base_dir = self.get_dummy_dataset_base_path()
 
             dummy_dataset_dir = Path(dummy_datasets_base_dir, new_version_string)
+            if not dummy_dataset_dir.is_dir():
+                log.warning(
+                    f"Dummy drug data release `{new_version_string}` does not exist "
+                    f"in `{dummy_datasets_base_dir}`. Nothing to load."
+                )
+                return None
 
         self.source_dir = dummy_dataset_dir
         self.version = new_version_string

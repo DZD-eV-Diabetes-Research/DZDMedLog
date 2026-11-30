@@ -1,7 +1,7 @@
 from typing import List, Tuple, Type
 import time
 
-from sqlmodel import SQLModel, select, and_, delete, col, func
+from sqlmodel import SQLModel, select, and_, or_, delete, col, func
 from sqlalchemy.sql.operators import is_
 
 
@@ -21,6 +21,7 @@ from medlogserver.model.drug_data.drug_attr import (
     DrugValMultiRef,
     DrugValRef,
 )
+from medlogserver.model.drug_data.drug_attr_field_lov_item import DrugAttrFieldLovItem
 from medlogserver.model.drug_data.drug_code import DrugCode
 from medlogserver.model.intake import Intake
 
@@ -38,30 +39,50 @@ _DELETE_BATCH_SIZE = 50_000
 _MAX_RUN_SECONDS = 15 * 60
 
 
+def select_dataset_versions_to_clean():
+    """Query for the dataset versions whose obsolete drug data the cleaner removes.
+
+    These are versions that were active and got replaced (`current_active` False),
+    and versions whose import failed or was interrupted (they keep `current_active`
+    NULL, they were never active). A queued or running version is never touched:
+    the loader may be writing to it. Custom drug collections are never cleaned.
+    """
+    return select(DrugDataSetVersion).where(
+        and_(
+            or_(
+                is_(DrugDataSetVersion.current_active, False),
+                DrugDataSetVersion.import_status == "failed",
+            ),
+            or_(
+                is_(DrugDataSetVersion.import_status, None),
+                DrugDataSetVersion.import_status.not_in(["queued", "running"]),
+            ),
+            is_(DrugDataSetVersion.is_custom_drugs_collection, False),
+            is_(DrugDataSetVersion.cleaned_date_datetime_utc, None),
+        )
+    )
+
+
 class DrugDataRemoveObsoleteDrugDataEntries:
     async def drug_data_remove_obsolete_drug_entries(self) -> bool:
-        """Delete drug entries of deactivated drug dataset versions.
+        """Delete drug entries of deactivated and of failed drug dataset versions.
+
+        Drugs that an intake references are kept, with their child rows. For a
+        failed version the reference list items nothing references any more are
+        deleted as well. The version row itself is kept: it records the attempt
+        and its error, and kept drugs still point at it.
 
         Returns:
-            bool: True if every deactivated dataset was cleaned completely,
+            bool: True if every such dataset was cleaned completely,
                 False if the run stopped early because it ran out of time budget.
         """
         deadline = time.monotonic() + _MAX_RUN_SECONDS
         async with get_async_session_context() as session:
-            # Find dataset versions that are deactivated and not yet cleaned
-            result_datasets = await session.exec(
-                select(DrugDataSetVersion).where(
-                    and_(
-                        is_(DrugDataSetVersion.current_active, False),
-                        is_(DrugDataSetVersion.is_custom_drugs_collection, False),
-                        is_(DrugDataSetVersion.cleaned_date_datetime_utc, None),
-                    )
-                )
-            )
+            result_datasets = await session.exec(select_dataset_versions_to_clean())
             for drugdataset in result_datasets.all():
                 log.info(
-                    f"Clean up deactivated DrugDataSetVersion "
-                    f"`{drugdataset.dataset_source_name}`.`{drugdataset.id}`"
+                    f"Clean up {'failed' if drugdataset.import_status == 'failed' else 'deactivated'} "
+                    f"DrugDataSetVersion `{drugdataset.dataset_source_name}`.`{drugdataset.id}`"
                 )
 
                 # Count orphaned drugs (not referenced by any intake) without loading objects
@@ -84,6 +105,18 @@ class DrugDataRemoveObsoleteDrugDataEntries:
                 while True:
                     batch_deleted = await self._delete_one_batch(session, drugdataset)
                     if batch_deleted == 0:
+                        if drugdataset.import_status == "failed":
+                            lov_items_done = await self._delete_unreferenced_lov_items(
+                                session, drugdataset, deadline
+                            )
+                            if not lov_items_done:
+                                log.info(
+                                    f"Time budget of {_MAX_RUN_SECONDS}s used up while cleaning the "
+                                    f"reference list items of {drugdataset.dataset_source_name} "
+                                    f"v{drugdataset.dataset_version}. Stopping here and queueing a "
+                                    "follow-up job."
+                                )
+                                return False
                         # Nothing obsolete left, this dataset is done.
                         drugdataset.cleaned_date_datetime_utc = get_now_datetime()
                         session.add(drugdataset)
@@ -140,6 +173,72 @@ class DrugDataRemoveObsoleteDrugDataEntries:
         result = await session.exec(delete(DrugData).where(col(DrugData.id).in_(batch)))
         await session.commit()
         return result.rowcount
+
+    async def _delete_unreferenced_lov_items(
+        self, session, drugdataset: DrugDataSetVersion, deadline: float
+    ) -> bool:
+        """Delete the reference list items of `drugdataset` that no drug value uses.
+
+        Only for failed versions: their items were written by an import that never
+        finished, and would otherwise end up in the export schema, which lists the
+        items of every version. Items that drugs kept for intakes still reference
+        stay. One statement per field keeps each statement short. The foreign key
+        check of every deleted item looks up the referencing rows through the
+        `ix_drug_attr_*ref_val_lov_item_fk` indexes.
+
+        Returns:
+            bool: True when done, False when the time budget ran out first.
+        """
+        lov = DrugAttrFieldLovItem
+        field_names = (
+            await session.exec(
+                select(lov.field_name)
+                .where(lov.drug_dataset_version_fk == drugdataset.id)
+                .distinct()
+            )
+        ).all()
+        deleted_total = 0
+        for index, field_name in enumerate(sorted(field_names)):
+            if index > 0 and time.monotonic() > deadline:
+                return False
+            referenced_by_ref_val = (
+                select(DrugValRef.drug_id)
+                .where(
+                    DrugValRef.drug_dataset_version_fk == lov.drug_dataset_version_fk,
+                    DrugValRef.field_name == lov.field_name,
+                    DrugValRef.value == lov.value,
+                    DrugValRef.importer_name == lov.importer_name,
+                )
+                .correlate(lov)
+                .exists()
+            )
+            referenced_by_multi_ref_val = (
+                select(DrugValMultiRef.drug_id)
+                .where(
+                    DrugValMultiRef.drug_dataset_version_fk
+                    == lov.drug_dataset_version_fk,
+                    DrugValMultiRef.field_name == lov.field_name,
+                    DrugValMultiRef.value == lov.value,
+                    DrugValMultiRef.importer_name == lov.importer_name,
+                )
+                .correlate(lov)
+                .exists()
+            )
+            result = await session.exec(
+                delete(lov).where(
+                    lov.drug_dataset_version_fk == drugdataset.id,
+                    lov.field_name == field_name,
+                    ~referenced_by_ref_val,
+                    ~referenced_by_multi_ref_val,
+                )
+            )
+            await session.commit()
+            deleted_total += result.rowcount or 0
+        log.info(
+            f"Deleted {deleted_total} unused reference list items of the failed "
+            f"{drugdataset.dataset_source_name} v{drugdataset.dataset_version}."
+        )
+        return True
 
     def _child_tables(self) -> List[Tuple[Type[SQLModel], object]]:
         """All tables that reference `drug.id` and have to go when a drug goes."""

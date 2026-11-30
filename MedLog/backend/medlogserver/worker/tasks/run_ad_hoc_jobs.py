@@ -19,6 +19,74 @@ log = get_logger(modulename="Task:AdHocJobRunner")
 config = Config()
 
 
+def drug_data_load_window_exemption(
+    job: WorkerJob, has_active_dataset: bool
+) -> Optional[str]:
+    """Why a drug data load job may run outside DRUG_DATA_IMPORT_ALLOWED_HOURS.
+
+    Returns a short reason, or None if the job has to wait for the allowed hours.
+    """
+    if (job.task_params or {}).get("index_only"):
+        # A search index rebuild imports nothing. Holding it back would keep the
+        # drug search unavailable until the allowed hours.
+        return "it only rebuilds the drug search index"
+    if job.user_id is not None:
+        # Started by an administrator (PUT /drug/db/update); the download job
+        # hands its user on to the load job.
+        return "it was started by a user"
+    if not has_active_dataset:
+        # The first import: there is no drug data to protect and the search is
+        # empty until the import is done.
+        return "there is no imported drug data yet"
+    return None
+
+
+def drug_data_load_must_wait(
+    job: WorkerJob,
+    cfg: Config,
+    now: datetime.datetime,
+    has_active_dataset: bool,
+) -> bool:
+    """True if a queued job has to wait for DRUG_DATA_IMPORT_ALLOWED_HOURS.
+
+    Only drug data load jobs wait, and only outside the allowed hours. A search
+    index rebuild, a manual update and the first import never wait.
+    """
+    if job.task_name != Tasks.DRUG_DATA_LOAD.name:
+        return False
+    if cfg.drug_data_import_allowed_at(now):
+        return False
+    return drug_data_load_window_exemption(job, has_active_dataset) is None
+
+
+def order_queued_jobs(jobs: List[WorkerJob]) -> List[WorkerJob]:
+    """The order in which one runner tick runs its queued jobs.
+
+    Jobs run one after another, and the database returns them in no defined order.
+    A drug search index rebuild goes first: it takes far less time than an import
+    or a download, and while the index is not built from the active dataset the
+    drug search is unavailable. After a worker restart the recovery can queue a
+    retry of an interrupted import next to such a rebuild; run in the other order,
+    the search would stay unavailable for the whole import. All other jobs keep
+    their order.
+    """
+
+    def is_index_rebuild(job: WorkerJob) -> bool:
+        return job.task_name == Tasks.DRUG_DATA_LOAD.name and bool(
+            (job.task_params or {}).get("index_only")
+        )
+
+    return sorted(jobs, key=lambda job: not is_index_rebuild(job))
+
+
+async def _has_active_drug_dataset() -> bool:
+    from medlogserver.db.drug_data.drug_dataset_version import DrugDataSetVersionCRUD
+
+    async with get_async_session_context() as session:
+        async with DrugDataSetVersionCRUD.crud_context(session) as version_crud:
+            return await version_crud.get_current_active() is not None
+
+
 class WorkerAdHocJobRunner:
     def __init__(
         self, delete_finished_jobs_after_n_minutes: Optional[int] = 60 * 24 * 7
@@ -62,23 +130,35 @@ class WorkerAdHocJobRunner:
         return jobs
 
     async def _pick_up_queued_jobs(self) -> List[WorkerJob]:
-        return await self._get_jobs(filter_job_state=WorkerJobState.QUEUED)
+        return order_queued_jobs(
+            await self._get_jobs(filter_job_state=WorkerJobState.QUEUED)
+        )
 
     async def _process_jobs(self, jobs: List[WorkerJob]) -> List[WorkerJob]:
         finished_jobs: List[WorkerJob] = []
-        current_hour = datetime.datetime.now(tz=datetime.UTC).hour
+        now = datetime.datetime.now(tz=datetime.UTC)
         for job in jobs:
-            if (
-                job.task_name == Tasks.DRUG_DATA_LOAD.name
-                and config.DRUG_DATA_IMPORT_ALLOWED_HOURS is not None
-                and current_hour not in config.DRUG_DATA_IMPORT_ALLOWED_HOURS
+            if job.task_name == Tasks.DRUG_DATA_LOAD.name and not (
+                config.drug_data_import_allowed_at(now)
             ):
+                # The database is only asked when no other exemption applies. Not
+                # cached: a load job that ran earlier in this loop may have imported
+                # the first dataset.
+                has_active_dataset = True
+                if drug_data_load_window_exemption(job, has_active_dataset) is None:
+                    has_active_dataset = await _has_active_drug_dataset()
+                if drug_data_load_must_wait(job, config, now, has_active_dataset):
+                    log.info(
+                        f"Deferring {job.task_name} job (id={job.id}): current hour {now.hour} UTC "
+                        f"is not in DRUG_DATA_IMPORT_ALLOWED_HOURS={config.DRUG_DATA_IMPORT_ALLOWED_HOURS}. "
+                        "Job remains queued."
+                    )
+                    continue
                 log.info(
-                    f"Deferring {job.task_name} job (id={job.id}): current hour {current_hour} UTC "
-                    f"is not in DRUG_DATA_IMPORT_ALLOWED_HOURS={config.DRUG_DATA_IMPORT_ALLOWED_HOURS}. "
-                    "Job remains queued."
+                    f"Run {job.task_name} job (id={job.id}) outside DRUG_DATA_IMPORT_ALLOWED_HOURS="
+                    f"{config.DRUG_DATA_IMPORT_ALLOWED_HOURS}, because "
+                    f"{drug_data_load_window_exemption(job, has_active_dataset)}."
                 )
-                continue
             # Type[TaskBase]
             log.info(f"Run adhoc job {job.task_name}...")
             job_task_class = import_task_class(Tasks[job.task_name].value)

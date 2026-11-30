@@ -17,7 +17,7 @@ import gc
 from medlogserver.config import Config
 from medlogserver.log import get_logger
 from medlogserver.db.drug_data.importers._base import DrugDataSetImporterBase
-from medlogserver.utils import to_path, get_default_file_data
+from medlogserver.utils import to_path, get_default_file_data, get_now_datetime
 from medlogserver.db._session import get_async_session_context
 from medlogserver.model import MedLogBaseModel
 from medlogserver.db._base_crud import CRUDBase
@@ -127,21 +127,79 @@ class DrugDataLoader:
 
         await search_engine.build_index()
 
+    async def _superseded_by(self, drug_dataset: DrugDataSetVersion) -> str | None:
+        """Why a queued version must not be imported, or None if it may be.
+
+        A queued version that is not newer than the active one would replace a
+        newer dataset with an older one, and a release that is already imported or
+        being imported in another row must not be imported twice.
+        """
+        from medlogserver.model.drug_data.drug_dataset_version import (
+            select_current_active_dataset_version,
+        )
+        from medlogserver.utils import is_version_higher
+
+        async with get_async_session_context() as session:
+            active = (
+                await session.exec(
+                    select_current_active_dataset_version(self.importer.dataset_name)
+                )
+            ).one_or_none()
+        if active is not None and not is_version_higher(
+            drug_dataset.dataset_version, active.dataset_version
+        ):
+            return f"version `{active.dataset_version}` is active"
+        for other in await self.importer.get_already_imported_datasets():
+            if (
+                other.id != drug_dataset.id
+                and other.dataset_version == drug_dataset.dataset_version
+                and other.import_status in ("running", "done")
+            ):
+                return f"the same release is already {other.import_status} (id {other.id})"
+        return None
+
+    async def _mark_superseded(self, drug_dataset: DrugDataSetVersion, reason: str):
+        log.warning(
+            f"Skip queued drug dataset `{drug_dataset.dataset_source_name}` version "
+            f"`{drug_dataset.dataset_version}` (id {drug_dataset.id}): {reason}."
+        )
+        drug_dataset.import_status = "failed"
+        # import_start stays NULL: a superseded version is no import attempt
+        drug_dataset.import_end_datetime_utc = get_now_datetime()
+        drug_dataset.import_error = f"Superseded: {reason}."
+        async with get_async_session_context() as session:
+            session.add(drug_dataset)
+            await session.commit()
+
     async def load_new_drug_data_if_available(self) -> bool:
         """Import the next queued drug dataset, if there is one.
 
         Returns True if a dataset was imported. A failed import raises.
         """
         await self._create_inital_drugdataset_entry_if_needed()
-        drug_dataset = await self._get_next_queued_drug_data_set()
         dataset_imported = False
-        if drug_dataset:
+        while True:
+            drug_dataset = await self._get_next_queued_drug_data_set()
+            if drug_dataset is None:
+                log.info("...no new drug data available.")
+                break
+            reason = await self._superseded_by(drug_dataset)
+            if reason is not None:
+                await self._mark_superseded(drug_dataset, reason)
+                continue
             log.debug(f"Import drug dataset: {drug_dataset}")
+            # Import into exactly this row. Working the version out again from the
+            # directory name (which unzipping can change) could create a second row
+            # and leave this one queued for good.
             self.importer.source_dir = Path(drug_dataset.import_path)
+            self.importer.version = drug_dataset.dataset_version
+            self.importer._ensured_dataset_version = drug_dataset
             dataset_imported = await self.importer.start_import_process()
             gc.collect()
-        else:
-            log.info("...no new drug data available.")
+            if dataset_imported:
+                # Older downloads are not needed any more.
+                await self.importer.prune_downloaded_releases()
+            break
         # Always verify the search index is healthy, regardless of whether new data
         # was loaded. This ensures a stale/incomplete index (e.g. from a previous
         # container crash mid-build) is detected and rebuilt on every task run.
@@ -191,12 +249,30 @@ class DrugDataLoader:
 
 
 class TaskDrugDataLoading(TaskBase):
-    async def work(self, source_dir: str = None):
-        log.info("Load new drug data if available...")
-        drug_data_loader = DrugDataLoader()
+    async def work(self, source_dir: str = None, index_only: bool = False):
+        """Import the next queued drug dataset and (re)build the search index.
 
-        # A failed import raises, so neither follow-up job is created.
-        dataset_imported = await drug_data_loader.load_new_drug_data_if_available()
+        Args:
+            source_dir: Unused, kept so existing job parameters stay valid.
+            index_only: Only rebuild the search index if it is not built from the
+                active dataset version. Imports nothing and queues no follow-up jobs.
+        """
+        drug_data_loader = DrugDataLoader()
+        if index_only:
+            log.info("Rebuild the drug search index if needed...")
+            await drug_data_loader._rebuild_drugsearch_index()
+            return
+        log.info("Load new drug data if available...")
+        try:
+            dataset_imported = await drug_data_loader.load_new_drug_data_if_available()
+        except Exception:
+            # A failed import leaves the rows it committed so far. The cleaning job
+            # removes them (the version is marked failed). The import itself is
+            # retried at the next worker start or automatic update run.
+            await drug_data_loader.create_follow_up_job_drug_data_cleaning(
+                self.job.user_id, self.job.id
+            )
+            raise
         await drug_data_loader.create_follow_up_job_drug_data_cleaning(
             self.job.user_id, self.job.id
         )

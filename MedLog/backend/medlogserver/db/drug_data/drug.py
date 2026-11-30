@@ -25,7 +25,6 @@ from sqlmodel import (
     SQLModel,
     func,
     col,
-    desc,
     or_,
     and_,
 )
@@ -40,7 +39,10 @@ from medlogserver.model.drug_data.drug import DrugData
 from medlogserver.db._base_crud import create_crud_base
 from medlogserver.db.interview import Interview
 from medlogserver.api.paginator import QueryParamsInterface
-from medlogserver.model.drug_data.drug_dataset_version import DrugDataSetVersion
+from medlogserver.model.drug_data.drug_dataset_version import (
+    DrugDataSetVersion,
+    current_active_dataset_version_id_subquery,
+)
 from medlogserver.db.drug_data.importers import DRUG_IMPORTERS
 from medlogserver.model.drug_data.drug_attr import (
     DrugValRef,
@@ -97,19 +99,9 @@ class DrugCRUD(
         drug_importer = drug_importer_class()
         # todo: this probably can be optimized...
 
-        sub_query_current_drugdataset = (
-            select(DrugDataSetVersion.id)
-            .where(
-                and_(
-                    DrugDataSetVersion.dataset_source_name
-                    == drug_importer.dataset_name,
-                    DrugDataSetVersion.is_custom_drugs_collection == False,
-                )
-            )
-            .order_by(desc(DrugDataSetVersion.current_active))
-            .order_by(desc(DrugDataSetVersion.dataset_version))
-            .limit(1)
-            .scalar_subquery()
+        # only the finished, activated dataset: never the one an import is writing to
+        sub_query_current_drugdataset = current_active_dataset_version_id_subquery(
+            drug_importer.dataset_name
         )
         sub_query_custom_drugset = (
             select(DrugDataSetVersion.id)

@@ -59,13 +59,57 @@ DRUG_IMPORTER_SOURCE_FTP_PASSWORD=<your-ftp-password>
 DRUG_IMPORTER_SOURCE_FTP_PORT=21
 ```
 
-The check interval is controlled by `DRUG_IMPORTER_REMOTE_VERSION_CHECK_COOLDOWN_TIME_SEC` (default: 3600 s).
+With automatic updates on, the background worker checks the FTP server for a new release at its start and then every 24 hours. When it finds one, it downloads and imports it. `DRUG_IMPORTER_REMOTE_VERSION_CHECK_COOLDOWN_TIME_SEC` (default: 3600 s) does not set this interval: it only limits how often MedLog asks the FTP server. Within that time MedLog reuses the last answer, for example for the update status in the admin area.
 
-To restrict imports to specific hours of the day (UTC) — useful when multiple instances share a VM:
+### Update window
+
+Imports are long and use a lot of memory. To keep them out of working hours, or to give instances that share a VM different windows, restrict the automatic update to some hours of the day:
 
 ```
-DRUG_IMPORTER_DATA_IMPORT_ALLOWED_HOURS=[2,3,4,5]
+DRUG_DATA_IMPORT_ALLOWED_HOURS=[2,3,4,5]
 ```
+
+With this setting:
+
+- The check for a new release, its download and its import all run only within these hours. The worker no longer checks at its start, but at the start (minute 0) of each listed hour.
+- The hours are UTC all year. In local time the window moves by one hour with daylight saving time: 02:00 UTC is 03:00 in Germany in winter and 04:00 in summer.
+- A window may cross midnight, for example `[22,23,0,1]`.
+- List at least two hours, so that the download and the import fit into one window.
+- An update started by an administrator (`PUT /drug/db/update`), the first import of an instance without drug data and a rebuild of the drug search index start right away, also outside the window. This includes a release that is already downloaded and waits for the window, for example a release queued again after a restart: `PUT /drug/db/update` starts its import right away.
+- An empty list or hours outside 0 to 23 stop MedLog at its start with an error message.
+
+Without the setting, the worker checks at its start and then every 24 hours, and imports start at any time.
+
+### Failed and interrupted imports
+
+While a new release is being imported, the search, the drug lists and the update status keep using the previous complete release. A release only becomes active once its import has finished.
+
+If an import fails, or is interrupted (for example because the worker or its container was restarted), MedLog cleans up after it:
+
+- At its next start the worker marks an import that is still marked as running as failed.
+- The drug data of the failed import is removed. Drugs that recorded intakes refer to are kept, so the intakes stay complete.
+- The drug search index is rebuilt from the active release if it does not match it. The rebuild runs before the release is imported again. Until the rebuild is done, the search answers that the index is not ready yet (HTTP 425).
+- The release is imported again at the next start of the worker or the next automatic update run, within `DRUG_DATA_IMPORT_ALLOWED_HOURS` if that is set. MedLog uses the downloaded files when they are still complete, and downloads the release again otherwise (this needs `DRUG_IMPORTER_AUTO_UPDATE_DRUG_DB=true`).
+- After `DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS` attempts (default: 3) MedLog gives up on the release. It is skipped until a newer release is published or an administrator starts the update by hand with `PUT /drug/db/update`, which ignores the limit. A downloaded archive that can not be unpacked (it is damaged on the server) counts as an attempt too, so a broken release is not downloaded again and again.
+
+The update status (`GET /drug/db/update`) shows the error of the last failed or interrupted import. It reports an update as running only while a release is downloaded or imported. A release that waits for `DRUG_DATA_IMPORT_ALLOWED_HOURS` does not count as running.
+
+> [!IMPORTANT]
+> Run exactly one background worker per MedLog instance. A second worker would treat an import that is still running as interrupted. See [Separate background worker](production.md#separate-background-worker-optional).
+
+### Downloaded files
+
+Downloads are stored in `DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR`, one archive (`<release>.zip`) and its unpacked directory per release. Use a persistent path, so a restart does not download a release again. The first download creates the directory, parent directories included. If it can not be created or written to, the download fails and the update status shows why. An archive that was downloaded earlier and is complete is reused.
+
+MedLog deletes old releases in this directory before and after each download and after each successful import, and keeps the newest `DRUG_IMPORTER_KEEP_DOWNLOADED_DATASETS` (default: 2; `null` keeps all). It never deletes:
+
+- releases that wait for their import, are being imported or wait for a retry of a failed import,
+- `DRUG_TABLE_PROVISIONING_SOURCE_DIR`,
+- files and directories in the storage directory that MedLog did not download.
+
+Because of this cleanup, every MedLog instance needs a storage directory of its own.
+
+Downloads and unpacking first write to temporary names (`.part`, `.extracting`), so an interrupted download never leaves a file that looks complete. Archives that older MedLog versions saved as `<release>.zip.zip` are renamed to `<release>.zip` when that release is downloaded again, or deleted together with their release by the cleanup.
 
 ### Memory tuning
 

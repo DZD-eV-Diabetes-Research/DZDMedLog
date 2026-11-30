@@ -30,6 +30,10 @@ A **Proband** is a study participant. Probands are identified by a freeform stri
 
 An **Interview** is one data-collection session: a specific proband at a specific event. An interviewer opens an interview, records all current medications, then closes it. Interviews track start/end time and whether the proband has taken any medications at all.
 
+The answer "no medications taken" (`proband_has_taken_meds` = `false`) and intakes exclude each other: adding an intake switches the answer to `true`, and the answer can only be changed to `false` while the interview has no intakes.
+
+**Deleting interviews:** study admins can delete any interview, together with its intakes. The interviewer who created an interview can delete it themselves while it has no intakes and only within `INTERVIEW_SELF_DELETE_WINDOW_HOURS` hours (default 168, which is 7 days) after it was entered into MedLog. The window counts from when the interview was entered, not from the interview date. The API returns the end of the window as `self_delete_until_utc`.
+
 ### Intake
 
 An **Intake** is a single medication entry within an interview. It records:
@@ -194,6 +198,8 @@ Full documentation: [PERMISSIONS.md](docs/PERMISSIONS.md)
 
 MedLog requires a drug database to power the medication search. The database is pluggable via the `DRUG_IMPORTER_PLUGIN` setting.
 
+New releases of the drug data are imported by the background worker, automatically or when an administrator starts the update. Until an import has finished, the search keeps using the previous complete release. Failed or interrupted imports are cleaned up and tried again.
+
 Full documentation: [Drug Database](drug-database.md)
 
 ---
@@ -209,6 +215,11 @@ export these entries have `intake` set to `null` and empty `drug_codes` / `drug_
 
 When an intake is added to an interview that was answered with "no meds taken",
 `proband_has_taken_meds` of the interview is set to `true`.
+
+Interviews with `interview_proband_has_taken_meds` = `True` but no intakes can still
+occur, for example when an interview was started but never completed, or was entered a
+second time under another event. Read them as "unknown", not as "takes no drugs": the
+answer may have been wrong, or the intakes were never entered.
 
 Intake start and end dates are exported with the precision they were entered with (see
 [Imprecise dates](#imprecise-dates-month-only-year-only)), shown here for the start date:
@@ -234,7 +245,9 @@ A background worker process runs alongside the web server and handles:
 - Running export jobs
 - Cleaning up expired API tokens, stale logins and old job records
 
-By default the worker runs in a second OS process spawned automatically. For containerised deployments with multiple replicas it can be separated: set `BACKGROUND_WORKER_START_IN_EXTRA_PROCESS=false` on the web server instances and run a dedicated worker container with `python main.py --run_worker_only`.
+By default the web server starts the worker in a second OS process, after the database migrations and before it serves requests, and stops it when it shuts down. For containerised deployments with multiple replicas it can be separated: set `BACKGROUND_WORKER_START_IN_EXTRA_PROCESS=false` on the web server instances and run a dedicated worker container with `python main.py --run_worker_only`.
+
+Exactly one background worker may run per MedLog instance. When the worker starts, it treats a drug data import that is still marked as running as interrupted: it marks the import as failed, removes its partial drug data and imports the release again (up to `DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS` times). A second worker would do this to an import that is in fact still running.
 
 ---
 

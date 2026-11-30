@@ -5,6 +5,7 @@ import time
 import threading
 import subprocess
 import logging
+import tempfile
 from pathlib import Path
 from typing import Dict, Optional
 
@@ -79,6 +80,12 @@ def set_config_for_test_env():
     # Off by default. The live suite needs it on, the "switched off" behaviour is
     # covered in-process in tests_api_token_management.py.
     os.environ["API_TOKEN_MANAGEMENT_ENABLED"] = "true"
+    # MedLog deletes old drug data downloads in this directory. Keep the tests away
+    # from the default one, which a local dev server may use.
+    os.environ.setdefault(
+        "DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR",
+        str(Path(tempfile.gettempdir(), f"medlog_tests_drugdata_{os.getpid()}")),
+    )
 
 
 # Set env vars at module level so they're in place before any test module is
@@ -331,6 +338,20 @@ def database(request):
         _teardown_postgres()
 
 
+@pytest.fixture(scope="session")
+def isolated_pg_template(database):
+    """Schema template for the scratch PostgreSQL databases of `isolated_db`.
+
+    Lives here so every test module that imports the `isolated_db` fixture sees
+    it. The import is deferred because isolated_db.py imports medlogserver, which
+    must not happen before pytest_configure() pinned the database URL.
+    """
+    from isolated_db import pg_template_database
+
+    with pg_template_database() as name:
+        yield name
+
+
 def _start_subprocess(
     label: str, cmd: list, extra_env: Optional[Dict[str, str]] = None
 ) -> subprocess.Popen:
@@ -376,7 +397,12 @@ def live_server(database):
     server_proc = _start_subprocess(
         "server",
         [sys.executable, str(MEDLOG_MAIN)],
-        extra_env={"LOG_LEVEL": os.environ.get("LOG_LEVEL", "DEBUG")},
+        extra_env={
+            "LOG_LEVEL": os.environ.get("LOG_LEVEL", "DEBUG"),
+            # The worker runs in its own subprocess below. MedLog supports exactly
+            # one background worker, so the web server must not start a second one.
+            "BACKGROUND_WORKER_START_IN_EXTRA_PROCESS": "false",
+        },
     )
     logger.info("Starting background worker subprocess...")
     worker_proc = _start_subprocess("worker", [sys.executable, str(MEDLOG_MAIN), "--run_worker_only"])
