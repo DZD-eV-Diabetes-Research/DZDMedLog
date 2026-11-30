@@ -87,7 +87,7 @@ async def get_drug_update_status(
 @fast_api_drug_db_updater_router.put(
     "/drug/db/update",
     response_model=DrugUpdaterStatus,
-    description="Trigger a new update of the drug database if one is available",
+    description="Trigger a new update of the drug database if one is available. A release whose import failed too often (`DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS`) is offered again here.",
     responses=extra_responses
     | {
         status.HTTP_201_CREATED: {
@@ -119,6 +119,8 @@ async def trigger_drug_update_active(
             drug_dataset_version_crud=drug_dataset_version_crud,
             worker_job_crud=worker_job_crud,
             http_response=response,
+            # An administrator can retry a release that failed too often.
+            ignore_attempt_limit=True,
         )
     except NotImplementedError:
         raise NO_DRUG_UPDATES_IMPLEMENTED_HTTP_EXCEPTION

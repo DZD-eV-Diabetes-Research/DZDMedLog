@@ -37,7 +37,8 @@ from medlogserver.model.drug_data import (
     DrugAttrFieldDefinition,
     DrugData,
 )
-from medlogserver.db.drug_data.drug_search import SEARCH_ENGINES
+# also registers the search index tables for create_all() below
+from medlogserver.db.drug_data.drug_search import SEARCH_ENGINES  # noqa: F401
 from medlogserver.db.worker_job import WorkerJob, WorkerJobCRUD, WorkerJobCreate
 from medlogserver.db.drug_data.drug_dataset_version import DrugDataSetVersionCRUD
 from medlogserver.log import get_logger
@@ -125,35 +126,6 @@ async def create_admin_if_not_exists():
                 )
                 log.info(f"admin_user_auth {admin_user_auth}")
                 await user_auth_crud.create(admin_user_auth)
-
-
-async def reset_stuck_drugsearchindex_build_ups():
-    # reset drug_search_generic_sql_state.index_build_up_in_process on DZDMedLog boot if we are stuck from a recent crash or ungraceful shutdown
-    # see https://github.com/DZD-eV-Diabetes-Research/DZDMedLog/issues/83
-
-    from medlogserver.db.drug_data.drug_search._base import MedLogDrugSearchEngineBase
-    from medlogserver.db.drug_data.drug_search.search_module_generic_sql import (
-        GenericSQLDrugSearchEngine,
-    )
-
-    log.info("Build drug search index if needed...")
-    search_engine_class: Type[MedLogDrugSearchEngineBase] = SEARCH_ENGINES[
-        config.DRUG_SEARCHENGINE_CLASS
-    ]
-    search_engine = search_engine_class()
-
-    if search_engine_class == GenericSQLDrugSearchEngine:
-        search_engine: GenericSQLDrugSearchEngine = search_engine
-        state = await search_engine._get_state()
-        if state.index_build_up_in_process:
-            # we were in a "just running" state on exit.
-            # We assume the index is an undefinable state.
-            # lets reset it and force a rebuild.
-            state.index_build_up_in_process = False
-            state.last_index_build_based_on_drug_datasetversion_id = None
-            await search_engine._save_state(state)
-
-    return
 
 
 async def ensure_drug_importer_not_switched():
@@ -287,6 +259,5 @@ async def init_db():
         await ensure_drug_importer_not_switched()
         await sync_drug_field_definitions()
         await create_inital_drug_data_loader_job()
-        await reset_stuck_drugsearchindex_build_ups()
         await provision_base_data()
         await queue_export_schema_build_if_missing()

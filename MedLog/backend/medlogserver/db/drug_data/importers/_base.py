@@ -4,7 +4,7 @@ from pathlib import Path
 from dataclasses import dataclass
 import datetime
 import time
-from sqlmodel import select, and_
+from sqlmodel import select, and_, or_
 from sqlalchemy.sql.operators import is_
 
 from medlogserver.db._session import get_async_session_context
@@ -93,6 +93,51 @@ def _remote_check_cooldown_expired(
     return (now - last_checked).total_seconds() > cooldown_sec
 
 
+def count_started_import_attempts(
+    dataset_versions: List[DrugDataSetVersion],
+) -> Dict[str, int]:
+    """Number of started, failed import attempts per release version.
+
+    A failed row without `import_start_datetime_utc` was never started (its source
+    files were missing, or a newer release made it obsolete) and does not count.
+    An interrupted import counts: it looks the same as an import that ran the
+    worker out of memory, and that must not be retried for ever.
+    """
+    attempts: Dict[str, int] = {}
+    for row in dataset_versions:
+        if row.import_status == "failed" and row.import_start_datetime_utc is not None:
+            attempts[row.dataset_version] = attempts.get(row.dataset_version, 0) + 1
+    return attempts
+
+
+def versions_blocking_update(
+    dataset_versions: List[DrugDataSetVersion],
+    max_attempts: int,
+    ignore_attempt_limit: bool = False,
+) -> set[str]:
+    """The release versions a remote update must be newer than to be offered.
+
+    These are the versions of all rows that are not failed (queued, running, done),
+    plus the versions that failed `max_attempts` times or more, unless
+    `ignore_attempt_limit` is set. A release whose imports only failed below the
+    limit does not block, so the update check offers it again.
+    """
+    blocking = {
+        row.dataset_version
+        for row in dataset_versions
+        if row.import_status != "failed"
+    }
+    if not ignore_attempt_limit:
+        blocking |= {
+            version
+            for version, attempts in count_started_import_attempts(
+                dataset_versions
+            ).items()
+            if attempts >= max_attempts
+        }
+    return blocking
+
+
 # TODO: define as  Abstract Base Classes to be more of an correct interface
 # at the moment its a "stub"-class (for lack of a better word)
 class DrugDataSetImporterBase:
@@ -127,16 +172,35 @@ class DrugDataSetImporterBase:
             "This drug module does not support remote dataset updating"
         )
 
-    async def check_for_remote_dataset_update_available(self) -> str | None:
-        """Returns a version string if new version available
+    async def get_versions_blocking_update(
+        self, ignore_attempt_limit: bool = False
+    ) -> set[str]:
+        """The release versions the remote update check must not offer again.
 
-        Raises:
-            NotImplementedError: _description_
-
-        Returns:
-            str: _description_
+        See `versions_blocking_update()`.
         """
-        allready_imported_datasets = await self.get_already_imported_datasets()
+        return versions_blocking_update(
+            await self.get_already_imported_datasets(),
+            max_attempts=config.DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS,
+            ignore_attempt_limit=ignore_attempt_limit,
+        )
+
+    async def check_for_remote_dataset_update_available(
+        self, ignore_attempt_limit: bool = False
+    ) -> str | None:
+        """Return the remote release version if it should be downloaded, else None.
+
+        A release counts as available when it is newer than every registered release
+        that is queued, running or done. A release whose imports only failed is offered
+        again until it reached `DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS` started attempts.
+
+        Args:
+            ignore_attempt_limit: Offer a release again even when it reached the
+                attempt limit. Only a manual update by an administrator does this.
+        """
+        blocking_versions = await self.get_versions_blocking_update(
+            ignore_attempt_limit=ignore_attempt_limit
+        )
 
         log.debug("CHECK FOR REMOT DRUG DATA UPDATE")
         latest_remote_version_name = (
@@ -147,18 +211,11 @@ class DrugDataSetImporterBase:
         if not latest_remote_version_name:
             return None
 
-        if allready_imported_datasets:
-            imported_dataset_version_strings = [
-                imp.dataset_version for imp in allready_imported_datasets
-            ]
-            highest_imported_dataset_version = highest_version(
-                imported_dataset_version_strings
-            )
-            if is_version_higher(
-                latest_remote_version_name, highest_imported_dataset_version
-            ):
-                return latest_remote_version_name
-        else:
+        if not blocking_versions:
+            return latest_remote_version_name
+        if is_version_higher(
+            latest_remote_version_name, highest_version(blocking_versions)
+        ):
             return latest_remote_version_name
         return None
 
@@ -271,26 +328,32 @@ class DrugDataSetImporterBase:
     async def run_import(self):
         raise NotImplementedError()
 
+    async def source_dir_is_complete(self, path: Path | str | None) -> bool:
+        """Tell whether `path` holds a complete copy of a release, ready to import.
+
+        Used to decide whether a queued or failed import can be (re)started from the
+        local files or the release has to be downloaded again. Importers that know
+        which files they read should override this and check for each of them.
+        """
+        if not path:
+            return False
+        path = Path(path)
+        return path.is_dir() and any(path.iterdir())
+
     async def start_import_process(self) -> bool:
         """Import the dataset in `source_dir`.
 
-        Returns False if this dataset version was imported (or failed) before and the
-        import was skipped. A failed import raises.
+        Returns False if this dataset version is already imported or being imported
+        and the import was skipped. A failed import raises.
         """
         if self.source_dir is None:
             raise ValueError("Importer has no source dir defined.")
         self.version = await self.get_drug_dataset_version()
         dataset_with_same_version_imported = await self.was_dataset_version_imported()
         if dataset_with_same_version_imported is not None:
-            if dataset_with_same_version_imported.import_status == "failed":
-                log.warning(
-                    f" Dataset '{self.dataset_name}' with version '{self.version}' failed last time. Error:\n {dataset_with_same_version_imported.import_error}\n!!This is warning of the error occured drug importer run and not a current error!!"
-                )
-                time.sleep(2)
-            else:
-                log.info(
-                    f" Dataset '{self.dataset_name}' with version '{self.version}' already imported. Skip drug data import."
-                )
+            log.info(
+                f" Dataset '{self.dataset_name}' with version '{self.version}' already imported. Skip drug data import."
+            )
             return False
         drug_dataset = await self._ensure_drug_dataset_version()
         drug_custom_dataset = await self._ensure_custom_drug_dataset_version()
@@ -393,7 +456,8 @@ class DrugDataSetImporterBase:
         return list(all_rows)
 
     async def _ensure_drug_dataset_version(self) -> DrugDataSetVersion:
-        """Return a DrugDataSetVersion for this drug dataset. Will be created if not allready existent
+        """Return the DrugDataSetVersion of this importer's release. It is created (as
+        queued) if there is no row of this release that is queued, running or done.
 
         Args:
             source_dir (Path): _description_
@@ -422,6 +486,13 @@ class DrugDataSetImporterBase:
                     DrugDataSetVersion.dataset_source_name == self.dataset_name,
                     DrugDataSetVersion.is_custom_drugs_collection == False,
                     DrugDataSetVersion.dataset_version == version,
+                    # A failed row stays as the record of that attempt. A new attempt
+                    # at the same release gets a row of its own, so it neither
+                    # inherits the partial rows of the failed one nor its status.
+                    or_(
+                        is_(DrugDataSetVersion.import_status, None),
+                        DrugDataSetVersion.import_status != "failed",
+                    ),
                 )
             )
             drug_dataset_res = await session.exec(drug_dataset_query)

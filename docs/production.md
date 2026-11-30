@@ -161,6 +161,8 @@ docker run \
   dzdde/dzdmedlog --run_worker_only
 ```
 
+Run exactly one background worker per MedLog instance (one `--run_worker_only` container, or the default worker process of a single web server). At its start the worker cleans up drug data imports that a stopped worker left unfinished and imports them again, which is only safe when no other worker is running at the same time.
+
 ---
 
 ## Option B: Build a Local Container Image

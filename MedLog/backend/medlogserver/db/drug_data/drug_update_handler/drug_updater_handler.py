@@ -1,4 +1,5 @@
 from typing import Dict, List, AsyncIterator, Literal, Optional, Self, Type
+import datetime
 import uuid
 
 from fastapi import Response, status
@@ -14,6 +15,7 @@ from medlogserver.db.drug_data.drug_dataset_version import DrugDataSetVersionCRU
 from medlogserver.model.drug_data.drug_dataset_version import DrugDataSetVersion
 from medlogserver.model.drug_updater_status import DrugUpdaterStatus
 from medlogserver.db.drug_data.importers import DRUG_IMPORTERS
+from medlogserver.utils import highest_version, is_version_higher
 
 
 from medlogserver.log import get_logger
@@ -47,9 +49,19 @@ class DrugUpdateHandler:
         http_response: Optional[Response] = None,
         parent_job_id: Optional[uuid.UUID] = None,
         extra_job_tags: Optional[List[str]] = None,
+        ignore_attempt_limit: bool = False,
     ) -> DrugUpdaterStatus:
+        """Queue the download of an available drug data update.
+
+        Args:
+            ignore_attempt_limit: Also offer a release whose import already failed
+                `DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS` times. Only a manual update by an
+                administrator sets this; the automatic update keeps the limit.
+        """
         updater_status = await self._get_drug_update_status(
-            drug_dataset_version_crud, worker_job_crud
+            drug_dataset_version_crud,
+            worker_job_crud,
+            ignore_attempt_limit=ignore_attempt_limit,
         )
         if updater_status.update_available:
             tags = [
@@ -67,7 +79,10 @@ class DrugUpdateHandler:
                 tags.extend(extra_job_tags)
             data_download_job = WorkerJobCreate(
                 task_name=Tasks(Tasks.DRUG_DATA_UPDATE_DOWNLOAD).name,
-                task_params=None,
+                # The download fetches exactly the release checked here and does not
+                # run the update check again (which would apply the attempt limit
+                # a manual update ignores).
+                task_params={"version": updater_status.update_available_version},
                 tags=tags,
                 user_id=self.user_id,
             )
@@ -75,7 +90,9 @@ class DrugUpdateHandler:
             if http_response:
                 http_response.status_code = status.HTTP_201_CREATED
         return await self._get_drug_update_status(
-            drug_dataset_version_crud, worker_job_crud
+            drug_dataset_version_crud,
+            worker_job_crud,
+            ignore_attempt_limit=ignore_attempt_limit,
         )
 
     async def _get_drug_loading_worker_jobs(
@@ -185,17 +202,61 @@ class DrugUpdateHandler:
             + loading_jobs_failed
         )
 
+    async def _get_failed_import_error(
+        self, current_drug_dataset: Optional[DrugDataSetVersion]
+    ) -> str | None:
+        """The error of the newest release that is newer than the active one and
+        whose imports all failed, None if there is no such release.
+
+        An interrupted import ends without a failed job (the worker closes it at its
+        next start), so without this the status would not show it at all.
+        """
+        rows = await DRUG_IMPORTER_CLASS().get_already_imported_datasets()
+        not_failed_versions = {
+            r.dataset_version for r in rows if r.import_status != "failed"
+        }
+        failed_rows = [
+            r
+            for r in rows
+            if r.import_status == "failed"
+            and r.import_error
+            and r.dataset_version not in not_failed_versions
+            and (
+                current_drug_dataset is None
+                or is_version_higher(
+                    r.dataset_version, current_drug_dataset.dataset_version
+                )
+            )
+        ]
+        if not failed_rows:
+            return None
+        newest_version = highest_version([r.dataset_version for r in failed_rows])
+        newest_rows = [r for r in failed_rows if r.dataset_version == newest_version]
+
+        def last_worked_on(row: DrugDataSetVersion) -> datetime.datetime:
+            moment = row.import_end_datetime_utc or row.import_start_datetime_utc
+            # SQLite returns naive, PostgreSQL aware timestamps, all of them UTC
+            return moment.replace(tzinfo=None) if moment else datetime.datetime.min
+
+        return max(newest_rows, key=last_worked_on).import_error
+
     async def _get_drug_update_status(
         self,
         drug_dataset_version_crud: DrugDataSetVersionCRUD,
         worker_job_crud: WorkerJobCRUD,
+        ignore_attempt_limit: bool = False,
     ) -> DrugUpdaterStatus:
         # Obtain System Data
         current_drug_dataset = await drug_dataset_version_crud.get_current_active()
         latest_drug_dataset = await drug_dataset_version_crud.get_latest()
 
+        # The status (GET) keeps the attempt limit, otherwise a release that keeps
+        # failing would show as an available update for good.
+        importer = DRUG_IMPORTER_CLASS()
         available_update_version = (
-            await DRUG_IMPORTER_CLASS().check_for_remote_dataset_update_available()
+            await importer.check_for_remote_dataset_update_available(
+                ignore_attempt_limit=ignore_attempt_limit
+            )
         )
 
         # get_current_active() only returns a finished, activated version. During an
@@ -217,6 +278,8 @@ class DrugUpdateHandler:
         last_error: str | None = None
         if failed_loading_jobs:
             last_error = failed_loading_jobs[0].last_error
+        if last_error is None:
+            last_error = await self._get_failed_import_error(current_drug_dataset)
 
         log.debug(
             f"\n\n_get_drug_update_status active_loading_jobs {active_loading_jobs}\navailable_update_version: {available_update_version}\n"

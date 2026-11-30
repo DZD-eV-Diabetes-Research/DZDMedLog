@@ -68,6 +68,26 @@ importername = "MMIPharmindex1_32"
 MMI_REMOTE_DIR = "MMI_RohdatenR3"
 MMI_RELEASE_ARCHIVE_SUFFIX = ".zip"
 
+# Every file `run_import` reads from an extracted release. A release directory is
+# only complete (and worth importing without a new download) when all of them are
+# there and not empty.
+MMI_REQUIRED_SOURCE_FILES = (
+    "PACKAGE.CSV",
+    "PRODUCT.CSV",
+    "PRODUCT_FLAG.CSV",
+    "PRODUCT_COMPANY.CSV",
+    "COMPANY.CSV",
+    "ITEM.CSV",
+    "ITEM_ATC.CSV",
+    "PRODUCT_KEYWORD.CSV",
+    "KEYWORD.CSV",
+    "PRODUCT_ICD.CSV",
+    "ARCHIVE_PACKAGE.CSV",
+    "ARCHIVE_PRODUCT.CSV",
+    "ARCHIVE_COMPANY.CSV",
+    "CATALOGENTRY.CSV",
+)
+
 
 @dataclass
 class MmiPiDrugAttrRefFieldLovImportDefinition:
@@ -851,6 +871,21 @@ class MMIPharmindex1_32(DrugDataSetImporterBase):
         self.source_dir = dataset_dir
         self.version = new_version_string
         return self
+
+    async def source_dir_is_complete(self, path: Path | str | None) -> bool:
+        if not path:
+            return False
+        path = Path(path)
+        if not path.is_dir():
+            return False
+        for file_name in MMI_REQUIRED_SOURCE_FILES:
+            source_file = Path(path, file_name)
+            if not source_file.is_file() or source_file.stat().st_size == 0:
+                log.debug(
+                    f"Drug data release dir `{path}` is incomplete: `{file_name}` is missing or empty."
+                )
+                return False
+        return True
 
     async def get_already_imported_datasets(
         self,

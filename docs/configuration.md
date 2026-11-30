@@ -1639,6 +1639,34 @@ DRUG_DATA_IMPORT_ALLOWED_HOURS:
 
 ---
 
+## `DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS`
+
+How often MedLog tries to import the same drug data release. An import that fails or is interrupted (for example by a restart of the background worker) is cleaned up and tried again at the next start of the background worker or the next automatic update run, until this number of attempts is reached. After that the release is skipped until a newer release is published or an administrator starts the update by hand.
+
+| Property | Value |
+|---|---|
+| Type | int |
+| Required | No |
+| Default | `3` |
+| Constraints | Ge(ge=1) |
+| Environment variable | `DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS` |
+
+**Examples:**
+
+*Example 1:*
+
+```yaml
+DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS: 3
+```
+
+*Example 2:*
+
+```yaml
+DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS: 5
+```
+
+---
+
 ## `EXPORT_CACHE_DIR`
 
 Directory where completed export jobs store their output files (CSV, JSON, etc.). The directory is created automatically if it does not exist. Use an absolute path in production to avoid ambiguity.

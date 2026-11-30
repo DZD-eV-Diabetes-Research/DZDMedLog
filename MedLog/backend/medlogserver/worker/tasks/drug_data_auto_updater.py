@@ -57,6 +57,7 @@ class TaskDrugDataAutoUpdater(TaskBase):
     async def work(self):
         if config.DRUG_IMPORTER_AUTO_UPDATE_DRUG_DB:
             log.info("Start checking if new drug update is available...")
+            await self._schedule_import_retries()
             drug_auto_uploader = DrugDataAutoUpdater()
 
             await drug_auto_uploader.trigger_update(parent_job_id=self.job.id)
@@ -64,3 +65,17 @@ class TaskDrugDataAutoUpdater(TaskBase):
             log.info(
                 f"Skip drug database auto update because `config.DRUG_IMPORTER_AUTO_UPDATE_DRUG_DB`:{config.DRUG_IMPORTER_AUTO_UPDATE_DRUG_DB}"
             )
+
+    async def _schedule_import_retries(self):
+        """Retry a failed drug import from its local files, if they are complete.
+
+        Runs before the update check: a retry that is queued here blocks its release
+        in the check, so it is not downloaded again. Without complete files the check
+        offers the release again and it is downloaded.
+        """
+        from medlogserver.db.drug_data.drug_import_recovery import DrugImportRecovery
+
+        try:
+            await DrugImportRecovery().schedule_retries()
+        except Exception:
+            log.exception("Scheduling a retry of a failed drug data import failed.")

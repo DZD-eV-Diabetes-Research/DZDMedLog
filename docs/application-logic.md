@@ -236,6 +236,8 @@ A background worker process runs alongside the web server and handles:
 
 By default the worker runs in a second OS process spawned automatically. For containerised deployments with multiple replicas it can be separated: set `BACKGROUND_WORKER_START_IN_EXTRA_PROCESS=false` on the web server instances and run a dedicated worker container with `python main.py --run_worker_only`.
 
+Exactly one background worker may run per MedLog instance. When the worker starts, it treats a drug data import that is still marked as running as interrupted: it marks the import as failed, removes its partial drug data and imports the release again (up to `DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS` times). A second worker would do this to an import that is in fact still running.
+
 ---
 
 ## API

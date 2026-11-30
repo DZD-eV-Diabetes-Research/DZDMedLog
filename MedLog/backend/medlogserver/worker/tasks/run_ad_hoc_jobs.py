@@ -72,6 +72,9 @@ class WorkerAdHocJobRunner:
                 job.task_name == Tasks.DRUG_DATA_LOAD.name
                 and config.DRUG_DATA_IMPORT_ALLOWED_HOURS is not None
                 and current_hour not in config.DRUG_DATA_IMPORT_ALLOWED_HOURS
+                # A search index rebuild imports nothing. Holding it back would keep
+                # the drug search unavailable until the import hours.
+                and not (job.task_params or {}).get("index_only")
             ):
                 log.info(
                     f"Deferring {job.task_name} job (id={job.id}): current hour {current_hour} UTC "

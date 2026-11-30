@@ -194,9 +194,30 @@ async def _fence_stale_running_jobs():
                 await worker_job_crud.update(job)
 
 
+async def _recover_drug_imports():
+    """Repair drug imports a stopped worker left behind (issue #411).
+
+    Runs once per worker start, after the stale jobs are closed and before the
+    scheduler runs any job. MedLog supports exactly one background worker: a drug
+    import that is marked as running at this point can only be left over from a
+    worker that stopped. An error here is logged and never keeps the worker from
+    starting.
+    """
+    from medlogserver.db.drug_data.drug_import_recovery import DrugImportRecovery
+
+    try:
+        await DrugImportRecovery().recover_after_worker_start()
+    except Exception:
+        log.exception(
+            "Recovery of interrupted or failed drug data imports failed. The worker "
+            "starts anyway; the recovery runs again at the next worker start."
+        )
+
+
 async def _inital_setup_scheduled_background_tasks() -> AsyncIOScheduler:
     await _wait_for_datascheme_healthy()
     await _fence_stale_running_jobs()
+    await _recover_drug_imports()
     log.info("Setup background tasks.....")
     background_jobs: List[WorkerJob] = []
     try:

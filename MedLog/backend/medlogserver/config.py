@@ -1040,6 +1040,18 @@ class Config(BaseSettings):
         default=None,
         examples=[[2, 3, 4, 5], [0, 1, 2]],
     )
+    DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS: int = Field(
+        default=3,
+        ge=1,
+        description=(
+            "How often MedLog tries to import the same drug data release. An import that fails or is "
+            "interrupted (for example by a restart of the background worker) is cleaned up and tried again "
+            "at the next start of the background worker or the next automatic update run, until this number "
+            "of attempts is reached. After that the release is skipped until a newer release is published "
+            "or an administrator starts the update by hand."
+        ),
+        examples=[3, 5],
+    )
 
     EXPORT_CACHE_DIR: str = Field(
         default="./export_cache",
