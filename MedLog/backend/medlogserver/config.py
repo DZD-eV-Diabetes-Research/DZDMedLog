@@ -1029,7 +1029,9 @@ class Config(BaseSettings):
         description=(
             "Path to a directory containing a pre-built drug dataset in the expected import format. "
             "If MedLog starts with an empty drug database, it will automatically import from this directory. "
-            "Useful for offline deployments or pre-seeding a fresh database without a remote FTP source."
+            "Useful for offline deployments or pre-seeding a fresh database without a remote FTP source. "
+            "An empty value means no directory: MedLog then gets its first dataset from the update source of "
+            "DRUG_IMPORTER_PLUGIN."
         ),
         default=str(
             Path(
@@ -1142,6 +1144,16 @@ class Config(BaseSettings):
             moment.astimezone(datetime.timezone.utc).hour
             in self.DRUG_DATA_IMPORT_ALLOWED_HOURS
         )
+
+    @field_validator("DRUG_TABLE_PROVISIONING_SOURCE_DIR", mode="before")
+    @classmethod
+    def empty_provisioning_source_dir_means_none(cls, value):
+        # An environment variable can not be unset to null, an empty one is the way
+        # to say "no directory". Treated as a path, "" is the working directory, and
+        # every start would queue a drug data load job for it.
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     @field_validator("DRUG_IMPORTER_KEEP_DOWNLOADED_DATASETS", mode="before")
     @classmethod

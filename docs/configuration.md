@@ -1581,7 +1581,7 @@ Selects the search engine backend used to answer drug search requests. Currently
 
 ## `DRUG_TABLE_PROVISIONING_SOURCE_DIR`
 
-Path to a directory containing a pre-built drug dataset in the expected import format. If MedLog starts with an empty drug database, it will automatically import from this directory. Useful for offline deployments or pre-seeding a fresh database without a remote FTP source.
+Path to a directory containing a pre-built drug dataset in the expected import format. If MedLog starts with an empty drug database, it will automatically import from this directory. Useful for offline deployments or pre-seeding a fresh database without a remote FTP source. An empty value means no directory: MedLog then gets its first dataset from the update source of DRUG_IMPORTER_PLUGIN.
 
 | Property | Value |
 |---|---|

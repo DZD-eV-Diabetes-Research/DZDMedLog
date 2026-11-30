@@ -181,6 +181,7 @@ async def sync_drug_field_definitions():
 async def create_inital_drug_data_loader_job():
     from medlogserver.worker.tasks import Tasks
     from medlogserver.worker.tasks.drug_data_load import TaskDrugDataLoading
+    from medlogserver.model.worker_job import WorkerJobState
     from medlogserver.db.drug_data.drug_update_handler.drug_updater_handler import (
         DrugUpdateHandler,
     )
@@ -210,9 +211,36 @@ async def create_inital_drug_data_loader_job():
                     )
 
     else:
+        # Import the dataset in DRUG_TABLE_PROVISIONING_SOURCE_DIR. The loader only
+        # does that while there is no dataset version yet. Once there is one, a load
+        # job would import nothing: the worker start already repairs interrupted
+        # imports and rebuilds an outdated search index.
         async with get_async_session_context() as session:
-            async with WorkerJobCRUD.crud_context(session) as worker_job_crud:
+            async with (
+                WorkerJobCRUD.crud_context(session) as worker_job_crud,
+                DrugDataSetVersionCRUD.crud_context(
+                    session
+                ) as drug_dataset_version_crud,
+            ):
                 worker_job_crud: WorkerJobCRUD = worker_job_crud
+                if await drug_dataset_version_crud.count() > 0:
+                    log.debug(
+                        "Drug dataset versions exist. No initial drug data load job needed."
+                    )
+                    return
+                queued_load_jobs = [
+                    job
+                    for job in await worker_job_crud.list(
+                        filter_task=Tasks.DRUG_DATA_LOAD,
+                        filter_job_state=WorkerJobState.QUEUED,
+                    )
+                    if not (job.task_params or {}).get("index_only")
+                ]
+                if queued_load_jobs:
+                    log.debug(
+                        "A drug data load job is already queued. No second initial job."
+                    )
+                    return
                 job_id = uuid.uuid4()
                 system_job = WorkerJobCreate(
                     id=job_id,

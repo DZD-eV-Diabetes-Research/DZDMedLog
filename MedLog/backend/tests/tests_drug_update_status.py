@@ -11,6 +11,10 @@ update.
 runs or is queued, a dataset version is being imported, or a load job runs or is
 about to run and there is a queued version for it to import.
 
+The second part covers the start of the web server: an empty
+DRUG_TABLE_PROVISIONING_SOURCE_DIR means "not set", and a provisioning directory
+only leads to a load job while there is no drug data yet.
+
 All tests use the isolated database (SQLite, and PostgreSQL on `--db=postgres`).
 """
 
@@ -439,5 +443,117 @@ def test_first_import_outside_the_allowed_hours_is_a_running_update(
         assert status.update_running is True
         assert status.update_running_version == ACTIVE
         assert status.current_drug_data_ready_to_use is False
+
+    asyncio.run(scenario())
+
+
+#####
+# Start of the web server: the initial drug data load job
+#####
+
+
+@pytest.mark.parametrize("value", ["", "   ", "\t"])
+def test_empty_provisioning_source_dir_means_not_set(value):
+    assert Config(DRUG_TABLE_PROVISIONING_SOURCE_DIR=value).DRUG_TABLE_PROVISIONING_SOURCE_DIR is None
+
+
+def test_provisioning_source_dir_keeps_a_path():
+    assert (
+        Config(DRUG_TABLE_PROVISIONING_SOURCE_DIR="/data/drugs").DRUG_TABLE_PROVISIONING_SOURCE_DIR
+        == "/data/drugs"
+    )
+
+
+def test_empty_provisioning_source_dir_from_the_environment_means_not_set(monkeypatch):
+    monkeypatch.setenv("DRUG_TABLE_PROVISIONING_SOURCE_DIR", "")
+    assert Config().DRUG_TABLE_PROVISIONING_SOURCE_DIR is None
+
+
+def _patch_provisioning_dir(monkeypatch, value):
+    from medlogserver.db import _init_db
+
+    monkeypatch.setattr(_init_db.config, "DRUG_TABLE_PROVISIONING_SOURCE_DIR", value)
+
+
+def test_web_start_without_provisioning_dir_queues_no_load_job_when_data_exists(
+    isolated_db, monkeypatch, no_remote_update
+):
+    """The production setup: an empty DRUG_TABLE_PROVISIONING_SOURCE_DIR."""
+    from medlogserver.db._init_db import create_inital_drug_data_loader_job
+
+    _patch_provisioning_dir(
+        monkeypatch, Config(DRUG_TABLE_PROVISIONING_SOURCE_DIR="").DRUG_TABLE_PROVISIONING_SOURCE_DIR
+    )
+    _set_allowed_hours(monkeypatch, _hours_without_now())
+
+    async def scenario():
+        await _add(_version(ACTIVE, "done", current_active=True))
+        for _ in range(3):
+            await create_inital_drug_data_loader_job()
+        assert await _jobs() == []
+        assert (await _status()).update_running is False
+
+    asyncio.run(scenario())
+
+
+def test_web_start_without_provisioning_dir_and_without_data_queues_the_download(
+    isolated_db, monkeypatch
+):
+    """A new instance gets its first dataset from the update source."""
+    from medlogserver.db._init_db import create_inital_drug_data_loader_job
+
+    _patch_provisioning_dir(monkeypatch, None)
+    _patch_remote_latest(monkeypatch, NEXT)
+
+    async def scenario():
+        await create_inital_drug_data_loader_job()
+        await create_inital_drug_data_loader_job()
+        downloads = await _jobs(Tasks.DRUG_DATA_UPDATE_DOWNLOAD)
+        assert len(downloads) == 1
+        assert downloads[0].task_params == {"version": NEXT}
+        assert "init-job" in downloads[0].tags
+        assert await _jobs(Tasks.DRUG_DATA_LOAD) == []
+        status = await _status()
+        assert status.update_running is True
+        assert status.update_running_version == NEXT
+
+    asyncio.run(scenario())
+
+
+def test_web_start_with_provisioning_dir_loads_it_into_an_empty_database_once(
+    isolated_db, tmp_path, monkeypatch, no_remote_update
+):
+    from medlogserver.db._init_db import create_inital_drug_data_loader_job
+
+    provisioning_dir = tmp_path / "provisioning" / ACTIVE
+    provisioning_dir.mkdir(parents=True)
+    _patch_provisioning_dir(monkeypatch, str(provisioning_dir))
+
+    async def scenario():
+        await create_inital_drug_data_loader_job()
+        # a restart before the worker ran adds no second job
+        await create_inital_drug_data_loader_job()
+        loads = await _jobs(Tasks.DRUG_DATA_LOAD)
+        assert len(loads) == 1
+        assert loads[0].task_params == {"source_dir": str(provisioning_dir)}
+        assert "init-job" in loads[0].tags
+        assert loads[0].user_id is None
+
+    asyncio.run(scenario())
+
+
+def test_web_start_with_provisioning_dir_queues_no_load_job_when_data_exists(
+    isolated_db, tmp_path, monkeypatch, no_remote_update
+):
+    from medlogserver.db._init_db import create_inital_drug_data_loader_job
+
+    provisioning_dir = tmp_path / "provisioning" / ACTIVE
+    provisioning_dir.mkdir(parents=True)
+    _patch_provisioning_dir(monkeypatch, str(provisioning_dir))
+
+    async def scenario():
+        await _add(_version(ACTIVE, "done", current_active=True))
+        await create_inital_drug_data_loader_job()
+        assert await _jobs() == []
 
     asyncio.run(scenario())
