@@ -61,7 +61,7 @@ from memory_profiler import profile
 
 
 def start():
-    from medlogserver.utils import get_version
+    from medlogserver.utils import db_url_for_logging, get_version
 
     print(
         f"Start medlogserver version: {get_version()} under user with id {os.getuid()}"
@@ -85,11 +85,12 @@ def start():
     log = get_logger()
     log.info(f"LOG_LEVEL: {config.LOG_LEVEL}")
     log.info(f"UVICORN_LOG_LEVEL: {get_uvicorn_loglevel()}")
-    log.info(f"DATABASE URL: {config.SQL_DATABASE_URL}")
+    db_url_for_log = db_url_for_logging(config.SQL_DATABASE_URL)
+    log.info(f"DATABASE URL: {db_url_for_log or '(could not be parsed, not shown)'}")
 
     log.info("Parse config for completeness...")
     log.debug(
-        f"----CONFIG-----\n\n{yaml.dump(json.loads(config.model_dump_json()), sort_keys=False, indent=2)}\n\n----CONFIG-END-----"
+        f"----CONFIG-----\n\n{yaml.dump(config.dump_for_log(), sort_keys=False, indent=2)}\n\n----CONFIG-END-----"
     )
 
     log.info("...config ok!")

@@ -92,6 +92,47 @@ def to_path(
     return result_path
 
 
+# A query parameter of a database URL whose lowercased name contains one of these
+# holds a secret (for example `password`, or libpq's `sslpassword` for the client key).
+_DB_URL_SECRET_QUERY_KEY_PARTS = ("password", "passwd", "pwd", "secret")
+
+
+def db_url_for_logging(db_url: str | None) -> str | None:
+    """The database URL with its password masked, to write it into a log.
+
+    The password in the user info part and every query parameter whose name
+    contains `password`, `passwd`, `pwd` or `secret` are replaced by `***`. A URL
+    without a password is returned unchanged.
+
+    Returns:
+        The masked URL, or None if the URL can not be parsed reliably. Then nothing
+        of it may be logged, it could hold the password in a form not recognized
+        here. That is also the case for a URL with more than one `@`: a password
+        with an unencoded `@` is split at it, and its rest would end up in the host.
+    """
+    if not db_url:
+        return None
+    from sqlalchemy.engine import make_url
+
+    raw_url = str(db_url)
+    if raw_url.count("@") > 1:
+        return None
+    try:
+        url = make_url(raw_url)
+        secret_query_keys = [
+            key
+            for key in url.query
+            if any(part in key.lower() for part in _DB_URL_SECRET_QUERY_KEY_PARTS)
+        ]
+        if url.password is None and not secret_query_keys:
+            return raw_url
+        if secret_query_keys:
+            url = url.update_query_dict({key: "***" for key in secret_query_keys})
+        return url.render_as_string(hide_password=True)
+    except Exception:
+        return None
+
+
 def get_db_type(
     db_url: str, raise_if_unknown: Exception = None
 ) -> Literal["sqlite", "postgres", "sqlite-memory"] | None:

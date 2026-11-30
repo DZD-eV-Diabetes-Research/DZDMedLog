@@ -219,10 +219,30 @@ def release_waiting_for_retry(
     version = newest_failed_release(dataset_versions)
     if version is None or newer_releases_not_failed(dataset_versions, version):
         return None
-    attempts = count_started_import_attempts(dataset_versions).get(version, 0)
-    if attempts >= max_attempts:
+    if import_attempts_used_up(dataset_versions, version, max_attempts):
         return None
     return version
+
+
+def import_attempts_used_up(
+    dataset_versions: List[DrugDataSetVersion], version: str, max_attempts: int
+) -> bool:
+    """True if the release `version` failed `max_attempts` started times or more.
+
+    Counted like the update check does (see `count_started_import_attempts()`).
+    Such a release is not tried again automatically.
+    """
+    return count_started_import_attempts(dataset_versions).get(version, 0) >= max_attempts
+
+
+def last_worked_on(row: DrugDataSetVersion) -> datetime.datetime:
+    """When a dataset version row was last worked on, for "newest attempt first"
+    ordering. A row that never started sorts first."""
+    moment = row.import_end_datetime_utc or row.import_start_datetime_utc
+    if moment is None:
+        return datetime.datetime.min
+    # SQLite returns naive, PostgreSQL aware timestamps. All are UTC.
+    return moment.replace(tzinfo=None)
 
 
 # Default of `prune_downloaded_releases(keep_newest=...)`: take the number from the config.
@@ -435,6 +455,87 @@ class DrugDataSetImporterBase:
             return False
         path = Path(path)
         return path.is_dir() and any(path.iterdir())
+
+    async def newest_failed_row_with_complete_files(
+        self, dataset_versions: List[DrugDataSetVersion], version: str
+    ) -> Optional[DrugDataSetVersion]:
+        """The newest failed row of release `version` whose `import_path` still holds
+        a complete copy of the release (see `source_dir_is_complete()`), or None.
+
+        A retry imports such a release again from these files, without a download.
+        """
+        failed_rows = sorted(
+            (
+                row
+                for row in dataset_versions
+                if row.dataset_version == version and row.import_status == "failed"
+            ),
+            key=last_worked_on,
+            reverse=True,
+        )
+        for row in failed_rows:
+            if row.import_path and await self.source_dir_is_complete(row.import_path):
+                return row
+        return None
+
+    def updates_automatically(self) -> bool:
+        """True if the automatic update runs for this importer and can download
+        releases: DRUG_IMPORTER_AUTO_UPDATE_DRUG_DB is on and the importer can
+        download remote updates.
+
+        Only then is a release downloaded (and imported) without an administrator.
+        """
+        return bool(
+            config.DRUG_IMPORTER_AUTO_UPDATE_DRUG_DB
+            and self.capabilities.can_download_remote_updates
+        )
+
+    async def automatic_import_retry_follows(
+        self,
+        version: str,
+        dataset_versions: Optional[List[DrugDataSetVersion]] = None,
+    ) -> bool:
+        """Tell whether the failed release `version` is imported again without an
+        administrator stepping in.
+
+        No retry follows when the release reached `DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS`
+        started attempts. Otherwise a retry follows
+        - from the local files, when they are still complete and the automatic
+          update runs (DRUG_IMPORTER_AUTO_UPDATE_DRUG_DB is on): it calls
+          `DrugImportRecovery.schedule_retries()` before every update check,
+        - after a new download, when the automatic update can download releases
+          (see `updates_automatically()`).
+        Then the retry is only a matter of time, for example waiting for
+        DRUG_DATA_IMPORT_ALLOWED_HOURS.
+
+        With the automatic update off, only the recovery at the next worker start
+        retries from the local files. An interrupted import is retried that way
+        right away (the recovery queues the retry while it marks the import as
+        failed), any other failed import waits for a restart or an administrator,
+        so no retry follows for it.
+
+        The retry itself is scheduled by `DrugImportRecovery.schedule_retries()` and
+        the update check, which use the same rules.
+
+        Args:
+            version: The failed release.
+            dataset_versions: The importer's dataset version rows, as returned by
+                `get_already_imported_datasets()`. Loaded when not given.
+        """
+        if dataset_versions is None:
+            dataset_versions = await self.get_already_imported_datasets()
+        if import_attempts_used_up(
+            dataset_versions, version, config.DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS
+        ):
+            return False
+        if self.updates_automatically():
+            return True
+        return bool(
+            config.DRUG_IMPORTER_AUTO_UPDATE_DRUG_DB
+            and await self.newest_failed_row_with_complete_files(
+                dataset_versions, version
+            )
+        )
 
     async def prune_downloaded_releases(
         self,

@@ -16,7 +16,6 @@ All lookups are limited to the configured importer's (non custom) dataset versio
 
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional
-import datetime
 
 from sqlmodel import func, select
 from sqlalchemy.sql.operators import is_
@@ -26,6 +25,8 @@ from medlogserver.db._session import get_async_session_context
 from medlogserver.db.drug_data.importers._base import (
     DrugDataSetImporterBase,
     count_started_import_attempts,
+    import_attempts_used_up,
+    last_worked_on,
     newer_releases_not_failed,
     newest_failed_release,
 )
@@ -75,15 +76,6 @@ class DrugImportRecoveryReport:
             or self.retry_version
             or self.stale_index_lock_reset
         )
-
-
-def _sort_time(row: DrugDataSetVersion) -> datetime.datetime:
-    """When a version row was last worked on, for "newest attempt first" ordering."""
-    moment = row.import_end_datetime_utc or row.import_start_datetime_utc
-    if moment is None:
-        return datetime.datetime.min
-    # SQLite returns naive, PostgreSQL aware timestamps. All are UTC.
-    return moment.replace(tzinfo=None)
 
 
 def _version_tag(version: str) -> str:
@@ -194,14 +186,16 @@ class DrugImportRecovery:
             )
             return None
 
+        # The update status uses the same rules to tell whether a retry follows
+        # (see `DrugDataSetImporterBase.automatic_import_retry_follows()`).
         failed_rows = sorted(
             (r for r in rows if r.dataset_version == version),
-            key=_sort_time,
+            key=last_worked_on,
             reverse=True,
         )
         attempts = count_started_import_attempts(failed_rows).get(version, 0)
         max_attempts = config.DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS
-        if attempts >= max_attempts:
+        if import_attempts_used_up(rows, version, max_attempts):
             last_error = next(
                 (r.import_error for r in failed_rows if r.import_error), None
             )
@@ -213,13 +207,13 @@ class DrugImportRecovery:
             )
             return None
 
-        for failed_row in failed_rows:
-            if failed_row.import_path and await self.importer.source_dir_is_complete(
-                failed_row.import_path
-            ):
-                return await self._queue_retry_from_local_files(
-                    failed_row, attempts, max_attempts
-                )
+        failed_row = await self.importer.newest_failed_row_with_complete_files(
+            rows, version
+        )
+        if failed_row is not None:
+            return await self._queue_retry_from_local_files(
+                failed_row, attempts, max_attempts
+            )
 
         if self.importer.capabilities.can_download_remote_updates:
             message = (

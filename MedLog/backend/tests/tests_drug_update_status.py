@@ -15,6 +15,12 @@ The second part covers the start of the web server: an empty
 DRUG_TABLE_PROVISIONING_SOURCE_DIR means "not set", and a provisioning directory
 only leads to a load job while there is no drug data yet.
 
+The third part covers `last_update_run_error` after a failed or interrupted
+import: it is reported only when no automatic retry follows for that release. On
+the beta instance the recovery marked an interrupted import as failed, and the
+footer showed the failure for minutes (or until the import hours) although the
+release was downloaded and imported again right after.
+
 All tests use the isolated database (SQLite, and PostgreSQL on `--db=postgres`).
 """
 
@@ -29,6 +35,8 @@ from medlogserver.model.__tables__ import all_tables  # noqa: F401  (registers m
 from medlogserver.config import Config
 from medlogserver.db.drug_data.importers import DRUG_IMPORTERS
 from medlogserver.db.drug_data.drug_update_handler import drug_updater_handler
+from medlogserver.db.drug_data.importers import _base as importer_base
+from medlogserver.db.drug_data.importers._base import DrugDataSetImporterCapabilities
 from medlogserver.model.drug_data import DrugDataSetVersion
 from medlogserver.model.worker_job import WorkerJob, WorkerJobCreate, WorkerJobState
 from medlogserver.worker.tasks import Tasks
@@ -731,5 +739,355 @@ def test_web_start_with_provisioning_dir_queues_no_load_job_when_data_exists(
         await _add(_version(ACTIVE, "done", current_active=True))
         await create_inital_drug_data_loader_job()
         assert await _jobs() == []
+
+    asyncio.run(scenario())
+
+
+#####
+# The error of a failed import, while a retry is pending
+#####
+
+INTERRUPTED = (
+    "Import interrupted: the background worker stopped before the import finished. "
+    "300001 drugs had been imported."
+)
+
+
+def _failed_import(
+    version: str, import_path: str, import_error: str = INTERRUPTED, minutes_ago: int = 0
+) -> DrugDataSetVersion:
+    """A started import of `version` that failed (or was marked failed by the recovery)."""
+    moment = _now() - datetime.timedelta(minutes=minutes_ago)
+    row = _version(version, "failed")
+    row.import_start_datetime_utc = moment - datetime.timedelta(minutes=30)
+    row.import_end_datetime_utc = moment
+    row.import_path = import_path
+    row.import_error = import_error
+    return row
+
+
+def _complete_release_dir(base, name: str) -> str:
+    """A directory the default `source_dir_is_complete` accepts."""
+    path = base / name
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "drugs.csv").write_text("id\n1\n")
+    return str(path)
+
+
+def _set_retry_config(monkeypatch, auto_update: bool, max_attempts: int = 3):
+    monkeypatch.setattr(importer_base.config, "DRUG_IMPORTER_AUTO_UPDATE_DRUG_DB", auto_update)
+    monkeypatch.setattr(importer_base.config, "DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS", max_attempts)
+
+
+def _patch_importer_cannot_download(monkeypatch):
+    original_init = IMPORTER_CLASS.__init__
+
+    def init(self, *args, **kwargs):
+        original_init(self, *args, **kwargs)
+        self.capabilities = DrugDataSetImporterCapabilities(
+            can_check_for_remote_updates=True,
+            can_be_triggered_for_manual_update=True,
+            can_download_remote_updates=False,
+        )
+
+    monkeypatch.setattr(IMPORTER_CLASS, "__init__", init)
+
+
+@pytest.mark.parametrize("allowed_hours", ["outside", None])
+def test_interrupted_import_waiting_for_its_new_download_is_no_error(
+    isolated_db, tmp_path, monkeypatch, allowed_hours
+):
+    """The beta instance: the recovery marked the interrupted import as failed, its
+    files under /tmp were gone, and the automatic update downloads the release again
+    (right away, or at the next allowed hour)."""
+    _patch_remote_latest(monkeypatch, NEXT)
+    _set_allowed_hours(monkeypatch, _hours_without_now() if allowed_hours else None)
+    _set_retry_config(monkeypatch, auto_update=True)
+
+    async def scenario():
+        await _add(
+            _version(ACTIVE, "done", current_active=True),
+            _failed_import(NEXT, str(tmp_path / "gone" / NEXT)),
+        )
+        status = await _status()
+        assert status.last_update_run_error is None
+        assert status.update_available is True
+        assert status.update_available_version == NEXT
+        assert status.current_drug_data_version == ACTIVE
+
+    asyncio.run(scenario())
+
+
+def test_failed_import_with_the_attempts_used_up_is_an_error(
+    isolated_db, tmp_path, monkeypatch
+):
+    _patch_remote_latest(monkeypatch, NEXT)
+    _set_allowed_hours(monkeypatch, None)
+    _set_retry_config(monkeypatch, auto_update=True, max_attempts=3)
+    release = _complete_release_dir(tmp_path, NEXT)
+
+    async def scenario():
+        await _add(
+            _version(ACTIVE, "done", current_active=True),
+            _failed_import(NEXT, release, "first error", minutes_ago=90),
+            _failed_import(NEXT, release, "second error", minutes_ago=60),
+        )
+        # the third attempt is still pending, even with complete files
+        assert (await _status()).last_update_run_error is None
+
+        await _add(_failed_import(NEXT, release, "third error", minutes_ago=30))
+        status = await _status()
+        assert status.last_update_run_error == "third error"
+        assert status.update_available is False
+
+    asyncio.run(scenario())
+
+
+def test_failed_import_without_files_and_without_auto_update_is_an_error(
+    isolated_db, tmp_path, monkeypatch
+):
+    _patch_remote_latest(monkeypatch, NEXT)
+    _set_allowed_hours(monkeypatch, None)
+    _set_retry_config(monkeypatch, auto_update=False)
+
+    async def scenario():
+        await _add(
+            _version(ACTIVE, "done", current_active=True),
+            _failed_import(NEXT, str(tmp_path / "gone" / NEXT)),
+        )
+        assert (await _status()).last_update_run_error == INTERRUPTED
+
+    asyncio.run(scenario())
+
+
+def test_failed_import_without_files_that_the_importer_can_not_download_is_an_error(
+    isolated_db, tmp_path, monkeypatch, no_remote_update
+):
+    _set_allowed_hours(monkeypatch, None)
+    _set_retry_config(monkeypatch, auto_update=True)
+    _patch_importer_cannot_download(monkeypatch)
+
+    async def scenario():
+        await _add(
+            _version(ACTIVE, "done", current_active=True),
+            _failed_import(NEXT, str(tmp_path / "gone" / NEXT)),
+        )
+        assert (await _status()).last_update_run_error == INTERRUPTED
+
+    asyncio.run(scenario())
+
+
+def test_failed_import_with_complete_local_files_is_no_error(
+    isolated_db, tmp_path, monkeypatch, no_remote_update
+):
+    """The next automatic update retries from the local files, even with an
+    importer that can not download."""
+    _set_allowed_hours(monkeypatch, _hours_without_now())
+    _set_retry_config(monkeypatch, auto_update=True)
+    _patch_importer_cannot_download(monkeypatch)
+
+    async def scenario():
+        await _add(
+            _version(ACTIVE, "done", current_active=True),
+            _failed_import(NEXT, _complete_release_dir(tmp_path, NEXT)),
+        )
+        assert (await _status()).last_update_run_error is None
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("importer_can_download", [True, False])
+def test_failed_import_with_complete_local_files_without_auto_update_is_an_error(
+    isolated_db, tmp_path, monkeypatch, no_remote_update, importer_can_download
+):
+    """With the automatic update off nothing retries a failed import before the
+    next worker start (an interrupted import gets its retry queued by the recovery
+    at that start, which the queued row then shows)."""
+    _set_allowed_hours(monkeypatch, None)
+    _set_retry_config(monkeypatch, auto_update=False)
+    if not importer_can_download:
+        _patch_importer_cannot_download(monkeypatch)
+
+    async def scenario():
+        await _add(
+            _version(ACTIVE, "done", current_active=True),
+            _failed_import(NEXT, _complete_release_dir(tmp_path, NEXT), "load failed"),
+        )
+        assert (await _status()).last_update_run_error == "load failed"
+
+    asyncio.run(scenario())
+
+
+def test_failed_import_with_a_queued_retry_is_no_error(isolated_db, tmp_path, monkeypatch):
+    _patch_remote_latest(monkeypatch, NEXT)
+    _set_allowed_hours(monkeypatch, _hours_without_now())
+    _set_retry_config(monkeypatch, auto_update=False)
+    release = _complete_release_dir(tmp_path, NEXT)
+
+    async def scenario():
+        retry_row = _version(NEXT, "queued")
+        retry_row.import_path = release
+        await _add(
+            _version(ACTIVE, "done", current_active=True),
+            _failed_import(NEXT, release),
+            retry_row,
+        )
+        await _add_job(
+            Tasks.DRUG_DATA_LOAD,
+            WorkerJobState.QUEUED,
+            tags=["drug-loading", "drug-import-retry", f"version:{NEXT}"],
+        )
+        status = await _status()
+        assert status.last_update_run_error is None
+        assert status.update_available is False
+
+    asyncio.run(scenario())
+
+
+def test_failed_download_job_still_reports_its_error(isolated_db, tmp_path, monkeypatch):
+    """A failed job (not closed by a worker restart) is reported as before, even
+    while a retry of an earlier failed import is pending."""
+    from medlogserver.db._session import get_async_session_context
+
+    _patch_remote_latest(monkeypatch, NEXT)
+    _set_allowed_hours(monkeypatch, None)
+    _set_retry_config(monkeypatch, auto_update=True)
+
+    async def scenario():
+        await _add(
+            _version(ACTIVE, "done", current_active=True),
+            _failed_import(NEXT, str(tmp_path / "gone" / NEXT)),
+        )
+        job = await _add_job(
+            Tasks.DRUG_DATA_UPDATE_DOWNLOAD,
+            WorkerJobState.RUNNING,
+            tags=["drug-data-download", f"version:{NEXT}"],
+            task_params={"version": NEXT},
+        )
+        job.last_error = "FTP connection refused"
+        job.run_finished_at = _now()
+        async with get_async_session_context() as session:
+            session.add(job)
+            await session.commit()
+        assert (await _status()).last_update_run_error == "FTP connection refused"
+
+    asyncio.run(scenario())
+
+
+# a release newer than NEXT
+LATER = "20270201"
+
+
+def _attempts_used_up(version: str, import_path: str) -> List[DrugDataSetVersion]:
+    """Three failed, started imports of `version` (the default attempt limit)."""
+    return [
+        _failed_import(version, import_path, f"error {n}", minutes_ago=90 - 30 * n)
+        for n in range(3)
+    ]
+
+
+@pytest.mark.parametrize("download_state", [WorkerJobState.QUEUED, WorkerJobState.RUNNING])
+@pytest.mark.parametrize("no_retry_because", ["attempts used up", "auto update off"])
+def test_manual_download_of_the_failed_release_is_no_error(
+    isolated_db, tmp_path, monkeypatch, no_remote_update, download_state, no_retry_because
+):
+    """No automatic retry follows, so an administrator starts the update by hand. Its
+    download of the failed release is an update in progress, not a failure."""
+    _set_allowed_hours(monkeypatch, None)
+    gone = str(tmp_path / "gone" / NEXT)
+    if no_retry_because == "attempts used up":
+        _set_retry_config(monkeypatch, auto_update=True, max_attempts=3)
+        failed_rows = _attempts_used_up(NEXT, gone)
+        error = "error 2"
+    else:
+        _set_retry_config(monkeypatch, auto_update=False)
+        failed_rows = [_failed_import(NEXT, gone)]
+        error = INTERRUPTED
+
+    async def scenario():
+        await _add(_version(ACTIVE, "done", current_active=True), *failed_rows)
+        assert (await _status()).last_update_run_error == error
+
+        await _add_job(
+            Tasks.DRUG_DATA_UPDATE_DOWNLOAD,
+            download_state,
+            tags=["drug-data-download", f"version:{NEXT}"],
+            task_params={"version": NEXT},
+        )
+        status = await _status()
+        assert status.last_update_run_error is None
+        assert status.update_running is True
+        assert status.update_running_version == NEXT
+
+    asyncio.run(scenario())
+
+
+def test_download_of_another_release_keeps_the_error(
+    isolated_db, tmp_path, monkeypatch, no_remote_update
+):
+    """Only a download of the failed release (or one that does not name its
+    release) hides the failure."""
+    _set_allowed_hours(monkeypatch, None)
+    _set_retry_config(monkeypatch, auto_update=False)
+
+    async def scenario():
+        await _add(
+            _version(ACTIVE, "done", current_active=True),
+            _failed_import(NEXT, str(tmp_path / "gone" / NEXT)),
+        )
+        await _add_job(
+            Tasks.DRUG_DATA_UPDATE_DOWNLOAD,
+            WorkerJobState.QUEUED,
+            tags=["drug-data-download", f"version:{OLDER}"],
+            task_params={"version": OLDER},
+        )
+        assert (await _status()).last_update_run_error == INTERRUPTED
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("newer_status", ["queued", "running"])
+def test_failed_release_with_a_newer_release_queued_or_importing_is_no_error(
+    isolated_db, tmp_path, monkeypatch, no_remote_update, newer_status
+):
+    """The newer release replaces the failed one, the retry gives the failed one up."""
+    _set_allowed_hours(monkeypatch, _hours_without_now())
+    _set_retry_config(monkeypatch, auto_update=True, max_attempts=3)
+
+    async def scenario():
+        await _add(
+            _version(ACTIVE, "done", current_active=True),
+            *_attempts_used_up(NEXT, str(tmp_path / "gone" / NEXT)),
+        )
+        assert (await _status()).last_update_run_error == "error 2"
+
+        await _add(_version(LATER, newer_status))
+        assert (await _status()).last_update_run_error is None
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("auto_update", [True, False])
+def test_failed_release_with_a_newer_release_to_download(
+    isolated_db, tmp_path, monkeypatch, auto_update
+):
+    """The attempts of NEXT are used up and the remote offers LATER. The automatic
+    update downloads it at the next allowed hour, so the failure of NEXT is no error.
+    Without the automatic update an administrator has to act."""
+    _patch_remote_latest(monkeypatch, LATER)
+    _set_allowed_hours(monkeypatch, _hours_without_now())
+    _set_retry_config(monkeypatch, auto_update=auto_update, max_attempts=3)
+
+    async def scenario():
+        await _add(
+            _version(ACTIVE, "done", current_active=True),
+            *_attempts_used_up(NEXT, str(tmp_path / "gone" / NEXT)),
+        )
+        status = await _status()
+        assert status.update_available_version == LATER
+        if auto_update:
+            assert status.last_update_run_error is None
+        else:
+            assert status.last_update_run_error == "error 2"
 
     asyncio.run(scenario())
