@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse
 from fastapi import Depends, APIRouter
 
 
-from medlogserver.db.user import User
+from medlogserver.db.user import User, UserCRUD
 from medlogserver.api.auth.security import (
     user_is_admin,
     user_is_usermanager,
@@ -390,7 +390,8 @@ async def update_interview(
             "model": HTTPErrorResponeRepresentation,
             "description": (
                 "Caller has no interviewer-level access on this study, "
-                "is an interviewer but did not create this interview, "
+                "is an interviewer but did not create this interview (the message names the "
+                "interviewer who created it), "
                 "or created it but the self-delete window (`self_delete_until_utc`) has passed. "
                 "Only a study/global admin can delete it then."
             ),
@@ -415,6 +416,7 @@ async def delete_interview(
     study_access: UserStudyAccess = Security(user_has_study_access),
     interview_crud: InterviewCRUD = Depends(InterviewCRUD.get_crud),
     intake_crud: IntakeCRUD = Depends(IntakeCRUD.get_crud),
+    user_crud: UserCRUD = Depends(UserCRUD.get_crud),
 ) -> None:
     """
     Delete an interview.
@@ -429,7 +431,8 @@ async def delete_interview(
       (`created_at`, not the interview date). The interview's `self_delete_until_utc`
       shows the end of that window (`403` afterwards).
 
-    Other interviewers get a `403`. Deleting an interview does not delete the parent event.
+    Other interviewers get a `403` whose message names the interviewer who created the
+    interview (display name), so they know whom to ask. Deleting an interview does not delete the parent event.
     """
     if not study_access.user_is_study_interviewer():
         raise HTTPException(
@@ -452,9 +455,18 @@ async def delete_interview(
     if not study_access.user_is_study_admin():
         # Self-delete by the creating interviewer (issue #409)
         if interview.interviewer_user_id != current_user.id:
+            # Name the creator so the caller knows whom to ask (issue #419).
+            # A deactivated creator is still named; the message works without a name too.
+            creator = await user_crud.get(
+                interview.interviewer_user_id, show_deactivated=True
+            )
+            creator_name = f" ({creator.display_name})" if creator else ""
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Not authorized to delete this interview. Must be study admin or the interviewer who created it.",
+                detail=(
+                    "Not authorized to delete this interview. Only a study admin or the "
+                    f"interviewer who created it{creator_name} can delete it."
+                ),
             )
         # Window first: after it, deleting the intakes would not help either.
         delete_until = interview_self_delete_until(interview.created_at)
