@@ -62,12 +62,9 @@
 
         <template v-if="studyPermissionStore.currentUserCanInterview(studyId)" #footer>
           <div class="flex flex-row justify-between items-start">
-            <UButton
-                label="Interview bearbeiten"
-                icon="i-heroicons-pencil"
-                color="gray"
-                variant="outline"
-                @click="editInterviewModalVisible = true"
+            <InterviewEditButtonGroup
+                @edit="editInterviewModalVisible = true"
+                @delete="deleteInterviewModalVisible = true"
             />
             <InterviewEndButtonGroup
                 :end-interview-callback="endInterview"
@@ -177,6 +174,29 @@
           </p>
         </template>
       </ConfirmationModal>
+      <ConfirmationModal
+          v-model="deleteInterviewModalVisible"
+          confirm-label="Interview löschen"
+          question="Möchten Sie das Interview wirklich löschen? Dies kann nicht rückgängig gemacht werden."
+          :is-dangerous-to-confirm="true"
+          @cancel="deleteInterviewModalVisible = false"
+          @confirm="deleteInterview"
+      >
+        <template #description>
+          <p>Dieses Interview wird gelöscht:</p>
+          <dl class="grid grid-cols-[max-content_1fr] gap-x-4 mt-2">
+            <dt class="font-semibold">Probanden-ID</dt>
+            <dd class="break-all">{{ probandId }}</dd>
+            <dt class="font-semibold">Event</dt>
+            <dd class="break-words">{{ eventStore.nameForEvent(eventId) || 'N/A' }}</dd>
+            <dt class="font-semibold">Erfasste Medikamente</dt>
+            <dd>{{ intakes.length }}</dd>
+          </dl>
+          <p v-if="intakes.length" class="mt-2">
+            Alle {{ intakes.length }} erfassten Medikamente dieses Interviews werden ebenfalls gelöscht.
+          </p>
+        </template>
+      </ConfirmationModal>
       <IntakeModal
           v-if="createIntakeModalVisible"
           v-model="createIntakeModalVisible"
@@ -206,6 +226,7 @@
 
 <script setup lang="ts">
 import type { IntakeFormSchema } from "~/components/Intake/Form.vue";
+import { isFetchError } from "~/type-helper";
 import { useDayjs } from '#dayjs'
 import localizedFormat from 'dayjs/plugin/localizedFormat'
 import {
@@ -215,6 +236,7 @@ import {
   ref,
   useAsyncData,
   useDeleteIntake,
+  useDeleteInterview,
   useEventStore,
   useGetIntake,
   useGetIntakesByStudyAndProband,
@@ -437,6 +459,29 @@ async function endInterview(date?: Date) {
       description: useGetErrorMessage(error),
     })
   }
+}
+
+const deleteInterviewModalVisible = ref(false);
+
+async function deleteInterview() {
+  // Close first: the confirm button of the modal only fires once
+  deleteInterviewModalVisible.value = false;
+  try {
+    await useDeleteInterview(studyId.value, eventId.value, interviewId.value);
+  } catch (error) {
+    // The backend explains 403 (not allowed) and 409 (has intakes) in words meant for the user
+    const isExplainedError = (isFetchError(error) || isNuxtError(error))
+        && (error.statusCode === 403 || error.statusCode === 409);
+    toast.add({
+      title: "Konnte Interview nicht löschen",
+      description: isExplainedError
+          ? useGetErrorMessage(error)
+          : "Beim Löschen des Interviews ist ein unerwarteter Fehler aufgetreten.",
+    });
+    return;
+  }
+  toast.add({ title: "Interview gelöscht" });
+  await navigateTo(`/studies/${studyId.value}/proband/${probandId.value}`);
 }
 
 const event = computed(() => eventStore.events.find(item => item.id === eventId.value));

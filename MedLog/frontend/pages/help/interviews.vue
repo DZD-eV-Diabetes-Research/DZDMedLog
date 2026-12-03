@@ -38,6 +38,11 @@
       Über die Funktion "Medikamente übernehmen" können Sie die Medikamente des letzten abgeschlossenen Interviews für diese:n Proband:in übernehmen.
       Nach Erfassung der Medikation sollte das aktuelle Interview via den Button "Interview abschließen" beendet werden.
     </p>
+    <p>
+      Wurde beim Anlegen eines Interviews etwas falsch eingegeben, z. B. die Probanden-ID oder das Event, können Sie das Interview über den Pfeil neben "Interview bearbeiten" und "Interview löschen" entfernen und anschließend neu anlegen.
+      Interviewer:innen können nur selbst angelegte Interviews löschen, und nur solange noch keine Medikamente erfasst sind und kurz nach dem Anlegen.
+      Andernfalls kann eine Studien-Administration das Interview löschen.
+    </p>
   </section>
 </template>
 
