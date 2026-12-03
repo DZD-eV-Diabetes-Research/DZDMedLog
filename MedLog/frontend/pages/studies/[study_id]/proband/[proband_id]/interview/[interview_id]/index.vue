@@ -480,7 +480,12 @@ async function deleteInterview() {
     });
     return;
   }
-  toast.add({ title: "Interview gelöscht" });
+  toast.add({
+    title: "Interview gelöscht",
+    color: "green",
+    icon: "i-heroicons-check-circle",
+    timeout: 5000,
+  });
   await navigateTo(`/studies/${studyId.value}/proband/${probandId.value}`);
 }
 
