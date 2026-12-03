@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MedLog REST API",
-    "version": "1.0.11b4.post1.dev0+g013545820.d20261124"
+    "version": "1.0.12b2.post1.dev0+g4c38aa258.d20261203"
   },
   "paths": {
     "/api/health": {
@@ -3075,7 +3075,7 @@
           "Interview"
         ],
         "summary": "Delete an interview",
-        "description": "Delete an interview.\n\n**Study/global admins** can delete any interview at any time. Its intake records are\ndeleted with it (cascade delete).\n\n**The interviewer who created the interview** can delete it only\n\n* while it has no intakes (`409` otherwise), and\n* within `INTERVIEW_SELF_DELETE_WINDOW_HOURS` hours after it was entered into MedLog\n  (`created_at`, not the interview date). The interview's `self_delete_until_utc`\n  shows the end of that window (`403` afterwards).\n\nOther interviewers get a `403`. Deleting an interview does not delete the parent event.",
+        "description": "Delete an interview.\n\n**Study/global admins** can delete any interview at any time. Its intake records are\ndeleted with it (cascade delete).\n\n**The interviewer who created the interview** can delete it only\n\n* while it has no intakes (`409` otherwise), and\n* within `INTERVIEW_SELF_DELETE_WINDOW_HOURS` hours after it was entered into MedLog\n  (`created_at`, not the interview date). The interview's `self_delete_until_utc`\n  shows the end of that window (`403` afterwards).\n\nOther interviewers get a `403` whose message names the interviewer who created the\ninterview (display name), so they know whom to ask. Deleting an interview does not delete the parent event.",
         "operationId": "delete_interview_api_study__study_id__event__event_id__interview__interview_id__delete",
         "security": [
           {
@@ -3133,7 +3133,7 @@
             }
           },
           "403": {
-            "description": "Caller has no interviewer-level access on this study, is an interviewer but did not create this interview, or created it but the self-delete window (`self_delete_until_utc`) has passed. Only a study/global admin can delete it then.",
+            "description": "Caller has no interviewer-level access on this study, is an interviewer but did not create this interview (the message names the interviewer who created it), or created it but the self-delete window (`self_delete_until_utc`) has passed. Only a study/global admin can delete it then.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5042,7 +5042,7 @@
           "Drug DB Updater"
         ],
         "summary": "Trigger Drug Update Active",
-        "description": "Trigger a new update of the drug database if one is available",
+        "description": "Trigger a new update of the drug database if one is available. A release whose import failed too often (`DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS`) is offered again here. A manually triggered update is downloaded and imported right away, also outside `DRUG_DATA_IMPORT_ALLOWED_HOURS`.",
         "operationId": "trigger_drug_update_active_api_drug_db_update_put",
         "responses": {
           "200": {
