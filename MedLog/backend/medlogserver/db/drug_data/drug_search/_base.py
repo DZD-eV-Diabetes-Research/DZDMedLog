@@ -14,6 +14,10 @@ from medlogserver.model.drug_data.api_drug_model_factory import (
 class MedLogSearchEngineResult(BaseModel):
     drug_id: uuid.UUID = Field(examples=["ff16fc08-6484-4097-bd51-f8c17c640a06"])
     relevance_score: float = Field(examples=["1.4"])
+    matched_via_substance: bool = Field(
+        default=False,
+        description="True if the drug was found only through its active substances, not through its name, codes or other searchable fields. Such hits come after the other hits of the drug database; custom drugs still come last.",
+    )
     drug: DrugAPIRead | CustomDrugAPIRead
 
 

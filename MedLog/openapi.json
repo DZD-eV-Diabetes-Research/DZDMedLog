@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MedLog REST API",
-    "version": "1.0.12b2.post1.dev0+g4c38aa258.d20261203"
+    "version": "1.0.12b2.post1.dev3+g2e551cd42.d20261208"
   },
   "paths": {
     "/api/health": {
@@ -9088,6 +9088,12 @@
             "examples": [
               "1.4"
             ]
+          },
+          "matched_via_substance": {
+            "type": "boolean",
+            "title": "Matched Via Substance",
+            "description": "True if the drug was found only through its active substances, not through its name, codes or other searchable fields. Such hits come after the other hits of the drug database; custom drugs still come last.",
+            "default": false
           },
           "drug": {
             "anyOf": [

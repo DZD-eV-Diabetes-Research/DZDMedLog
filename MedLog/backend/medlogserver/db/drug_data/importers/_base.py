@@ -8,6 +8,7 @@ from typing import (
     Literal,
     Optional,
     Self,
+    Tuple,
     Type,
 )
 import asyncio
@@ -256,6 +257,11 @@ class DrugDataSetImporterBase:
     # this. None means: judge availability by market_exit_date alone. Declared on the
     # class, not in __init__, because subclasses here do not call super().__init__().
     market_accessability: Optional[MarketAccessabilityDefinition] = None
+    # Searchable attrs_multi_ref fields that hold active substances. The search index
+    # keeps them in their own column (LOV display only, no value IDs) and ranks hits
+    # found only there after the other dataset hits (custom drugs still come last).
+    # Declared on the class for the same reason.
+    active_substance_field_names: ClassVar[Tuple[str, ...]] = ()
     # Names of the releases this importer downloads into
     # DRUG_IMPORTER_DRUG_DATA_SETS_STORAGE_DIR (matched against the whole name). Old
     # downloads are only deleted when their name matches this or is a dataset
