@@ -32,9 +32,11 @@ def test_endpoint_drug_search_ranking():
 
     dict_must_contain(
         first_search_result,
-        required_keys=["drug_id", "relevance_score", "drug"],
+        required_keys=["drug_id", "relevance_score", "matched_via_substance", "drug"],
         exception_dict_identifier="first_search_result response",
     )
+    # the dummy importer declares no active substance fields, so no hit is flagged
+    assert all(item["matched_via_substance"] is False for item in response["items"])
     first_search_result_drug_name = first_search_result["drug"]["trade_name"]
     print(
         f"relevance_score for '{search_term}' on drug '{first_search_result_drug_name}'",

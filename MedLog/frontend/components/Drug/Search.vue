@@ -5,7 +5,7 @@
         <UInput
             v-model="searchTerm"
             :autofocus="autofocusInput"
-            placeholder="Medikament/PZN oder ATC-Code eingeben"
+            placeholder="Präparatname, Wirkstoff, PZN oder ATC-Code eingeben"
             icon="i-heroicons-magnifying-glass-20-solid"
             :ui="{ icon: { trailing: { pointer: '' } } }"
         >
@@ -34,6 +34,7 @@
                   <li>Zusammenhängende Zeichenketten können mit Anführungszeichen gesucht werden (z.B. <span class="font-mono bg-gray-300 p-0.5">Metoprolol "10 mg"</span>)</li>
                   <li>Wörter, die am Anfang des Namens stehen, erhöhen die Relevanz</li>
                   <li>Treffende Groß-/Kleinschreibung erhöht die Relevanz</li>
+                  <li>Auch Wirkstoffe werden durchsucht, ab Wortanfang (z.B. <span class="font-mono bg-gray-300 p-0.5">Dulaglutid</span>). Treffer nur über den Wirkstoff stehen hinter den übrigen gelisteten Treffern und sind markiert. Ungelistete Medikamente stehen immer am Ende.</li>
                 </ul>
                 Eine ausführliche Beschreibung ist in der <ULink to="/help/search" target="_blank" class="underline">Hilfe</ULink> zu finden.
               </div>
@@ -79,6 +80,7 @@
               v-for="item in paginatedItems"
               :key="item.drug.id"
               :drug="item.drug"
+              :matched-via-substance="item.matched_via_substance ?? false"
               @drug-selected="(activeIngredientOnly: boolean) => selectDrug(item, activeIngredientOnly)"
           />
         </ul>
