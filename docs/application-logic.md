@@ -200,6 +200,8 @@ MedLog requires a drug database to power the medication search. The database is 
 
 New releases of the drug data are imported by the background worker, automatically or when an administrator starts the update. Until an import has finished, the search keeps using the previous complete release. Failed or interrupted imports are cleaned up and tried again.
 
+Where the drug database provides active substances (MMI Pharmindex), the search also finds drugs by their active substances, matched from the start of a word. Drugs found only through a substance are ranked after the drugs found through their name, codes or other searchable fields, and are marked in the hit list; unlisted drugs entered by users still come last.
+
 Full documentation: [Drug Database](drug-database.md)
 
 ---
@@ -234,6 +236,13 @@ Intake start and end dates are exported with the precision they were entered wit
 `intake_start_date` / `intake_end_date` can therefore contain `YYYY-MM` or `YYYY`. Analysis
 scripts that need a full date use the `_earliest` / `_latest` columns. The JSON export has
 the same keys and values.
+
+With the MMI Pharmindex, the export has the active substance columns `drug_attr_value_wirkstaerke`
+(directly after `drug_attr_value_atc`) and `drug_attr_value_wirkstoffe` with
+`drug_attr_reference_code_wirkstoffe` (the MMI molecule IDs, at the end of the drug columns).
+They are filled only for intakes on drugs of a release imported with a MedLog version that
+reads active substances; intakes on drugs of earlier releases have them empty. See
+[Active substances](drug-database.md#active-substances).
 
 ---
 

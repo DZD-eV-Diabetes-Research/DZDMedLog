@@ -119,6 +119,24 @@ The import is a bulk operation. On low-memory machines, reduce the batch size:
 DRUG_IMPORTER_BATCH_SIZE=50000   # default is 200000
 ```
 
+### Active substances
+
+The MMI importer adds two fields with the active substances of each drug:
+
+- **Wirkstoffe** (`wirkstoffe`): the active substances. Salts, esters and similar forms show their base substance in brackets, for example `Metformin hydrochlorid (Metformin)`. The field is searchable, and it can also be filled in for drugs that are not in the drug database.
+- **Wirkstärke** (`wirkstaerke`): the amount of each active substance, with its reference quantity where MMI states one, for example `Dulaglutid 1,5 mg / 0,5 ml` (per pen) or `Insulin glargin 1000 E. / 10 ml`. A substance without a stated amount is listed by name only. Drugs where no substance has an amount, which is common for herbal products, have no Wirkstärke. This field is not searchable.
+
+Both fields are shown in the search results, before "Menge", and are exported like the other drug attributes.
+
+Only active ingredients are imported (MMI molecule type A). Excipients and other kinds of constituents are left out and are not searchable. For current products the substances come from the composition of their items. Archived products without item data take them from `ARCHIVE_PRODUCTMOLECULE.CSV`.
+
+The search matches a substance from the start of a word: `Estradiol` finds drugs with Estradiol, but not Ethinylestradiol. Drugs found only through a substance are listed after the drugs found through their name, codes or other searchable fields, and are marked "Treffer über Wirkstoff" in the hit list. Drugs entered by users (not in the drug database) still come last.
+
+The import reads four files in addition to the ones it read before: `ITEM_COMPOSITIONELEMENT.CSV`, `COMPOSITIONELEMENT.CSV`, `MOLECULE.CSV` and `ARCHIVE_PRODUCTMOLECULE.CSV`. They are part of the regular MMI Pharmindex release. A release directory without them counts as incomplete.
+
+> [!NOTE]
+> The substance data arrives with the next MMI release that is imported after the upgrade. Until then the Wirkstoffe and Wirkstärke rows in the hit list stay empty, the search finds no drugs through their substances, and the Wirkstoffe field for drugs that are not in the drug database offers no choices. Intakes recorded on drugs of earlier releases keep empty substance fields, so exports of studies that span the upgrade have substance data only for intakes on drugs of the newly imported release.
+
 ---
 
 ## Writing Your Own Drug Importer Plugin
@@ -137,6 +155,8 @@ The two built-in plugins (`DummyDrugImporterV1`, `MMIPharmindex1_32`) serve as r
 2. Be registered in `DRUG_IMPORTER_PLUGIN` literal type in [config.py](../MedLog/backend/medlogserver/config.py).
 
 There is no formal plugin API documentation yet. Reading the dummy importer source is the recommended starting point.
+
+If your data has active substances, the importer can make them searchable in their own ranking tier. List the field names in the class variable `active_substance_field_names` of your importer (a tuple, empty by default; the MMI importer sets `("wirkstoffe",)`). Each listed field must be a searchable `attrs_multi_ref` field; other names are ignored with a warning in the log. The search index stores the display texts of these fields' list of values items in a separate column and matches search words there from the start of a word. Drugs found only through these fields are ranked after the drugs found through their name, codes or other searchable fields (user entered drugs still come last), and the search result marks them with `matched_via_substance`. Without the class variable, a searchable multi reference field is searched like any other field.
 
 > [!NOTE]
 > If you build an importer for a publicly redistributable drug dataset, consider contributing it back to the project via a pull request.
