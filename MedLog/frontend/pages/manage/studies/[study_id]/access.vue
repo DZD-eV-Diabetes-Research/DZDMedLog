@@ -196,11 +196,10 @@ onMounted(async () => {
       <h2>Rechte vergeben</h2>
     </div>
     <div v-if="!isStudyAccessManaged" class="flex flex-col w-6/12 mx-auto">
-      <UAlert
+      <WarningMessage
           v-if="usersWithoutAccessOptions.length === 0"
-          description="Für alle Benutzer wurden bereits Rechte festgelegt."
-          color="orange"
-          variant="outline"
+          title=""
+          message="Für alle Benutzer wurden bereits Rechte festgelegt."
           class="mb-4"
       />
       <div class="flex flex-row gap-2 justify-center">
