@@ -35,7 +35,7 @@ async function endNow() {
       label="Interview abschließen"
       color="red"
       icon="i-heroicons-stop-solid"
-      title="Schließt das Interview mit der aktuellen Uhrzeit ab"
+      :title="disabled ? undefined : 'Schließt das Interview mit der aktuellen Uhrzeit ab'"
       :disabled="disabled"
       :loading="ending"
       @click="endNow"
