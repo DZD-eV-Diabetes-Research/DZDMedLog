@@ -34,19 +34,20 @@
 
           <div class="w-1/2 flex flex-col gap-4 items-center">
             <span class="font-semibold">Interview starten</span>
-            <UAlert
+            <WarningMessage
                 v-if="!studyStore.isStudyActive(studyId)"
                 title="Studie deaktiviert"
-                description="Bei einer deaktivierten Studie können keine Interviews gestartet werden."
-                color="orange"
-                variant="subtle"
+                message="Bei einer deaktivierten Studie können keine Interviews gestartet werden."
             />
-            <UAlert
+            <WarningMessage
                 v-else-if="!studyPermissionStore.currentUserCanInterview(studyId)"
                 title="Keine Berechtigung"
-                description="Ihnen fehlt die Berechtigung zum Starten neuer Interviews."
-                color="orange"
-                variant="subtle"
+                message="Ihnen fehlt die Berechtigung zum Starten neuer Interviews."
+            />
+            <WarningMessage
+                v-else-if="eventStore.eventsForStudy(studyId).length === 0"
+                title="Keine Events konfiguriert"
+                message="Für diese Studie wurden noch keine Events konfiguriert. Legen Sie diese über die Studienverwaltung an oder fragen bei fehlenden Rechten die Studienadministration."
             />
             <UAlert
                 v-else-if="currentInterview"
@@ -116,11 +117,10 @@
                 </UDropdown>
               </UButtonGroup>
             </div>
-            <UAlert
+            <WarningMessage
                 v-else
-                description="Alle Events wurden bereits bearbeitet, daher kann kein neues Interview gestartet werden."
-                color="orange"
-                variant="outline"
+                title=""
+                message="Alle Events wurden bereits bearbeitet, daher kann kein neues Interview gestartet werden."
             />
           </div>
         </div>
