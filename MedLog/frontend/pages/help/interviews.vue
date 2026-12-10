@@ -39,8 +39,15 @@
       Nach Erfassung der Medikation sollte das aktuelle Interview via den Button "Interview abschließen" beendet werden.
     </p>
     <p>
+      Wurde die Eingangsfrage mit "Ja" beantwortet, aber kein Medikament erfasst, erscheint beim Abschließen oder Verlassen des Interviews ein Hinweis.
+      Sie können dann weiter Medikamente erfassen oder das Interview mit der Antwort "Nein" abschließen.
+      Die Antwort auf die Eingangsfrage lässt sich auch über "Interview bearbeiten" ändern.
+      Solange Medikamente erfasst sind, kann sie nicht auf "Nein" geändert werden.
+      Wird bei einem Interview mit der Antwort "Nein" ein Medikament erfasst, wird die Antwort automatisch auf "Ja" geändert.
+    </p>
+    <p>
       Wurde beim Anlegen eines Interviews etwas falsch eingegeben, z. B. die Probanden-ID oder das Event, können Sie das Interview über den Pfeil neben "Interview bearbeiten" und "Interview löschen" entfernen und anschließend neu anlegen.
-      Interviewer:innen können nur selbst angelegte Interviews löschen, und nur solange noch keine Medikamente erfasst sind und kurz nach dem Anlegen.
+      Interviewer:innen können nur selbst angelegte Interviews löschen, und nur solange noch keine Medikamente erfasst sind und innerhalb einer Frist nach dem Anlegen. Bis wann das möglich ist, steht unter "Interview löschen". Bei fremden Interviews nennt die Fehlermeldung die Person, die das Interview angelegt hat.
       Andernfalls kann eine Studien-Administration das Interview löschen.
     </p>
   </section>

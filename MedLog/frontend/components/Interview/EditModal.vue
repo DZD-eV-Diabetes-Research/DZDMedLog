@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { FormSubmitEvent } from "#ui/types";
-import { date, object, ref as yupRef, string } from "yup";
+import { boolean, date, object, ref as yupRef, string } from "yup";
 import { useDayjs } from "#dayjs";
 import type { SchemaInterview, SchemaInterviewUpdateApi } from "#open-fetch-schemas/medlogapi";
 
@@ -11,6 +11,8 @@ interface Props {
   eventTypeEditable: boolean;
   eventTypeOptions: { label: string; value: string }[];
   defaultEventType?: string | null;
+  // Whether intakes are recorded for the interview, see issue #409
+  hasIntakes: boolean;
   submitCallback: (body: SchemaInterviewUpdateApi) => Promise<void>;
 }
 
@@ -24,7 +26,13 @@ interface EditFormState {
   interview_start_time_utc?: Date;
   interview_end_time_utc?: Date;
   event_type?: string;
+  proband_has_taken_meds?: boolean;
 }
+
+const takenMedsOptions = [
+  { label: "Ja", value: true },
+  { label: "Nein", value: false },
+];
 
 const patchError = ref();
 const interviewEnded = !!props.interview.interview_end_time_utc;
@@ -45,6 +53,20 @@ const state = reactive<EditFormState>({
   interview_end_time_utc: undefined,
   // Pre-fill a missing type with the event's type ("fixed" or "default")
   event_type: props.interview.event_type ?? props.defaultEventType ?? "",
+  proband_has_taken_meds: props.interview.proband_has_taken_meds,
+});
+
+// Issue #409: "Yes" with intakes must stay "Yes" (the backend rejects the change with 409)
+const takenMedsLocked = props.interview.proband_has_taken_meds && props.hasIntakes;
+
+const takenMedsHint = computed(() => {
+  if (takenMedsLocked) {
+    return "Kann nicht auf „Nein“ geändert werden, solange Medikamente erfasst sind. Löschen Sie dazu zuerst die erfassten Medikamente.";
+  }
+  if (state.proband_has_taken_meds && !props.hasIntakes && !props.interview.proband_has_taken_meds) {
+    return "Bitte erfassen Sie anschließend die eingenommenen Medikamente.";
+  }
+  return undefined;
 });
 
 // "now" is evaluated on validation, so a long open dialog does not reject valid times
@@ -67,6 +89,7 @@ const schema = object({
   event_type: props.eventTypeEditable
       ? string().required("Bitte Erhebungsmodus wählen")
       : string().notRequired(),
+  proband_has_taken_meds: boolean().required("Bitte treffen Sie eine Auswahl"),
 });
 
 function toInputValues(value: Date) {
@@ -101,6 +124,10 @@ async function submitForm(event: FormSubmitEvent<EditFormState>) {
   if (props.eventTypeEditable && event.data.event_type && event.data.event_type !== props.interview.event_type) {
     // include event type, if enabled and changed
     body.event_type = event.data.event_type;
+  }
+  if (!takenMedsLocked && event.data.proband_has_taken_meds !== props.interview.proband_has_taken_meds) {
+    // include answer to "Wurden Medikamente eingenommen?", if changed
+    body.proband_has_taken_meds = event.data.proband_has_taken_meds;
   }
 
   try {
@@ -142,6 +169,19 @@ watch([endDate, endTime], ([newEndDate, newEndTime]) => {
             v-model="state.event_type"
             :options="eventTypeOptions"
             placeholder="Erhebungsmodus wählen ..."
+        />
+      </UFormGroup>
+      <UFormGroup
+          label="Wurden Medikamente eingenommen?"
+          name="proband_has_taken_meds"
+          :help="takenMedsHint"
+          required
+      >
+        <URadioGroup
+            v-model="state.proband_has_taken_meds"
+            :options="takenMedsOptions"
+            :disabled="takenMedsLocked"
+            name="proband_has_taken_meds"
         />
       </UFormGroup>
       <hr>
