@@ -3,27 +3,35 @@ import useGetEventsByStudy from "~/composables/useGetEventsByStudy";
 import type { SchemaEvent } from "#open-fetch-schemas/medlogapi";
 
 interface EventStore {
-    events: SchemaEvent[]
+    eventsByStudy: Record<string, SchemaEvent[]>
 }
 
 export const useEventStore = defineStore('events', {
     state: (): EventStore => ({
-        events: [],
+        eventsByStudy: {},
     }),
     actions: {
         async loadAllEventsForStudy(studyId: string) {
-            this.events = await useGetEventsByStudy(studyId);
+            const events = await useGetEventsByStudy(studyId);
+
+            this.eventsByStudy = {
+                ...this.eventsByStudy,
+                [studyId]: events,
+            };
         }
     },
     getters: {
+        events(state: EventStore): SchemaEvent[] {
+            return Object.values(state.eventsByStudy).flat();
+        },
         eventsForStudy(state: EventStore) {
-            return (studyId: string) => {
-                return state.events.filter(event => event.study_id === studyId);
+            return (studyId: string): SchemaEvent[] => {
+                return state.eventsByStudy[studyId] ?? [];
             }
         },
-        nameForEvent(state: EventStore) {
+        nameForEvent(): (eventId: string) => string | undefined {
             return (eventId: string) => {
-                const event = state.events.find(item => item.id === eventId);
+                const event = this.events.find(item => item.id === eventId);
 
                 return event ? event.name : undefined;
             };

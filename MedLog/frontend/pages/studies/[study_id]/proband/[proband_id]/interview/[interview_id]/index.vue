@@ -76,11 +76,17 @@
                 @edit="editInterviewModalVisible = true"
                 @delete="deleteInterviewModalVisible = true"
             />
-            <InterviewEndButtonGroup
-                :end-interview-callback="endInterview"
-                :start-date="$dayjs.utc(interview?.interview_start_time_utc).toDate()"
-                :disabled="interview?.interview_end_time_utc !== null"
-            />
+            <UTooltip
+                text="Das Interview wurde bereits abgeschlossen."
+                :popper="{ arrow: true }"
+                :prevent="interview?.interview_end_time_utc === null"
+            >
+              <InterviewEndButtonGroup
+                  :end-interview-callback="endInterview"
+                  :start-date="$dayjs.utc(interview?.interview_start_time_utc).toDate()"
+                  :disabled="interview?.interview_end_time_utc !== null"
+              />
+            </UTooltip>
           </div>
         </template>
       </UCard>

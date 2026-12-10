@@ -58,6 +58,7 @@ const rows = computed(() => {
       </div>
       <small v-if="row.display_name" class="block">{{ row.user_name }}</small>
     </template>
+
     <template #active-data="{ row } : { row: (SchemaUser & { name: string } )}">
       <UIcon
           :name="row.deactivated ? 'i-heroicons-x-circle-solid' : 'i-heroicons-check-circle-solid'"
@@ -67,13 +68,10 @@ const rows = computed(() => {
     </template>
 
     <template #email-data="{ row } : { row: (SchemaUser & { name: string } )}">
-      <div class="flex flex-row gap-1">
+      <div class="flex flex-col gap-1">
         {{ row.email }}
-        <UTooltip v-if="!row.is_email_verified" text="Diese Adresse wurde nicht verifiziert">
-          <UIcon
-              name="i-heroicons-exclamation-triangle"
-              class="text-xl text-orange-500"
-          />
+        <UTooltip v-if="!row.is_email_verified" text="Diese E-Mail-Adresse wurde nicht verifiziert">
+          <UBadge label="Nicht verifiziert" color="orange" variant="subtle" icon="i-heroicons-exclamation-triangle" />
         </UTooltip>
       </div>
     </template>
