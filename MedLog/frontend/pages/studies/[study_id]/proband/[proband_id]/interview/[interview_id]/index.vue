@@ -41,6 +41,14 @@
                   trailing
                 />
               </dd>
+              <dt>Medikamente eingenommen?</dt>
+              <dd v-if="interview?.proband_has_taken_meds">
+                Ja
+                <span v-if="takenMedsWithoutIntakes" class="text-orange-500 font-semibold">
+                  (noch keine Medikamente erfasst)
+                </span>
+              </dd>
+              <dd v-else>Nein</dd>
             </dl>
           </div>
 
@@ -63,6 +71,8 @@
         <template v-if="studyPermissionStore.currentUserCanInterview(studyId)" #footer>
           <div class="flex flex-row justify-between items-start">
             <InterviewEditButtonGroup
+                :delete-state="deleteInterviewState"
+                :self-delete-until="selfDeleteUntil"
                 @edit="editInterviewModalVisible = true"
                 @delete="deleteInterviewModalVisible = true"
             />
@@ -114,7 +124,7 @@
           <div class="text-center mt-2">
             <CopyPreviousDrugs
                 :deactivated="!drugsAvailableToCopy"
-                :on-update="loadIntakeList"
+                :on-update="onIntakesCreated"
             />
           </div>
         </UCard>
@@ -177,8 +187,9 @@
       <ConfirmationModal
           v-model="deleteInterviewModalVisible"
           confirm-label="Interview löschen"
-          question="Möchten Sie das Interview wirklich löschen? Dies kann nicht rückgängig gemacht werden."
+          :question="deleteBlockedByIntakes ? '' : 'Möchten Sie das Interview wirklich löschen? Dies kann nicht rückgängig gemacht werden.'"
           :is-dangerous-to-confirm="true"
+          :confirm-disabled="deleteBlockedByIntakes"
           @cancel="deleteInterviewModalVisible = false"
           @confirm="deleteInterview"
       >
@@ -192,11 +203,38 @@
             <dt class="font-semibold">Erfasste Medikamente</dt>
             <dd>{{ intakes.length }}</dd>
           </dl>
-          <p v-if="intakes.length" class="mt-2">
+          <p v-if="deleteBlockedByIntakes" class="mt-2 text-orange-500 font-semibold">
+            Das Interview kann nicht gelöscht werden, solange Medikamente erfasst sind.
+            Löschen Sie dazu zuerst die erfassten Medikamente.
+          </p>
+          <p v-else-if="intakes.length" class="mt-2">
             Alle {{ intakes.length }} erfassten Medikamente dieses Interviews werden ebenfalls gelöscht.
           </p>
         </template>
       </ConfirmationModal>
+      <ConfirmationModal
+          v-model="takenMedsNoWarningVisible"
+          title="Eingangsfrage mit „Nein“ beantwortet"
+          confirm-label="Medikament erfassen"
+          question="Möchten Sie trotzdem ein Medikament erfassen?"
+          @cancel="takenMedsNoWarningVisible = false"
+          @confirm="() => { takenMedsNoWarningVisible = false; createIntakeModalVisible = true; }"
+      >
+        <template #description>
+          <p>
+            Für dieses Interview wurde angegeben, dass keine Medikamente eingenommen wurden.
+            Wenn Sie ein Medikament erfassen, wird die Antwort automatisch auf „Ja“ geändert.
+          </p>
+        </template>
+      </ConfirmationModal>
+      <InterviewNoIntakesWarningModal
+          v-if="noIntakesWarning"
+          v-model="noIntakesWarningVisible"
+          :reason="noIntakesWarning.reason"
+          :end-as-no-callback="endInterviewAsNotTakenMeds"
+          @continue-editing="closeNoIntakesWarning(false)"
+          @leave="closeNoIntakesWarning(true)"
+      />
       <IntakeModal
           v-if="createIntakeModalVisible"
           v-model="createIntakeModalVisible"
@@ -218,6 +256,7 @@
           :event-type-editable="eventTypeEditable"
           :event-type-options="eventTypeOptions"
           :default-event-type="event?.event_type"
+          :has-intakes="intakes.length > 0"
           :submit-callback="saveInterview"
       />
     </div>
@@ -226,12 +265,15 @@
 
 <script setup lang="ts">
 import type { IntakeFormSchema } from "~/components/Intake/Form.vue";
+import type { DeleteInterviewState } from "~/components/Interview/EditButtonGroup.vue";
 import { isFetchError } from "~/type-helper";
 import { useDayjs } from '#dayjs'
 import localizedFormat from 'dayjs/plugin/localizedFormat'
 import {
   computed,
   navigateTo,
+  onBeforeRouteLeave,
+  onBeforeUnmount,
   onMounted,
   ref,
   useAsyncData,
@@ -252,7 +294,7 @@ import type {
   SchemaIntakeCreateApi,
   SchemaIntakeDetailListItem,
   SchemaIntakeUpdate,
-  SchemaInterview,
+  SchemaInterviewRead,
   SchemaInterviewUpdateApi
 } from "#open-fetch-schemas/medlogapi";
 
@@ -274,7 +316,7 @@ const studyId = computed(() => route.params.study_id as string);
 
 const error = ref();
 const eventId = ref('');
-const interview = ref<SchemaInterview | null>();
+const interview = ref<SchemaInterviewRead | null>();
 const loading = ref(true);
 
 const { data: latestItems, pending } = await useAsyncData(
@@ -292,9 +334,20 @@ const { data: latestItems, pending } = await useAsyncData(
 const drugsAvailableToCopy = computed(() => { return !pending.value && latestItems.value?.length && !loading.value && !interview.value?.interview_end_time_utc})
 
 const createIntakeModalVisible = ref(false);
+const takenMedsNoWarningVisible = ref(false);
 
 function openCreateIntakeModal() {
+  // Issue #409: creating an intake switches an interview answered "No" to "Yes", so say so first
+  if (interview.value && !interview.value.proband_has_taken_meds) {
+    takenMedsNoWarningVisible.value = true;
+    return;
+  }
   createIntakeModalVisible.value = true;
+}
+
+// Creating an intake switches an interview answered "No" to "Yes" (#404), so reload both
+async function onIntakesCreated() {
+  await Promise.all([loadIntakeList(), reloadInterview()]);
 }
 
 async function saveIntake(data: IntakeFormSchema) {
@@ -337,7 +390,7 @@ async function saveIntake(data: IntakeFormSchema) {
   });
 
   createIntakeModalVisible.value = false;
-  await loadIntakeList();
+  await onIntakesCreated();
 }
 
 // Editform Modal
@@ -450,8 +503,13 @@ async function deleteIntake() {
 }
 
 async function endInterview(date?: Date) {
+  if (takenMedsWithoutIntakes.value) {
+    noIntakesWarning.value = { reason: "end", endDate: date };
+    return;
+  }
   try {
     await interviewStore.endInterview(studyId.value, eventId.value, interviewId.value, date);
+    leaveWithoutWarning.value = true;
     await navigateTo(`/studies/${studyId.value}/proband/${probandId.value}`);
   } catch (error) {
     toast.add({
@@ -460,6 +518,118 @@ async function endInterview(date?: Date) {
     })
   }
 }
+
+// Issue #409: warn when an interview answered "Yes" is completed or left without any intake
+
+const takenMedsWithoutIntakes = computed(() => !!interview.value?.proband_has_taken_meds && intakes.value.length === 0);
+
+// Set before navigating away after the interview was completed or deleted
+const leaveWithoutWarning = ref(false);
+
+const warnOnLeave = computed(() => {
+  return !leaveWithoutWarning.value
+      && !!interview.value
+      && !interview.value.interview_end_time_utc
+      && takenMedsWithoutIntakes.value
+      && studyPermissionStore.currentUserCanInterview(studyId.value);
+});
+
+interface NoIntakesWarning {
+  reason: "end" | "leave";
+  // End of the interview chosen with "Interview nachträglich abschließen"
+  endDate?: Date;
+  // Lets the pending navigation go on (true) or cancels it (false)
+  resolveLeave?: (leave: boolean) => void;
+}
+
+const noIntakesWarning = ref<NoIntakesWarning | null>(null);
+
+const noIntakesWarningVisible = computed({
+  get: () => noIntakesWarning.value !== null,
+  set: (visible: boolean) => {
+    if (!visible) {
+      closeNoIntakesWarning(false);
+    }
+  },
+});
+
+function closeNoIntakesWarning(leave: boolean) {
+  noIntakesWarning.value?.resolveLeave?.(leave);
+  noIntakesWarning.value = null;
+}
+
+// Errors are shown by the warning modal
+async function endInterviewAsNotTakenMeds() {
+  const warning = noIntakesWarning.value;
+  await interviewStore.endInterviewAsNotTakenMeds(studyId.value, eventId.value, interviewId.value, warning?.endDate);
+  leaveWithoutWarning.value = true;
+  toast.add({
+    title: "Interview mit „Nein“ abgeschlossen",
+    color: "green",
+    icon: "i-heroicons-check-circle",
+    timeout: 5000,
+  });
+  if (warning?.resolveLeave) {
+    // Go on to where the interviewer wanted to go
+    closeNoIntakesWarning(true);
+  } else {
+    noIntakesWarning.value = null;
+    await navigateTo(`/studies/${studyId.value}/proband/${probandId.value}`);
+  }
+}
+
+onBeforeRouteLeave(() => {
+  if (!warnOnLeave.value) {
+    return true;
+  }
+  // A second navigation while the warning is open replaces the first one
+  noIntakesWarning.value?.resolveLeave?.(false);
+  return new Promise<boolean>((resolve) => {
+    noIntakesWarning.value = { reason: "leave", resolveLeave: resolve };
+  });
+});
+
+// Closing or reloading the tab can only show the browser's own question
+function warnBeforeUnload(event: BeforeUnloadEvent) {
+  if (warnOnLeave.value) {
+    event.preventDefault();
+  }
+}
+
+onMounted(() => window.addEventListener("beforeunload", warnBeforeUnload));
+onBeforeUnmount(() => window.removeEventListener("beforeunload", warnBeforeUnload));
+
+// Issue #409: the creator can delete an interview without intakes only for a while, admins always
+
+// Updated every minute, so the delete option is disabled once the self-delete window has passed
+const now = ref(Date.now());
+let nowTimer: ReturnType<typeof setInterval> | undefined;
+onMounted(() => { nowTimer = setInterval(() => { now.value = Date.now(); }, 60_000); });
+onBeforeUnmount(() => clearInterval(nowTimer));
+
+// Not set when the window is 0 hours (only admins can delete), since a date would only confuse
+const selfDeleteUntil = computed(() => {
+  const until = interview.value?.self_delete_until_utc;
+  const createdAt = interview.value?.created_at;
+  if (!until || (createdAt && !dayjs.utc(until).isAfter(dayjs.utc(createdAt)))) {
+    return null;
+  }
+  return until;
+});
+
+const deleteInterviewState = computed<DeleteInterviewState>(() => {
+  if (studyPermissionStore.currentUserCanManageStudy(studyId.value)) {
+    return "admin";
+  }
+  // The same for all interviewers: the server refuses those who did not create the interview and names the creator
+  if (!selfDeleteUntil.value || !dayjs(now.value).isBefore(dayjs.utc(selfDeleteUntil.value))) {
+    return "expired";
+  }
+  return "allowed";
+});
+
+// Only admins can delete an interview together with its intakes
+const deleteBlockedByIntakes = computed(() => deleteInterviewState.value !== "admin" && intakes.value.length > 0);
 
 const deleteInterviewModalVisible = ref(false);
 
@@ -480,7 +650,13 @@ async function deleteInterview() {
     });
     return;
   }
-  toast.add({ title: "Interview gelöscht" });
+  leaveWithoutWarning.value = true;
+  toast.add({
+    title: "Interview gelöscht",
+    color: "green",
+    icon: "i-heroicons-check-circle",
+    timeout: 5000,
+  });
   await navigateTo(`/studies/${studyId.value}/proband/${probandId.value}`);
 }
 
@@ -518,6 +694,14 @@ const editInterviewModalVisible = ref(false);
 // Errors are shown by the modal
 async function saveInterview(body: SchemaInterviewUpdateApi) {
   interview.value = await usePatchInterview(studyId.value, eventId.value, interviewId.value, body);
+}
+
+async function reloadInterview() {
+  try {
+    interview.value = await useGetInterview(studyId.value, eventId.value, interviewId.value);
+  } catch (e) {
+    error.value = new Error("Konnte Interview nicht laden", { cause: e });
+  }
 }
 
 async function loadIntakeList() {

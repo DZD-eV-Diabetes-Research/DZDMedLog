@@ -1,7 +1,7 @@
 import { useMedlogapi } from "#open-fetch";
-import type { SchemaInterviewUpdateApi, SchemaInterview } from "#open-fetch-schemas/medlogapi";
+import type { SchemaInterviewRead, SchemaInterviewUpdateApi } from "#open-fetch-schemas/medlogapi";
 
-export default async function (studyId: string, eventId: string, interviewId: string, body: SchemaInterviewUpdateApi): Promise<SchemaInterview> {
+export default async function (studyId: string, eventId: string, interviewId: string, body: SchemaInterviewUpdateApi): Promise<SchemaInterviewRead> {
     const { data, error } = await useMedlogapi('/api/study/{study_id}/event/{event_id}/interview/{interview_id}', {
         method: "PATCH",
         path: {

@@ -14,6 +14,13 @@ export const useInterviewStore = defineStore('interviews', {
             await usePatchInterview(studyId, eventId, interviewId, {
                 interview_end_time_utc: (date ?? new Date()).toISOString()
             });
+        },
+        // Issue #409: complete an interview answered "Yes" without intakes as "No" in one request
+        async endInterviewAsNotTakenMeds(studyId: string, eventId: string, interviewId: string, date?: Date) {
+            await usePatchInterview(studyId, eventId, interviewId, {
+                proband_has_taken_meds: false,
+                interview_end_time_utc: (date ?? new Date()).toISOString()
+            });
         }
     },
 });
