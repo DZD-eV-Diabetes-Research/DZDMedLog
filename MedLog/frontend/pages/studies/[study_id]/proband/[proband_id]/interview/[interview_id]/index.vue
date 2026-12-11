@@ -213,7 +213,7 @@
             Das Interview kann nicht gelöscht werden, solange Medikamente erfasst sind.
             Löschen Sie dazu zuerst die erfassten Medikamente.
           </p>
-          <p v-else-if="intakes.length" class="mt-2">
+          <p v-else-if="intakes.length" class="mt-2 text-orange-500 font-semibold">
             Alle {{ intakes.length }} erfassten Medikamente dieses Interviews werden ebenfalls gelöscht.
           </p>
         </template>
