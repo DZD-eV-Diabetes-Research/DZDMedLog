@@ -54,7 +54,7 @@
                 title="Laufendes Interview"
                 color="orange"
                 variant="subtle"
-                :ui="{ actions: 'flex flex-row justify-between mt-4' }"
+                :ui="{ actions: 'flex flex-row justify-between mt-4', title: 'font-bold' }"
             >
               <template #description>
                 Das Interview für das Event <span class="font-semibold font-mono">{{ eventStore.nameForEvent(currentInterview.event_id) || 'N/A' }}</span> wurde noch nicht abgeschlossen.
