@@ -1,6 +1,6 @@
 <template>
   <section class="container w-11/12 lg:w-8/12 xl:w-6/12 mx-auto mt-8">
-    <h1 class="text-4xl font-normal text-center mb-4">Proband #{{ probandId }}</h1>
+    <h1 class="text-4xl font-normal text-center mb-4">Probanden-ID <span class="font-mono">{{ probandId }}</span></h1>
 
     <div v-if="loading">
       <UProgress animation="carousel" />
