@@ -63,10 +63,17 @@
                 Vor dem Start eines neuen Interviews muss das laufende Interview beendet sein.
               </template>
               <template #actions>
-                <InterviewEndButtonGroup
-                    :end-interview-callback="endInterviewCallback"
-                    :start-date="$dayjs.utc(currentInterview.interview_start_time_utc).toDate()"
-                />
+                <UTooltip
+                    text="Es sind noch keine Medikamente erfasst."
+                    :popper="{ arrow: true }"
+                    :prevent="!disableQuickEndInterview"
+                >
+                  <InterviewEndButtonGroup
+                      :end-interview-callback="endInterviewCallback"
+                      :start-date="$dayjs.utc(currentInterview.interview_start_time_utc).toDate()"
+                      :disabled="disableQuickEndInterview"
+                  />
+                </UTooltip>
                 <UButton
                     label="Interview fortsetzen"
                     icon="i-heroicons-arrow-right-circle"
@@ -229,6 +236,10 @@ const canStartInterview = computed(() => {
   }
   return eventToStart.value?.event_type_mode !== "required_choice" || !!eventTypeToStart.value;
 });
+
+const disableQuickEndInterview = computed(() => {
+  return currentInterview.value?.proband_has_taken_meds && intakes.value.filter(intake => intake.event.study_id == studyId.value).length === 0
+})
 
 watch(eventToStart, (event) => {
   eventTypeToStart.value = event?.event_type_mode === "default" ? (event.event_type ?? "") : "";
