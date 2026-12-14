@@ -15,11 +15,10 @@ from fastapi import (
 )
 
 from medlogserver.api.auth.security import (
-    user_is_admin,
-    user_is_usermanager,
     get_current_user,
 )
 from fastapi import Depends, APIRouter
+from medlogserver.access.guards import login_only, public
 
 
 from medlogserver.db.user import User
@@ -56,6 +55,7 @@ fast_api_config_router: APIRouter = APIRouter()
 
 @fast_api_config_router.get(
     "/config/version",
+    dependencies=[Security(public)],
     response_model=AppVersion,
     description="Get the basic health state of the system.",
 )
@@ -65,6 +65,7 @@ async def get_version_info() -> AppVersion:
 
 @fast_api_config_router.get(
     "/config/branding",
+    dependencies=[Security(public)],
     response_model=BrandingData,
     description="Provides some branding data like support email address.",
 )
@@ -77,6 +78,7 @@ async def get_branding_data() -> BrandingData:
 
 @fast_api_config_router.get(
     "/config/drugdata",
+    dependencies=[Security(public)],
     response_model=DrugDataConfig,
     description="Provides some meta data about the drug data configuration",
 )
@@ -95,6 +97,7 @@ async def get_drug_data_config() -> DrugDataConfig:
 
 @fast_api_config_router.get(
     "/config/api-token",
+    dependencies=[Security(public)],
     response_model=ApiTokenManagementConfig,
     description="Provides the settings the web client needs to render the API token management of the user account (`/api/user/me/api-token`).",
 )
@@ -110,6 +113,7 @@ async def get_api_token_management_config() -> ApiTokenManagementConfig:
 
 @fast_api_config_router.get(
     "/config/event-types",
+    dependencies=[Security(login_only)],
     response_model=EventTypeConfig,
     description="Provides the event types an interview can be recorded as (server config `EVENT_TYPES`). Study admins choose from them in the `event_type` of an event, interviewers in the `event_type` of an interview.",
 )
@@ -124,6 +128,7 @@ async def get_event_type_config(
 
 @fast_api_config_router.get(
     "/config/announcements",
+    dependencies=[Security(public)],
     response_model=List[SystemAnnouncement],
     description="Provides some meta data about the drug data configuration",
 )

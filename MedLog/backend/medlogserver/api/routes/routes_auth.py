@@ -20,6 +20,7 @@ from fastapi import (
 )
 from fastapi.responses import RedirectResponse, JSONResponse
 from fastapi.security import OAuth2PasswordRequestForm, HTTPAuthorizationCredentials
+from medlogserver.access.guards import public
 from authlib.integrations.base_client.errors import OAuthError
 
 from medlogserver.config import Config
@@ -91,10 +92,6 @@ def client_redirect_url(target_path: Optional[str]) -> str:
     return f"{str(config.CLIENT_URL).rstrip('/')}{target_path}"
 
 
-NEEDS_ADMIN_API_INFO = "Needs admin role."
-NEEDS_USERMAN_API_INFO = "Needs admin or user-manager role."
-
-
 fast_api_auth_base_router: APIRouter = APIRouter()
 
 
@@ -103,7 +100,7 @@ class APIToken(BaseModel):
     token_type: str = "Bearer"
 
 
-@fast_api_auth_base_router.get("/auth/list", response_model=List[AuthSchemeInfo])
+@fast_api_auth_base_router.get("/auth/list", dependencies=[Security(public)], response_model=List[AuthSchemeInfo])
 async def list_available_login_schemes(request: Request):
     log.debug(f"request.headers: {request.headers}")
     schemes: List[AuthSchemeInfo] = []
@@ -135,7 +132,7 @@ async def list_available_login_schemes(request: Request):
     return schemes
 
 
-@fast_api_auth_base_router.post("/auth/basic/register")
+@fast_api_auth_base_router.post("/auth/basic/register", dependencies=[Security(public)])
 async def auth_basic_register(
     request: Request,
     password: str,
@@ -153,7 +150,7 @@ async def auth_basic_register(
             detail="Basic password login is disabled or registration is disabled.",
         )
     if password != password_repeat:
-        HTTPException(
+        raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Passwords do not match.",
         )
@@ -176,6 +173,7 @@ class BasicLoginBody(BaseModel):
 
 @fast_api_auth_base_router.post(
     "/auth/basic/login/session",
+    dependencies=[Security(public)],
     description="Cookie based session login.",
     response_class=RedirectResponse,
     response_description="Set session cookie and redirect to `target_path` page or start page.",
@@ -222,7 +220,7 @@ async def auth_basic_login_session_based(
     return response
 
 
-@fast_api_auth_base_router.post("/auth/basic/login/token", response_model=APIToken)
+@fast_api_auth_base_router.post("/auth/basic/login/token", dependencies=[Security(public)], response_model=APIToken)
 async def auth_basic_login_token_based(
     request: Request,
     form_data: Annotated[OAuth2PasswordRequestForm, Depends()],
@@ -232,6 +230,10 @@ async def auth_basic_login_token_based(
     login_failed_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED, detail="Login failed"
     )
+    # Same answer as the session login: a disabled login method must not tell whether the
+    # credentials are right.
+    if not config.AUTH_BASIC_LOGIN_IS_ENABLED:
+        raise login_failed_exception
     user = await user_crud.get_by_user_name_or_email(
         form_data.username, raise_exception_if_none=login_failed_exception
     )
@@ -264,6 +266,7 @@ async def auth_basic_login_token_based(
 
 @fast_api_auth_base_router.get(
     "/auth/oidc/login/{provider_slug}/session",
+    dependencies=[Security(public)],
     response_class=RedirectResponse,
     response_description="Redirect to external OpenIDConnect provider authentikation endpoint. . After coming back the callback endpoint will set a session cookie and redirect to the webapp.",
 )
@@ -282,6 +285,7 @@ async def auth_oidc_login_session_based(
 
 @fast_api_auth_base_router.get(
     "/auth/oidc/login/{provider_slug}/token",
+    dependencies=[Security(public)],
     response_class=RedirectResponse,
     response_description="Redirect to external OpenIDConnect provider authentikation endpoint. After coming back the callback endpoint will return an API access token.",
 )
@@ -327,6 +331,7 @@ Supports both browser-based and API-based flows.
 
 @fast_api_auth_base_router.get(
     "/auth/oidc/callback/{provider_slug}",
+    dependencies=[Security(public)],
     description=callback_description,
     responses={
         200: {
@@ -450,7 +455,7 @@ async def auth_oidc_callback(
         return response
 
 
-@fast_api_auth_base_router.post("/auth/logout")
+@fast_api_auth_base_router.post("/auth/logout", dependencies=[Security(public)])
 async def logout(
     request: Request,
     user_session_crud: UserSessionCRUD = Depends(UserSessionCRUD.get_crud),

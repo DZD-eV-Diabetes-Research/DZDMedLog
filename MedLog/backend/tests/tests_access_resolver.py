@@ -255,6 +255,30 @@ def test_without_grants_only_the_open_study_is_visible():
     assert not access.has_any_study(Capability.STUDY_CONFIGURE)
 
 
+@pytest.mark.parametrize(
+    "role, scope, capability",
+    [
+        (RoleKey.STUDY_COORDINATOR, GrantScope.INSTANCE, Capability.STUDY_CONFIGURE),
+        (RoleKey.ADMIN, GrantScope.INSTANCE, Capability.DATA_WRITE),
+        (RoleKey.EXPORTER, GrantScope.ALL_STUDIES, Capability.EXPORT_RUN),
+        (RoleKey.INTERVIEWER, GrantScope.ALL_STUDIES, Capability.DATA_WRITE),
+    ],
+)
+def test_instance_and_all_studies_grants_count_for_any_study_before_the_first_study_exists(
+    role, scope, capability
+):
+    # A fresh installation has no study yet; the admin and the coordinator still have to be
+    # able to validate patterns and create custom drugs for the studies they will create.
+    access = run(grant(role, scope=scope), studies=[])
+    assert access.has_any_study(capability)
+    assert not access.has_any_study_only_suppressed(capability)
+
+
+def test_study_grant_does_not_count_for_any_study_when_its_study_does_not_exist():
+    access = run(grant(RoleKey.INTERVIEWER, study=STUDY_A), studies=[])
+    assert not access.has_any_study(Capability.DATA_WRITE)
+
+
 # ── instance roles ────────────────────────────────────────────────────────────
 
 

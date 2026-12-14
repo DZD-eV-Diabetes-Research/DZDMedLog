@@ -9,7 +9,6 @@ from sqlmodel import Field, select, delete, Column, JSON, SQLModel, desc, and_, 
 from sqlalchemy.sql.operators import is_not, is_
 from datetime import datetime, timezone
 import uuid
-from uuid import UUID
 
 from medlogserver.db._session import get_async_session, get_async_session_context
 from medlogserver.config import Config

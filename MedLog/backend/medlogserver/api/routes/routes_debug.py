@@ -15,14 +15,13 @@ from fastapi import (
 )
 
 from medlogserver.api.auth.security import (
-    user_is_admin,
-    user_is_usermanager,
     get_current_user,
 )
 from fastapi import Depends, APIRouter
+from medlogserver.access.capabilities import Capability
+from medlogserver.access.guards import RequireGlobal
 
 
-from medlogserver.db.user import User
 
 
 from medlogserver.model.app_version import AppVersion
@@ -51,6 +50,7 @@ fast_api_debug_router: APIRouter = APIRouter()
 @fast_api_debug_router.get(
     "/debug/worker/job",
     response_model=List[WorkerJob],
+    dependencies=[Security(RequireGlobal(Capability.SYSTEM_MANAGE))],
     description="List all background worker jobs that are registered in the database. DZDMedLog server must be set to `LOG_LEVEL=DEBUG` for this endpoint to work. Also user must be admin.",
 )
 async def list_all_worker_jobs(
@@ -61,7 +61,6 @@ async def list_all_worker_jobs(
     filter_job_state: Optional[WorkerJobState] = None,
     filter_intervalled_job: Optional[bool] = None,
     filter_task: Optional[Tasks | str] = None,
-    is_admin: User = Security(user_is_admin),
     drug_dataset_version_crud: WorkerJobCRUD = Depends(WorkerJobCRUD.get_crud),
 ) -> List[WorkerJob]:
     if config.LOG_LEVEL != "DEBUG":

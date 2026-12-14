@@ -1,14 +1,13 @@
 from typing import Optional
 
 
-from typing import List, Literal, Annotated, NoReturn
+from typing import List, Literal, NoReturn
 import datetime
 import uuid
 
 from fastapi import (
     HTTPException,
     status,
-    Security,
     Depends,
     APIRouter,
     Form,
@@ -54,8 +53,6 @@ config = Config()
 oauth_clients: dict[str, OAuthContainer] = register_and_create_oauth_clients()
 
 SESSION_COOKIE_NAME = f"session_{slugify_string(config.APP_NAME, '_')}"
-NEEDS_ADMIN_API_INFO = "Needs Admin role"
-NEEDS_USERMAN_API_INFO = "Need usermanager role"
 api_token_security = HTTPBearer(auto_error=False)
 not_authenticated_exception = HTTPException(status_code=401, detail="Not authenticated")
 
@@ -153,13 +150,11 @@ async def get_logged_in_state(
             user_auth_crud=user_auth_crud,
             api_token=api_token,
         )
-    except HTTPException as e:
-        if e.status_code == status.HTTP_401_UNAUTHORIZED:
-            return False
-    if user_auth is not None:
-        return True
-
-    return False
+    except HTTPException:
+        # Any refusal (401, or 403 e.g. for a deactivated account) counts as logged out here:
+        # the caller only decides which content an anonymous visitor gets.
+        return False
+    return user_auth is not None
 
 
 async def get_current_user(
@@ -235,29 +230,3 @@ async def get_current_user_by_session(
         user_crud=user_crud,
         api_token=None,
     )
-
-
-async def user_is_admin(
-    user: Annotated[User, Security(get_current_user)],
-) -> bool:
-    if not config.ADMIN_ROLE_NAME in user.roles:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"User is not admin",
-        )
-    return True
-
-
-async def user_is_usermanager(
-    user: Annotated[User, Security(get_current_user)],
-) -> bool:
-    log.info(f"user: {user}")
-    if not (
-        config.USERMANAGER_ROLE_NAME in user.roles
-        or config.ADMIN_ROLE_NAME in user.roles
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"User is not user manager",
-        )
-    return True

@@ -6,15 +6,10 @@ from fastapi import APIRouter, status
 
 
 from medlogserver.db.user import User
-from medlogserver.api.auth.security import (
-    user_is_admin,
-    get_current_user,
-)
+from medlogserver.api.auth.security import get_current_user
+from medlogserver.access.capabilities import Capability
+from medlogserver.access.guards import RequireGlobal, login_only
 from medlogserver.db.drug_data.importers import DRUG_IMPORTERS
-from medlogserver.api.routes.routes_auth import NEEDS_ADMIN_API_INFO
-from medlogserver.api.study_access import (
-    get_current_user,
-)
 
 from medlogserver.model.worker_job import WorkerJobCreate, WorkerJob, WorkerJobState
 from medlogserver.db.worker_job import WorkerJobCRUD
@@ -64,6 +59,7 @@ extra_responses: Mapping[int, Mapping[str, Any]] = {
 
 @fast_api_drug_db_updater_router.get(
     "/drug/db/update",
+    dependencies=[Security(login_only)],
     response_model=DrugUpdaterStatus,
     description="Get some detail about the status of the drug db data",
     responses=extra_responses,
@@ -86,6 +82,7 @@ async def get_drug_update_status(
 
 @fast_api_drug_db_updater_router.put(
     "/drug/db/update",
+    dependencies=[Security(RequireGlobal(Capability.SYSTEM_MANAGE))],
     response_model=DrugUpdaterStatus,
     description="Trigger a new update of the drug database if one is available. A release whose import failed too often (`DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS`) is offered again here. A manually triggered update is downloaded and imported right away, also outside `DRUG_DATA_IMPORT_ALLOWED_HOURS`.",
     responses=extra_responses
@@ -99,7 +96,6 @@ async def get_drug_update_status(
 async def trigger_drug_update_active(
     response: Response,
     user: User = Security(get_current_user),
-    is_admin: bool = Security(user_is_admin),
     drug_dataset_version_crud: DrugDataSetVersionCRUD = Depends(
         DrugDataSetVersionCRUD.get_crud
     ),

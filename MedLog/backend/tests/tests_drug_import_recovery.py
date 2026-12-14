@@ -1410,7 +1410,6 @@ def test_admin_update_ignores_the_attempt_limit_and_the_download_does_not_check_
                 result = await routes_drug_db_updater.trigger_drug_update_active(
                     response=response,
                     user=SimpleNamespace(id=None),
-                    is_admin=True,
                     drug_dataset_version_crud=version_crud,
                     worker_job_crud=job_crud,
                 )
@@ -1489,7 +1488,6 @@ def test_admin_update_starts_an_import_that_waits_for_the_allowed_hours(
                 result = await routes_drug_db_updater.trigger_drug_update_active(
                     response=response,
                     user=SimpleNamespace(id=admin_id),
-                    is_admin=True,
                     drug_dataset_version_crud=version_crud,
                     worker_job_crud=job_crud,
                 )

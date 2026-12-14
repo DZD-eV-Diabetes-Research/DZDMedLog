@@ -86,20 +86,20 @@ def _parse_target(state: str, text: str) -> TargetRule:
 
 def _parse_targets() -> Dict[str, TargetRule]:
     targets: Dict[str, TargetRule] = {}
-    for line_no, raw in enumerate(TARGETS_PATH.read_text().splitlines(), start=1):
-        line = raw.strip()
+    for line_number, line_text in enumerate(TARGETS_PATH.read_text().splitlines(), start=1):
+        line = line_text.strip()
         if not line or line.startswith("#"):
             continue
         route, _, target = line.partition("->")
-        assert target, f"{TARGETS_PATH.name}:{line_no}: missing '-> RULE'"
+        assert target, f"{TARGETS_PATH.name}:{line_number}: missing '-> RULE'"
         words = route.split()
         state = SWITCHED
         if words[0] in (PENDING, PLANNED):
             state = words[0]
             words = words[1:]
-        assert len(words) == 2, f"{TARGETS_PATH.name}:{line_no}: expected 'METHOD PATH'"
+        assert len(words) == 2, f"{TARGETS_PATH.name}:{line_number}: expected 'METHOD PATH'"
         key = f"{words[0]} {words[1]}"
-        assert key not in targets, f"{TARGETS_PATH.name}:{line_no}: '{key}' is listed twice"
+        assert key not in targets, f"{TARGETS_PATH.name}:{line_number}: '{key}' is listed twice"
         targets[key] = _parse_target(state, target.strip())
     return targets
 

@@ -147,3 +147,12 @@ def object_not_found(kind: str, object_id) -> HTTPException:
         status_code=status.HTTP_404_NOT_FOUND,
         detail=f"No {kind} with id '{object_id}' in this study.",
     )
+
+
+def privileged_target(detail: str) -> AccessDenied:
+    """The account may only be changed by an administrator."""
+    return AccessDenied(
+        detail=detail,
+        reason=DenialReason.PRIVILEGED_TARGET,
+        roles_providing_it=role_labels_providing(Capability.ACCESS_GRANT_GLOBAL),
+    )

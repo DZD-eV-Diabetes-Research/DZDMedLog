@@ -212,7 +212,7 @@ def test_endpoint_study_issue_190():
     )
 
 
-def test_endpoint_study_clone():
+def test_endpoint_study_clone(close_opened_studies_afterwards):
     """Test POST /api/study/{study_id}/clone endpoint (issue #330)
 
     A clone must carry over the complete study setup (proband ID config + event
@@ -229,6 +229,7 @@ def test_endpoint_study_clone():
         "proband_external_id_example": "AAA1111",
         "no_permissions": True,
     }
+    close_opened_studies_afterwards.append(source.study.id)
     req(f"api/study/{source.study.id}", method="patch", b=proband_id_config)
 
     clone = req(
@@ -236,6 +237,7 @@ def test_endpoint_study_clone():
         method="post",
         b={"display_name": "TestCloneTarget"},
     )
+    close_opened_studies_afterwards.append(clone["id"])
 
     dict_must_contain(
         clone,
@@ -262,10 +264,6 @@ def test_endpoint_study_clone():
     )
     for event in clone_events:
         assert event["study_id"] == clone["id"]
-
-    # An open study gives every user data rights: do not leave them open for later tests.
-    for study_id in (source.study.id, clone["id"]):
-        req(f"api/study/{study_id}", method="patch", b={"no_permissions": False})
 
 
 def test_endpoint_study_clone_does_not_copy_collected_data():

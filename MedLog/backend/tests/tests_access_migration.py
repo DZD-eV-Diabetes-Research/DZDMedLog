@@ -488,8 +488,8 @@ def test_migrated_grants_resolve_to_the_old_rights(migration_db):
 
     grants = _grants(engine)
     studies = [
-        StudyState(id=ids["studies"][name], no_permissions=open_, deactivated=old)
-        for name, open_, old in STUDIES
+        StudyState(id=ids["studies"][name], no_permissions=is_open, deactivated=is_deactivated)
+        for name, is_open, is_deactivated in STUDIES
     ]
     mapped = ids["studies"][MAPPED_STUDY]
 
@@ -539,16 +539,16 @@ def test_access_context_reads_old_rights_like_the_migration_copied_them(migratio
     _migrate("upgrade", REVISION)
 
     tables = _tables(engine)
-    with engine.connect() as conn:
+    with engine.connect() as connection:
         roles = {
             row.id: row.roles
-            for row in conn.execute(sa.select(tables["user"].c.id, tables["user"].c.roles))
+            for row in connection.execute(sa.select(tables["user"].c.id, tables["user"].c.roles))
         }
-        permissions = conn.execute(sa.select(tables["study_permission"])).all()
+        permissions = connection.execute(sa.select(tables["study_permission"])).all()
     grants = _grants(engine)
     studies = [
-        StudyState(id=ids["studies"][name], no_permissions=open_, deactivated=old)
-        for name, open_, old in STUDIES
+        StudyState(id=ids["studies"][name], no_permissions=is_open, deactivated=is_deactivated)
+        for name, is_open, is_deactivated in STUDIES
     ]
     now = datetime.datetime(2026, 12, 14)
 

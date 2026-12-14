@@ -10,7 +10,7 @@ Until the old role and permission storage is removed, the rights stored there co
 
 from dataclasses import dataclass, field
 import datetime
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Sequence
 import uuid
 
 from fastapi import Depends
@@ -49,6 +49,31 @@ class AccessContext:
         return self.study_names.get(study_id)
 
 
+async def load_grants_of_user(
+    grant_crud: AccessGrantCRUD, user: User, study_permission_rows: Sequence = ()
+) -> List[GrantInput]:
+    """The stored grants of `user` plus the rights of the old storage: the roles of the user
+    and, when given, its old study permission rows."""
+    stored_grants = [
+        GrantInput(
+            role=grant.role,
+            scope=grant.scope,
+            source=grant.source,
+            study_id=grant.study_id,
+            expires_at=grant.expires_at,
+            grant_id=grant.id,
+        )
+        for grant in await grant_crud.list_by_user(user.id)
+    ]
+    legacy_grants = grants_from_legacy_rights(
+        user.roles,
+        study_permission_rows,
+        admin_role_name=config.ADMIN_ROLE_NAME,
+        usermanager_role_name=config.USERMANAGER_ROLE_NAME,
+    )
+    return stored_grants + legacy_grants
+
+
 async def load_access_context(
     grant_crud: AccessGrantCRUD,
     study_crud: StudyCRUD,
@@ -65,29 +90,11 @@ async def load_access_context(
     that user, and id, flags and name of every study (a MedLog instance holds few studies).
     Deactivated studies are included, the resolver decides what they still allow.
     """
-    grant_rows = await grant_crud.list_by_user(user.id)
     study_permission_rows = await study_permission_crud.list_flags_of_user(user.id)
     study_rows = await study_crud.list_access_states()
-    stored_grants = [
-        GrantInput(
-            role=grant.role,
-            scope=grant.scope,
-            source=grant.source,
-            study_id=grant.study_id,
-            expires_at=grant.expires_at,
-            grant_id=grant.id,
-        )
-        for grant in grant_rows
-    ]
-    legacy_grants = grants_from_legacy_rights(
-        user.roles,
-        study_permission_rows,
-        admin_role_name=config.ADMIN_ROLE_NAME,
-        usermanager_role_name=config.USERMANAGER_ROLE_NAME,
-    )
     access = resolve(
         user_active=not user.deactivated,
-        grants=stored_grants + legacy_grants,
+        grants=await load_grants_of_user(grant_crud, user, study_permission_rows),
         studies=[
             StudyState(
                 id=study.id, no_permissions=study.no_permissions, deactivated=study.deactivated

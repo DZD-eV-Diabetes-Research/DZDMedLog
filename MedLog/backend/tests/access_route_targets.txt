@@ -15,36 +15,36 @@
 # planned: the route does not exist yet.
 # removed: an old route with an interim rule; the access API replaces it.
 
-pending GET /api/health                                                                 -> public
-pending GET /api/health/report                                                          -> login_only
-pending GET /api/config/version                                                         -> public
-pending GET /api/config/branding                                                        -> public
-pending GET /api/config/drugdata                                                        -> public
-pending GET /api/config/api-token                                                       -> public
-pending GET /api/config/event-types                                                     -> login_only
-pending GET /api/config/announcements                                                   -> public
-pending GET /api/auth/list                                                              -> public
-pending POST /api/auth/basic/register                                                   -> public
-pending POST /api/auth/basic/login/session                                              -> public
-pending POST /api/auth/basic/login/token                                                -> public
-pending GET /api/auth/oidc/login/{provider_slug}/session                                -> public
-pending GET /api/auth/oidc/login/{provider_slug}/token                                  -> public
-pending GET /api/auth/oidc/callback/{provider_slug}                                     -> public
-pending POST /api/auth/logout                                                           -> public
-pending GET /api/user/me                                                                -> login_only
-pending PATCH /api/user/me                                                              -> login_only
-pending PUT /api/user/me/password                                                       -> login_only
-pending GET /api/user/me/api-token                                                      -> login_only
-pending POST /api/user/me/api-token                                                     -> login_only
-pending DELETE /api/user/me/api-token/{api_token_id}                                    -> login_only
-pending POST /api/user                                                                  -> RequireGlobal user.manage
-pending GET /api/user                                                                   -> RequireGlobal user.read
-pending GET /api/user/{user_id}                                                         -> RequireGlobal user.read
-pending PATCH /api/user/{user_id}                                                       -> in_handler user.manage,access.grant_global
-pending PUT /api/user/{user_id}/password                                                -> in_handler user.manage,access.grant_global
-pending GET /api/role                                                                   -> login_only removed
-pending GET /api/user/{user_id}/api-token                                               -> RequireGlobal user.read
-pending DELETE /api/user/{user_id}/api-token/{api_token_id}                             -> in_handler user.manage,access.grant_global
+GET /api/health                                                                 -> public
+GET /api/health/report                                                          -> login_only
+GET /api/config/version                                                         -> public
+GET /api/config/branding                                                        -> public
+GET /api/config/drugdata                                                        -> public
+GET /api/config/api-token                                                       -> public
+GET /api/config/event-types                                                     -> login_only
+GET /api/config/announcements                                                   -> public
+GET /api/auth/list                                                              -> public
+POST /api/auth/basic/register                                                   -> public
+POST /api/auth/basic/login/session                                              -> public
+POST /api/auth/basic/login/token                                                -> public
+GET /api/auth/oidc/login/{provider_slug}/session                                -> public
+GET /api/auth/oidc/login/{provider_slug}/token                                  -> public
+GET /api/auth/oidc/callback/{provider_slug}                                     -> public
+POST /api/auth/logout                                                           -> public
+GET /api/user/me                                                                -> login_only
+PATCH /api/user/me                                                              -> login_only
+PUT /api/user/me/password                                                       -> login_only
+GET /api/user/me/api-token                                                      -> login_only
+POST /api/user/me/api-token                                                     -> login_only
+DELETE /api/user/me/api-token/{api_token_id}                                    -> login_only
+POST /api/user                                                                  -> RequireGlobal user.manage
+GET /api/user                                                                   -> RequireGlobal user.read
+GET /api/user/{user_id}                                                         -> RequireGlobal user.read
+PATCH /api/user/{user_id}                                                       -> in_handler user.manage,access.grant_global
+PUT /api/user/{user_id}/password                                                -> in_handler user.manage,access.grant_global
+GET /api/role                                                                   -> login_only removed
+GET /api/user/{user_id}/api-token                                               -> RequireGlobal user.read
+DELETE /api/user/{user_id}/api-token/{api_token_id}                             -> in_handler user.manage,access.grant_global
 GET /api/study                                                                          -> in_handler study.view
 POST /api/study                                                                         -> in_handler study.create,access.grant_global
 POST /api/study/{study_id}/clone                                                        -> in_handler study.create,study.view,access.grant_global
@@ -84,23 +84,23 @@ GET /api/study/{study_id}/proband/{proband_id}/interview/last/intake/details    
 GET /api/study/{study_id}/proband/{proband_id}/interview/current/intake         -> RequireStudy data.read
 GET /api/study/{study_id}/proband/{proband_id}/interview/current/intake/details -> RequireStudy data.read
 GET /api/study/{study_id}/interview/{interview_id}/intake                       -> RequireStudy data.read
-pending GET /api/drug/search                                                            -> login_only
-pending GET /api/drug/id/{drug_id}                                                      -> login_only
-pending GET /api/drug/field_def                                                         -> login_only
-pending GET /api/drug/field_def/{field_name}                                            -> login_only
-pending GET /api/drug/field_def/{field_name}/refs                                       -> login_only
-pending GET /api/drug/field_def/{field_name}/refs/{ref_val}                             -> login_only
-pending GET /api/drug/code_def                                                          -> login_only
-pending GET /api/drug/code_def/{code_id}                                                -> login_only
-pending POST /api/drug/custom                                                           -> RequireAnyStudy data.write
-pending GET /api/drug/db/update                                                         -> login_only
-pending PUT /api/drug/db/update                                                         -> RequireGlobal system.manage
+GET /api/drug/search                                                            -> login_only
+GET /api/drug/id/{drug_id}                                                      -> login_only
+GET /api/drug/field_def                                                         -> login_only
+GET /api/drug/field_def/{field_name}                                            -> login_only
+GET /api/drug/field_def/{field_name}/refs                                       -> login_only
+GET /api/drug/field_def/{field_name}/refs/{ref_val}                             -> login_only
+GET /api/drug/code_def                                                          -> login_only
+GET /api/drug/code_def/{code_id}                                                -> login_only
+POST /api/drug/custom                                                           -> RequireAnyStudy data.write
+GET /api/drug/db/update                                                         -> login_only
+PUT /api/drug/db/update                                                         -> RequireGlobal system.manage
 GET /api/study/{study_id}/export                                                -> RequireStudy export.run
 POST /api/study/{study_id}/export                                               -> RequireStudy export.run
 GET /api/study/{study_id}/export/{export_job_id}                                -> RequireStudy export.run
 GET /api/study/{study_id}/export/{export_job_id}/download                       -> RequireStudy export.run
 GET /api/export/schema/{export_format}                                          -> login_only
-pending GET /api/debug/worker/job                                                       -> RequireGlobal system.manage
+GET /api/debug/worker/job                                                       -> RequireGlobal system.manage
 
 # Routes of the access API that do not exist yet. They are listed so that every
 # capability has a planned use.

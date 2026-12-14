@@ -50,7 +50,11 @@ class World:
 def _study(label: str, events: int) -> StudyInfo:
     name = unique_name(f"Access {label}")
     data = create_test_study(study_name=name, with_events=events)
-    return StudyInfo(id=data.study.id, name=name, event_ids=[e.event.id for e in data.events])
+    return StudyInfo(
+        id=data.study.id,
+        name=name,
+        event_ids=[event_container.event.id for event_container in data.events],
+    )
 
 
 @pytest.fixture(scope="module")
@@ -89,14 +93,18 @@ def world():
     grant_role_directly(actors["exporter"], "exporter", study_id=studies["A"].id)
     grant_role_directly(actors["exporter_all"], "exporter", scope="all_studies")
     req(f"api/study/{studies['D'].id}", method="patch", b={"deactivated": True})
-    req(f"api/study/{studies['N'].id}", method="patch", b={"no_permissions": True})
     # Fail every test at once if directly written grants do not reach the server.
     response = call(actors["coordinator"], "get", f"api/study/{studies['A'].id}/event")
     assert response.status_code == 200, (
         "grants written to the database are not visible to the server"
     )
-    yield World(studies=studies, actors=actors)
-    req(f"api/study/{studies['N'].id}", method="patch", b={"no_permissions": False})
+    # Opened last and closed in `finally`: an open study left behind gives every user data
+    # rights in the rest of the session.
+    req(f"api/study/{studies['N'].id}", method="patch", b={"no_permissions": True})
+    try:
+        yield World(studies=studies, actors=actors)
+    finally:
+        req(f"api/study/{studies['N'].id}", method="patch", b={"no_permissions": False})
 
 
 def _listed_study_ids(actor: Actor, show_deactivated: bool) -> set:
@@ -141,7 +149,7 @@ def test_study_list_shows_each_caller_the_studies_it_can_view(world, actor_label
 
 
 @pytest.mark.parametrize("actor_label", ["admin", "coordinator"])
-def test_study_create_and_open_access_default_allowed(world, actor_label):
+def test_admin_and_coordinator_create_a_study_with_the_default_open_access(world, actor_label):
     created = assert_status(
         call(
             world.actors[actor_label],

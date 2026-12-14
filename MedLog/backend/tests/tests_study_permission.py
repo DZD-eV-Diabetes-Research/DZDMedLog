@@ -802,7 +802,9 @@ def test_endpoint_study_permissions_me_as_admin_on_deactivated_study():
     assert result["study_id"] == study_id
 
 
-def test_no_permissions_study_is_open_to_users_without_permission_row():
+def test_no_permissions_study_is_open_to_users_without_permission_row(
+    close_opened_studies_afterwards,
+):
     """Issue #194: a study with `no_permissions` must be listed and usable for every user,
     as viewer and interviewer, even without a study permission row. Study admin access
     still has to be granted explicitly.
@@ -812,6 +814,7 @@ def test_no_permissions_study_is_open_to_users_without_permission_row():
         study_name="TestNoPermissionsClosedStudy", with_events=0
     )
     study_id = str(study_data.study.id)
+    close_opened_studies_afterwards.append(study_id)
     req(f"/api/study/{study_id}", method="patch", b={"no_permissions": True})
 
     user_password = "noperm_pw_4471"
@@ -898,7 +901,3 @@ def test_no_permissions_study_is_open_to_users_without_permission_row():
     )
     assert result["is_study_admin"] is True
     assert result["is_study_interviewer"] is True
-
-    # An open study gives every user data.write somewhere: do not leave it open for the
-    # tests that follow.
-    req(f"/api/study/{study_id}", method="patch", b={"no_permissions": False})

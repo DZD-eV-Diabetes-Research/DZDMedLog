@@ -24,14 +24,10 @@ from fastapi import Depends, APIRouter
 from medlogserver.db.user import User
 from medlogserver.utils import run_async_sync
 from medlogserver.api.auth.security import (
-    user_is_admin,
-    user_is_usermanager,
     get_current_user,
 )
-from medlogserver.api.routes.routes_auth import NEEDS_ADMIN_API_INFO
-from medlogserver.api.study_access import (
-    get_current_user,
-)
+from medlogserver.access.capabilities import Capability
+from medlogserver.access.guards import RequireAnyStudy, login_only
 from medlogserver.model.unset import Unset
 
 from medlogserver.config import Config
@@ -168,6 +164,7 @@ class DrugAttrFieldDefinitionContainer(BaseModel):
 
 @fast_api_drug_router.get(
     "/drug/search",
+    dependencies=[Security(login_only)],
     response_model=PaginatedResponse[MedLogSearchEngineResult],
     description=f"Search for drug in the drug database.",
     responses={
@@ -227,6 +224,7 @@ async def search_drugs(
 
 @fast_api_drug_router.get(
     "/drug/id/{drug_id}",
+    dependencies=[Security(login_only)],
     response_model=DrugAPIRead | CustomDrugAPIRead,
     description=f"Get a certain drug by its id",
 )
@@ -245,36 +243,11 @@ async def get_drug(
     return await drug_to_drugAPI_obj(drug_result)
 
 
-#############
-""" 
-#this endpoint throws out all drug in the system. only for debuging. 
-#will propably crash with a fully loaded drug dataset and also makes it possible to export the drug dataset which is nothing we want
-
-@fast_api_drug_router_v2.get(
-    "/drug",
-    response_model=PaginatedResponse[DrugRead],
-    description=f"List all medicine/drugs from the system. {NEEDS_ADMIN_API_INFO}",
-)
-async def list_drugs(
-    user: User = Security(get_current_user),
-    is_admin: bool = Security(user_is_admin),
-    pagination: QueryParamsInterface = Depends(DrugQueryParams),
-    drug_crud: DrugCRUD = Depends(DrugCRUD.get_crud),
-) -> PaginatedResponse[DrugRead]:
-    result_items = await drug_crud.list(include_relations=True, pagination=pagination)
-    # return result_items
-    result_items_as_api_read_objs = [await drug_to_drugAPI_obj(i) for i in result_items]
-    return PaginatedResponse(
-        total_count=await drug_crud.count(),
-        offset=pagination.offset,
-        count=len(result_items),
-        items=result_items_as_api_read_objs,
-    )
-"""
 
 
 @fast_api_drug_router.get(
     "/drug/field_def",
+    dependencies=[Security(login_only)],
     response_model=DrugAttrFieldDefinitionContainer,
     description=f"List all field definitions for the current drug dataset",
 )
@@ -321,6 +294,7 @@ async def list_field_definitions(
 
 @fast_api_drug_router.get(
     "/drug/field_def/{field_name}",
+    dependencies=[Security(login_only)],
     response_model=DrugAttrFieldDefinitionAPIRead,
     description=f"Get enum field data for the certain field",
 )
@@ -359,6 +333,7 @@ LovItemQueryParams: Type[QueryParamsInterface] = create_query_params_class(
 
 @fast_api_drug_router.get(
     "/drug/field_def/{field_name}/refs",
+    dependencies=[Security(login_only)],
     response_model=PaginatedResponse[DrugAttrFieldLovItemAPIRead],
     description=f"List possible values, display values, sort_oder of a LOV (List of values) for a reference field.",
 )
@@ -399,6 +374,7 @@ async def get_reference_field_values(
 
 @fast_api_drug_router.get(
     "/drug/field_def/{field_name}/refs/{ref_val}",
+    dependencies=[Security(login_only)],
     response_model=DrugAttrFieldLovItemAPIRead,
     description=f"get a certain values, display values, sort_oder of a LOV (List of values) for a reference field.",
 )
@@ -431,6 +407,7 @@ async def get_reference_field_value(
 
 @fast_api_drug_router.get(
     "/drug/code_def",
+    dependencies=[Security(login_only)],
     response_model=List[DrugCodeSystem],
     description=f"List all drug coding system used in the current drug dataset.",
 )
@@ -443,6 +420,7 @@ async def list_drug_code_systems(
 
 @fast_api_drug_router.get(
     "/drug/code_def/{code_id}",
+    dependencies=[Security(login_only)],
     response_model=DrugCodeSystem,
     description=f"List detail if a specific drug code system",
 )
@@ -456,6 +434,7 @@ async def get_drug_code_details(
 
 @fast_api_drug_router.post(
     "/drug/custom",
+    dependencies=[Security(RequireAnyStudy(Capability.DATA_WRITE))],
     response_model=CustomDrugAPIRead,
     description=f"Add a custom drug to the drug database. Should be used as a last resort if the user can not find a specific drug in the search.",
     responses={

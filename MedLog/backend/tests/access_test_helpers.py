@@ -38,6 +38,7 @@ class Actor:
     label: str
     user_id: Optional[uuid.UUID]
     token: Optional[str]
+    user_name: Optional[str] = None
 
 
 ANONYMOUS = Actor(label="anonymous", user_id=None, token=None)
@@ -56,7 +57,37 @@ def create_actor(label: str) -> Actor:
     user_name = unique_name(f"access-{label}")
     user = create_test_user(user_name=user_name, password=PASSWORD, email=f"{user_name}@test.de")
     token = authorize_for_access_token(username=user_name, pw=PASSWORD)
-    return Actor(label=label, user_id=user.id, token=token)
+    return Actor(label=label, user_id=user.id, token=token, user_name=user_name)
+
+
+def login_status(user_name: str, password: str) -> int:
+    """Status of a basic token login, without keeping the token."""
+    response = requests.post(
+        f"{get_medlogserver_base_url()}/api/auth/basic/login/token",
+        data={"username": user_name, "password": password},
+        timeout=30,
+    )
+    return response.status_code
+
+
+async def _update_user_columns(user_id: uuid.UUID, values: Dict[str, Any]) -> None:
+    from medlogserver.model.user import User
+
+    engine = create_async_engine(os.environ["SQL_DATABASE_URL"], poolclass=NullPool)
+    try:
+        async with AsyncSession(engine) as session:
+            user = await session.get(User, uuid.UUID(str(user_id)))
+            for column, value in values.items():
+                setattr(user, column, value)
+            session.add(user)
+            await session.commit()
+    finally:
+        await engine.dispose()
+
+
+def set_user_columns_directly(actor: Actor, **values: Any) -> None:
+    """For account states no API sets yet, e.g. an OIDC login history."""
+    asyncio.run(_update_user_columns(actor.user_id, values))
 
 
 async def _insert_grant(values: Dict[str, Any]) -> None:

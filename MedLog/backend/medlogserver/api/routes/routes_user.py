@@ -40,11 +40,10 @@ from medlogserver.db.user_auth import (
     AllowedAuthSchemeType,
 )
 from medlogserver.api.auth.security import (
-    user_is_admin,
-    user_is_usermanager,
     get_current_user,
     get_current_user_by_session,
 )
+from medlogserver.access.guards import login_only
 from medlogserver.model.api_only.api_token import (
     ApiTokenCreate,
     ApiTokenRead,
@@ -66,6 +65,7 @@ fast_api_user_self_service_router: APIRouter = APIRouter()
 
 @fast_api_user_self_service_router.get(
     "/user/me",
+    dependencies=[Security(login_only)],
     response_model=User,
     description="Get account data from the current user",
 )
@@ -77,6 +77,7 @@ async def get_myself(
 
 @fast_api_user_self_service_router.patch(
     "/user/me",
+    dependencies=[Security(login_only)],
     response_model=User,
     description="Update my user account data.",
 )
@@ -90,6 +91,7 @@ async def update_myself(
 
 @fast_api_user_self_service_router.put(
     "/user/me/password",
+    dependencies=[Security(login_only)],
     response_model=bool,
     description="Set my password if i am a 'local' user. If my account was provisioned via an external OpenID Connect provider this does nothing except the return value will be `false`.",
 )
@@ -114,11 +116,12 @@ async def set_my_password(
     )
     if old_user_auth is None:
         return False
+    # 400, not 401: the caller is logged in, and a 401 makes the web client log out.
     old_user_auth.verify_password(
         old_password,
         raise_exception_if_wrong=HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Could not verify authorization",
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Das bisherige Passwort ist nicht richtig.",
         ),
     )
     updated_user_auth = UserAuthUpdate(basic_password=new_password)
@@ -142,6 +145,7 @@ def _raise_if_api_token_management_disabled():
 
 @fast_api_user_self_service_router.get(
     "/user/me/api-token",
+    dependencies=[Security(login_only)],
     response_model=List[ApiTokenRead],
     description=f"List my API tokens, newest first. The secret part of a token can not be recalled. {API_TOKEN_MANAGEMENT_API_INFO}",
 )
@@ -156,6 +160,7 @@ async def list_my_api_tokens(
 
 @fast_api_user_self_service_router.post(
     "/user/me/api-token",
+    dependencies=[Security(login_only)],
     response_model=ApiTokenCreated,
     status_code=status.HTTP_201_CREATED,
     description=(
@@ -222,6 +227,7 @@ async def create_my_api_token(
 
 @fast_api_user_self_service_router.delete(
     "/user/me/api-token/{api_token_id}",
+    dependencies=[Security(login_only)],
     response_class=Response,
     status_code=status.HTTP_204_NO_CONTENT,
     description=f"Revoke one of my API tokens. It stops working immediately. {API_TOKEN_MANAGEMENT_API_INFO}",

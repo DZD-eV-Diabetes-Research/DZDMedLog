@@ -530,3 +530,15 @@ def live_server(request):
     worker_proc.wait(timeout=5)
     _stop_oidc_mock()
     logger.info("Test session complete — server shut down.")
+
+
+@pytest.fixture
+def close_opened_studies_afterwards():
+    """Collects ids of studies a test opens (`no_permissions`) and closes them again, also
+    when the test fails: an open study gives every user data rights in all later tests."""
+    from utils import req
+
+    study_ids = []
+    yield study_ids
+    for study_id in study_ids:
+        req(f"api/study/{study_id}", method="patch", b={"no_permissions": False})

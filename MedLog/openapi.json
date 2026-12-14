@@ -826,7 +826,7 @@
           "User Admin"
         ],
         "summary": "Create Local User",
-        "description": "Creates a new user in the local user database. Need usermanager role",
+        "description": "Creates a new user in the local user database. `id`, `roles` and `deactivated` in the body are ignored: the new account is active and holds no rights. Needs `user.manage` (user management, admin).",
         "operationId": "Create_local_user_api_user_post",
         "security": [
           {
@@ -885,7 +885,7 @@
           "User Admin"
         ],
         "summary": "List Users",
-        "description": "Get account data from a user by its id.  Need usermanager role",
+        "description": "List all user accounts. Needs `user.read` (user management, admin).",
         "operationId": "list_users_api_user_get",
         "security": [
           {
@@ -1002,7 +1002,7 @@
           "User Admin"
         ],
         "summary": "Get User",
-        "description": "Get account data from a user by its id. Need usermanager role",
+        "description": "Get account data from a user by its id. Needs `user.read` (user management, admin).",
         "operationId": "get_user_api_user__user_id__get",
         "security": [
           {
@@ -1049,7 +1049,7 @@
           "User Admin"
         ],
         "summary": "Update User",
-        "description": "Get account data from a user by its id. Need usermanager role",
+        "description": "Change the account data of a user. `id` in the body is ignored. Changing `roles` needs `access.grant_global` (admin). Nobody deactivates their own account. Needs `user.manage` (user management, admin). Accounts with rights beyond single studies (admins, user managers, study coordinators, exporters of all studies) are changed only by admins (`access.grant_global`).",
         "operationId": "update_user_api_user__user_id__patch",
         "security": [
           {
@@ -1109,7 +1109,7 @@
           "User Admin"
         ],
         "summary": "Set User Password",
-        "description": "Set a local users password. If the user is provisioned via an external OpenID Connect provider the user will now be able to also login with basic login with this password.  Need usermanager role",
+        "description": "Set the password of a user. On an account that logs in through an OpenID Connect provider this adds a basic login, which only admins may do. Needs `user.manage` (user management, admin). Accounts with rights beyond single studies (admins, user managers, study coordinators, exporters of all studies) are changed only by admins (`access.grant_global`).",
         "operationId": "set_user_password_api_user__user_id__password_put",
         "security": [
           {
@@ -1199,7 +1199,7 @@
           "User Admin"
         ],
         "summary": "List Api Tokens Of User",
-        "description": "List the API tokens of a user, newest first. The secret part of a token can not be recalled. Need usermanager role",
+        "description": "List the API tokens of a user, newest first. The secret part of a token can not be recalled. Needs `user.read` (user management, admin).",
         "operationId": "list_api_tokens_of_user_api_user__user_id__api_token_get",
         "security": [
           {
@@ -1252,7 +1252,7 @@
           "User Admin"
         ],
         "summary": "Revoke Api Token Of User",
-        "description": "Revoke an API token of a user, e.g. when it leaked. It stops working immediately. Need usermanager role",
+        "description": "Revoke an API token of a user, e.g. when it leaked. It stops working immediately. Needs `user.manage` (user management, admin). Accounts with rights beyond single studies (admins, user managers, study coordinators, exporters of all studies) are changed only by admins (`access.grant_global`).",
         "operationId": "revoke_api_token_of_user_api_user__user_id__api_token__api_token_id__delete",
         "security": [
           {

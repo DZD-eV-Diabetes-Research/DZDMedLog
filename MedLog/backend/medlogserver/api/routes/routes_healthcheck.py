@@ -15,11 +15,10 @@ from fastapi import (
 )
 
 from medlogserver.api.auth.security import (
-    user_is_admin,
-    user_is_usermanager,
     get_current_user,
 )
 from fastapi import Depends, APIRouter
+from medlogserver.access.guards import login_only, public
 
 
 from medlogserver.db.user import User
@@ -47,6 +46,7 @@ fast_api_healthcheck_router: APIRouter = APIRouter()
 
 @fast_api_healthcheck_router.get(
     "/health",
+    dependencies=[Security(public)],
     response_model=HealthCheck,
     description=f"Quick check if the DZDMedLog webserver is running and can connect to the DB. This does not neccessarily mean that the whole system works. Check the `/health/report`-endpoint for a full check.",
 )
@@ -58,6 +58,7 @@ async def get_health_status(
 
 @fast_api_healthcheck_router.get(
     "/health/report",
+    dependencies=[Security(login_only)],
     response_model=HealthCheckReport,
     description=f"Get a more detailed health report of the system.",
 )
