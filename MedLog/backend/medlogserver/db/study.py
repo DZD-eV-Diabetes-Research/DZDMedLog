@@ -95,8 +95,11 @@ class StudyCRUD(
         source_study: Study,
         new_display_name: str,
         raise_custom_exception_if_exists: Optional[Exception] = None,
+        no_permissions: Optional[bool] = None,
     ) -> Study:
         """Create a new study from an existing one: same configuration, same event structure.
+
+        `no_permissions` given: the clone gets this value instead of the source's.
 
         Copied is everything that makes up the *setup* of the source study - all
         `StudyCreateAPI` fields (proband ID pattern/error text/normalization/example and
@@ -117,6 +120,8 @@ class StudyCRUD(
             include=set(StudyCreateAPI.model_fields.keys())
         )
         cloned_setup["display_name"] = new_display_name
+        if no_permissions is not None:
+            cloned_setup["no_permissions"] = no_permissions
         new_study = Study.model_validate(StudyCreate(**cloned_setup))
 
         source_events_query = (

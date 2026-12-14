@@ -263,6 +263,10 @@ def test_endpoint_study_clone():
     for event in clone_events:
         assert event["study_id"] == clone["id"]
 
+    # An open study gives every user data rights: do not leave them open for later tests.
+    for study_id in (source.study.id, clone["id"]):
+        req(f"api/study/{study_id}", method="patch", b={"no_permissions": False})
+
 
 def test_endpoint_study_clone_does_not_copy_collected_data():
     """A clone starts empty: interviews/intakes of the source are not copied."""
@@ -324,8 +328,9 @@ def test_endpoint_study_clone_empty_name():
     )
 
 
-def test_endpoint_study_clone_needs_admin():
-    """Only instance admins may clone a study - same as creating one."""
+def test_cloning_needs_study_view_on_the_source_and_study_create():
+    """A source the caller can not see answers 404 like a missing study. Seeing it is not
+    enough: cloning creates a study and needs `study.create`."""
     source = create_test_study(study_name="TestCloneNoAdmin", with_events=1)
     test_user = create_test_user(
         user_name="user_test_endpoint_study_clone",
@@ -342,8 +347,22 @@ def test_endpoint_study_clone_needs_admin():
         method="post",
         b={"display_name": "TestCloneNoAdminTarget"},
         access_token=test_user_access_token,
+        expected_http_code=404,
+    )
+    req(
+        f"api/study/{source.study.id}/permissions/{test_user.id}",
+        method="put",
+        b={"is_study_admin": True},
+    )
+    refusal = req(
+        f"api/study/{source.study.id}/clone",
+        method="post",
+        b={"display_name": "TestCloneNoAdminTarget"},
+        access_token=test_user_access_token,
         expected_http_code=403,
     )
+    assert refusal["reason"] == "missing_capability"
+    assert refusal["missing_capability"] == "study.create"
 
 
 def test_endpoint_study_clone_deactivated_source():

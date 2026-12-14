@@ -372,7 +372,8 @@ def test_full_permission_workflow():
         tolerated_error_codes=[403],
     )
     print("res", res)
-    assert res == {"detail": "Not authorized to create new event"}
+    assert res["reason"] == "missing_capability"
+    assert res["missing_capability"] == "study.configure"
 
     # step 6: Give user study adminrights
     view_perm = StudyPermissonUpdate(is_study_admin=1)
@@ -433,28 +434,27 @@ def test_endpoint_study_permissions_me_as_admin_without_db_row():
     assert result["study_id"] == str(study_data.study.id)
 
 
-def test_endpoint_study_permissions_me_as_admin_with_explicit_db_row():
-    """Admin user who also has an explicit DB permission row should still get a valid response."""
+def test_admin_can_not_change_own_study_permissions_and_keeps_full_rights():
+    """Nobody changes their own rights, an admin neither. `/permissions/me` reports the
+    effective rights, so it shows the admin's full access."""
     study_data = create_test_study(
         study_name="TestAdminPermsMeWithDBRow", with_events=0
     )
-    # Fetch admin user info via /user/me
-    admin_info = req("/api/user/me", method="get")
-    admin_id = admin_info["id"]
+    admin_id = req("/api/user/me", method="get")["id"]
 
-    # Create an explicit (but restricted) DB permission for the admin
     from medlogserver.model.study_permission import StudyPermissonUpdate
 
     restricted_perm = StudyPermissonUpdate(
         is_study_viewer=True, is_study_interviewer=False, is_study_admin=False
     )
-    req(
+    refusal = req(
         f"/api/study/{study_data.study.id}/permissions/{admin_id}",
         method="put",
         b=dictyfy(restricted_perm),
+        expected_http_code=403,
     )
+    assert refusal["reason"] == "self_action"
 
-    # /permissions/me should return the DB row, not the synthetic all-true one
     result = req(
         f"/api/study/{study_data.study.id}/permissions/me",
         method="get",
@@ -463,10 +463,10 @@ def test_endpoint_study_permissions_me_as_admin_with_explicit_db_row():
         result,
         required_keys_and_val={
             "is_study_viewer": True,
-            "is_study_interviewer": False,
-            "is_study_admin": False,
+            "is_study_interviewer": True,
+            "is_study_admin": True,
         },
-        exception_dict_identifier="admin explicit permission",
+        exception_dict_identifier="admin effective permission",
     )
     assert result["user_id"] == admin_id
 
@@ -833,22 +833,21 @@ def test_no_permissions_study_is_open_to_users_without_permission_row():
     assert str(closed_study_data.study.id) not in listed_ids
 
     # Per-study endpoints resolve the study instead of answering 404
-    req(f"/api/study/{study_id}", method="get", access_token=test_user_token)
     events = req(
         f"/api/study/{study_id}/event", method="get", access_token=test_user_token
     )
     event_ids = [e["id"] for e in events["items"]]
     assert event_ids
 
-    # Interviewer role is granted (reordering is gated on the interviewer role)
+    # Interviewer role is granted
     req(
-        f"/api/study/{study_id}/event/order",
+        f"/api/study/{study_id}/event/{event_ids[0]}/interview",
         method="post",
-        b=event_ids,
+        b={"proband_external_id": "noperm-1", "proband_has_taken_meds": False},
         access_token=test_user_token,
     )
 
-    # Study admin role is not granted
+    # Study admin role is not granted: no study setup, no reordering of events
     req(
         f"/api/study/{study_id}/event",
         method="post",
@@ -856,6 +855,14 @@ def test_no_permissions_study_is_open_to_users_without_permission_row():
         access_token=test_user_token,
         expected_http_code=403,
     )
+    refusal = req(
+        f"/api/study/{study_id}/event/order",
+        method="post",
+        b=event_ids,
+        access_token=test_user_token,
+        expected_http_code=403,
+    )
+    assert refusal["missing_capability"] == "study.configure"
 
     # The client derives its UI from /permissions/me, which must report the effective roles
     result = req(
@@ -889,3 +896,7 @@ def test_no_permissions_study_is_open_to_users_without_permission_row():
     )
     assert result["is_study_admin"] is True
     assert result["is_study_interviewer"] is True
+
+    # An open study gives every user data.write somewhere: do not leave it open for the
+    # tests that follow.
+    req(f"/api/study/{study_id}", method="patch", b={"no_permissions": False})

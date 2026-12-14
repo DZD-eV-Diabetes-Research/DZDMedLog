@@ -30,15 +30,15 @@ from medlogserver.model.event import (
     EventReadPerProband,
     check_event_type_settings,
 )
+from medlogserver.access.capabilities import Capability
+from medlogserver.access.guards import RequireStudy, StudyGuard
+from medlogserver.access.loaders import load_event_in_study, load_study
 from medlogserver.db.interview import InterviewCRUD, Interview
 from medlogserver.db.event import EventCRUD
+from medlogserver.db.study import StudyCRUD
 
 
 from medlogserver.config import Config
-from medlogserver.api.study_access import (
-    user_has_study_access,
-    UserStudyAccess,
-)
 from medlogserver.api.base import HTTPErrorResponeRepresentation
 from medlogserver.api.paginator import (
     PaginatedResponse,
@@ -102,17 +102,17 @@ EventQueryParams: Type[QueryParamsInterface] = create_query_params_class(
     description=f"List all events of a study.",
 )
 async def list_events(
-    study_access: UserStudyAccess = Security(user_has_study_access),
+    guard: StudyGuard = Security(RequireStudy(Capability.STUDY_VIEW)),
     event_crud: EventCRUD = Depends(EventCRUD.get_crud),
     pagination: QueryParamsInterface = Depends(EventQueryParams),
 ) -> PaginatedResponse[EventRead]:
     result_items = await event_crud.list(
-        filter_study_id=study_access.study.id,
+        filter_study_id=guard.study_id,
         pagination=pagination,
     )
     return PaginatedResponse(
         total_count=await event_crud.count(
-            filter_study_id=study_access.study.id,
+            filter_study_id=guard.study_id,
         ),
         offset=pagination.offset,
         count=len(result_items),
@@ -134,26 +134,20 @@ async def list_events(
 )
 async def create_event(
     event: EventCreateAPI,
-    study_access: UserStudyAccess = Security(user_has_study_access),
+    guard: StudyGuard = Security(RequireStudy(Capability.STUDY_CONFIGURE, active=True)),
     event_crud: EventCRUD = Depends(EventCRUD.get_crud),
 ) -> EventRead:
-    study_access.assert_study_is_not_deactivated("its events")
-    if not study_access.user_is_study_admin():
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not authorized to create new event",
-        )
     _assert_valid_event_type_settings(event.event_type_mode, event.event_type)
     if event.order_position is None:
         event.order_position = 0
-        all_events = await event_crud.list(filter_study_id=study_access.study.id)
+        all_events = await event_crud.list(filter_study_id=guard.study_id)
         if all_events:
             highest_existing_order_position = max(
                 [e.order_position for e in all_events]
             )
             event.order_position = highest_existing_order_position + 10
 
-    event_create = EventCreate(**event.model_dump(), study_id=study_access.study.id)
+    event_create = EventCreate(**event.model_dump(), study_id=guard.study_id)
     return await event_crud.create(
         event_create,
         raise_custom_exception_if_exists=_event_name_conflict_exception(event.name),
@@ -179,35 +173,18 @@ async def create_event(
 async def update_event(
     event_id: uuid.UUID,
     event: EventUpdate,
-    study_access: UserStudyAccess = Security(user_has_study_access),
+    guard: StudyGuard = Security(RequireStudy(Capability.STUDY_CONFIGURE, active=True)),
     event_crud: EventCRUD = Depends(EventCRUD.get_crud),
 ) -> EventRead:
-    study_access.assert_study_is_not_deactivated("its events")
-    if not study_access.user_is_study_interviewer():
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not authorized to update event",
-        )
+    existing_event = await load_event_in_study(event_crud, guard.study_id, event_id)
     event_not_found_exception = HTTPException(
         status_code=status.HTTP_404_NOT_FOUND,
         detail=f"No event with id '{event_id}'",
     )
-    existing_event = await event_crud.get(
-        event_id, raise_exception_if_none=event_not_found_exception
-    )
-    # The study access check only covers the study in the path, so make sure the event
-    # actually belongs to it.
-    if existing_event.study_id != study_access.study.id:
-        raise event_not_found_exception
 
     # The event type settings are only checked when they are changed, so an event whose
     # type was removed from the server config can still be renamed or reordered.
     if {"event_type_mode", "event_type"} & event.model_fields_set:
-        if not study_access.user_is_study_admin():
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Not authorized to change the event type settings of an event",
-            )
         _assert_valid_event_type_settings(
             (
                 event.event_type_mode
@@ -226,7 +203,7 @@ async def update_event(
     # constraint violation to the same 409 in case of a race.
     if "name" in event.model_fields_set and event.name is not None:
         event_with_same_name = await event_crud.get_by_name(
-            study_id=study_access.study.id, event_name=event.name
+            study_id=guard.study_id, event_name=event.name
         )
         if event_with_same_name is not None and event_with_same_name.id != event_id:
             raise _event_name_conflict_exception(event.name)
@@ -252,7 +229,7 @@ async def update_event(
         },
         status.HTTP_403_FORBIDDEN: {
             "model": HTTPErrorResponeRepresentation,
-            "description": "Caller is not a study admin or global admin.",
+            "description": "Caller lacks `study.configure`, or the study is deactivated.",
         },
         status.HTTP_404_NOT_FOUND: {
             "model": HTTPErrorResponeRepresentation,
@@ -270,7 +247,7 @@ async def update_event(
 )
 async def delete_event(
     event_id: Annotated[uuid.UUID, Path(description="ID of the event to delete.")],
-    study_access: UserStudyAccess = Security(user_has_study_access),
+    guard: StudyGuard = Security(RequireStudy(Capability.STUDY_CONFIGURE, active=True)),
     event_crud: EventCRUD = Depends(EventCRUD.get_crud),
     interview_crud: InterviewCRUD = Depends(InterviewCRUD.get_crud),
 ):
@@ -281,21 +258,9 @@ async def delete_event(
     their IDs — delete them first via
     `DELETE /study/{study_id}/event/{event_id}/interview/{interview_id}`.
 
-    Requires **study admin** or global **medlog-admin** role.
+    Requires `study.configure` on an active study.
     """
-    study_access.assert_study_is_not_deactivated("its events")
-    if not study_access.user_is_study_admin():
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not authorized to delete event",
-        )
-    await event_crud.get(
-        event_id,
-        raise_exception_if_none=HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"No event with id '{event_id}'",
-        ),
-    )
+    await load_event_in_study(event_crud, guard.study_id, event_id)
     interviews = await interview_crud.list(filter_event_id=event_id)
     if interviews:
         raise HTTPException(
@@ -320,18 +285,9 @@ async def reorder_events(
     reverse: bool = Query(
         False, description="Reorder events in the reversed order as given"
     ),
-    study_access: UserStudyAccess = Security(user_has_study_access),
+    guard: StudyGuard = Security(RequireStudy(Capability.STUDY_CONFIGURE, active=True)),
     event_crud: EventCRUD = Depends(EventCRUD.get_crud),
 ) -> List[Event]:
-    study_access.assert_study_is_not_deactivated("the order of its events")
-    # `user_is_study_interviewer` is a method: without the parentheses the bound method
-    # object is always truthy, `not ...` always False, and the check never fired - every
-    # user with plain read access to the study could rewrite the event order.
-    if not study_access.user_is_study_interviewer():
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not authorized to reorder events",
-        )
     event_ids = []
     for event_or_id in events:
         if isinstance(event_or_id, (EventRead, Event)):
@@ -340,6 +296,10 @@ async def reorder_events(
             event_ids.append(uuid.UUID(event_or_id))
         elif isinstance(event_or_id, uuid.UUID):
             event_ids.append(event_or_id)
+    # Every id must belong to this study, else nothing is reordered: the right on this
+    # study must not reach the events (or the deactivation) of another one.
+    for event_id in event_ids:
+        await load_event_in_study(event_crud, guard.study_id, event_id)
     if reverse:
         event_ids = list(reversed(event_ids))
     return await event_crud.reorder_events(event_ids)
@@ -356,21 +316,23 @@ async def list_events_per_proband(
         default=False,
         description="If set to `true`, only events with at least one existing interview for the given `proband_id` will be listed.",
     ),
-    study_access: UserStudyAccess = Security(user_has_study_access),
+    # data.read: the answer shows whether and how often the proband was interviewed.
+    guard: StudyGuard = Security(RequireStudy(Capability.DATA_READ)),
     event_crud: EventCRUD = Depends(EventCRUD.get_crud),
-    interview_crud: InterviewCRUD = Depends(EventCRUD.get_crud),
+    study_crud: StudyCRUD = Depends(StudyCRUD.get_crud),
     pagination: QueryParamsInterface = Depends(EventQueryParams),
 ) -> PaginatedResponse[EventReadPerProband]:
+    study = await load_study(study_crud, guard.study_id)
     result_items = await event_crud.list_by_proband(
         proband_id=proband_id,
         exlude_empty_events=exlude_empty_events,
-        filter_study_id=study_access.study.id,
-        proband_external_id_normalization=study_access.study.proband_external_id_normalization,
+        filter_study_id=guard.study_id,
+        proband_external_id_normalization=study.proband_external_id_normalization,
         pagination=pagination,
     )
     return PaginatedResponse(
         total_count=await event_crud.count(
-            filter_study_id=study_access.study.id,
+            filter_study_id=guard.study_id,
         ),
         offset=pagination.offset,
         count=len(result_items),

@@ -1,0 +1,116 @@
+# The access rule of every route under /api: the permanent target table.
+#
+# Checked by tests_access_route_registry.py. The test fails if
+# * a route under /api is not listed,
+# * a listed route declares a rule that differs from its target (kind, capabilities, active),
+# * a `pending` route declares a rule already (drop the prefix), or a route without prefix
+#   declares none,
+# * a listed route does not exist (a `planned` route must not exist yet),
+# * a capability is used by no target rule.
+# Changing a target here is a decision about who may do what: review it like code.
+#
+# Format:  [pending|planned] METHOD PATH -> KIND [CAPABILITY,...] [active] [removed]
+# KIND is public, login_only, RequireStudy, RequireGlobal, RequireAnyStudy or in_handler.
+# pending: the route exists but is not switched to the capability guards yet.
+# planned: the route does not exist yet.
+# removed: an old route with an interim rule; the access API replaces it.
+
+pending GET /api/health                                                                 -> public
+pending GET /api/health/report                                                          -> login_only
+pending GET /api/config/version                                                         -> public
+pending GET /api/config/branding                                                        -> public
+pending GET /api/config/drugdata                                                        -> public
+pending GET /api/config/api-token                                                       -> public
+pending GET /api/config/event-types                                                     -> login_only
+pending GET /api/config/announcements                                                   -> public
+pending GET /api/auth/list                                                              -> public
+pending POST /api/auth/basic/register                                                   -> public
+pending POST /api/auth/basic/login/session                                              -> public
+pending POST /api/auth/basic/login/token                                                -> public
+pending GET /api/auth/oidc/login/{provider_slug}/session                                -> public
+pending GET /api/auth/oidc/login/{provider_slug}/token                                  -> public
+pending GET /api/auth/oidc/callback/{provider_slug}                                     -> public
+pending POST /api/auth/logout                                                           -> public
+pending GET /api/user/me                                                                -> login_only
+pending PATCH /api/user/me                                                              -> login_only
+pending PUT /api/user/me/password                                                       -> login_only
+pending GET /api/user/me/api-token                                                      -> login_only
+pending POST /api/user/me/api-token                                                     -> login_only
+pending DELETE /api/user/me/api-token/{api_token_id}                                    -> login_only
+pending POST /api/user                                                                  -> RequireGlobal user.manage
+pending GET /api/user                                                                   -> RequireGlobal user.read
+pending GET /api/user/{user_id}                                                         -> RequireGlobal user.read
+pending PATCH /api/user/{user_id}                                                       -> in_handler user.manage,access.grant_global
+pending PUT /api/user/{user_id}/password                                                -> in_handler user.manage,access.grant_global
+pending GET /api/role                                                                   -> login_only removed
+pending GET /api/user/{user_id}/api-token                                               -> RequireGlobal user.read
+pending DELETE /api/user/{user_id}/api-token/{api_token_id}                             -> in_handler user.manage,access.grant_global
+GET /api/study                                                                          -> in_handler study.view
+POST /api/study                                                                         -> in_handler study.create,access.grant_global
+POST /api/study/{study_id}/clone                                                        -> in_handler study.create,study.view,access.grant_global
+PATCH /api/study/{study_id}                                                             -> in_handler study.configure,study.open_access
+POST /api/study/{study_id}/proband-external-id/validate                                 -> RequireStudy study.view
+POST /api/proband-external-id/validate-pattern                                          -> RequireAnyStudy study.configure
+DELETE /api/study/{study_id}                                                            -> RequireGlobal system.manage
+GET /api/study/permissions/available                                                    -> login_only removed
+GET /api/study/{study_id}/permissions                                                   -> RequireStudy access.manage removed
+GET /api/study/{study_id}/permissions/me                                                -> RequireStudy study.view removed
+GET /api/study/{study_id}/permissions/{user_id}                                         -> RequireStudy access.manage removed
+PUT /api/study/{study_id}/permissions/{user_id}                                         -> RequireStudy access.manage removed
+DELETE /api/study/{study_id}/permissions/{user_id}                                      -> RequireStudy access.manage removed
+GET /api/study/{study_id}/event                                                         -> RequireStudy study.view
+POST /api/study/{study_id}/event                                                        -> RequireStudy study.configure active
+PATCH /api/study/{study_id}/event/{event_id}                                            -> RequireStudy study.configure active
+DELETE /api/study/{study_id}/event/{event_id}                                           -> RequireStudy study.configure active
+POST /api/study/{study_id}/event/order                                                  -> RequireStudy study.configure active
+GET /api/study/{study_id}/proband/{proband_id}/event                                    -> RequireStudy data.read
+pending GET /api/study/{study_id}/interview                                             -> RequireStudy data.read
+pending GET /api/study/{study_id}/event/{event_id}/interview                            -> RequireStudy data.read
+pending GET /api/study/{study_id}/event/{event_id}/interview/{interview_id}             -> RequireStudy data.read
+pending GET /api/study/{study_id}/proband/{proband_id}/interview                        -> RequireStudy data.read
+pending GET /api/study/{study_id}/proband/{proband_id}/interview/last                   -> RequireStudy data.read
+pending GET /api/study/{study_id}/proband/{proband_id}/interview/current                -> RequireStudy data.read
+pending POST /api/study/{study_id}/event/{event_id}/interview                           -> RequireStudy data.write
+pending PATCH /api/study/{study_id}/event/{event_id}/interview/{interview_id}           -> RequireStudy data.write
+pending DELETE /api/study/{study_id}/event/{event_id}/interview/{interview_id}          -> in_handler data.write,data.manage
+pending GET /api/study/{study_id}/interview/{interview_id}/intake/{intake_id}           -> RequireStudy data.read
+pending POST /api/study/{study_id}/interview/{interview_id}/intake                      -> RequireStudy data.write
+pending PATCH /api/study/{study_id}/interview/{interview_id}/intake/{intake_id}         -> RequireStudy data.write
+pending DELETE /api/study/{study_id}/interview/{interview_id}/intake/{intake_id}        -> in_handler data.write,data.manage
+pending GET /api/study/{study_id}/proband/{proband_id}/intake                           -> RequireStudy data.read
+pending GET /api/study/{study_id}/proband/{proband_id}/intake/details                   -> RequireStudy data.read
+pending GET /api/study/{study_id}/proband/{proband_id}/interview/last/intake            -> RequireStudy data.read
+pending GET /api/study/{study_id}/proband/{proband_id}/interview/last/intake/details    -> RequireStudy data.read
+pending GET /api/study/{study_id}/proband/{proband_id}/interview/current/intake         -> RequireStudy data.read
+pending GET /api/study/{study_id}/proband/{proband_id}/interview/current/intake/details -> RequireStudy data.read
+pending GET /api/study/{study_id}/interview/{interview_id}/intake                       -> RequireStudy data.read
+pending GET /api/drug/search                                                            -> login_only
+pending GET /api/drug/id/{drug_id}                                                      -> login_only
+pending GET /api/drug/field_def                                                         -> login_only
+pending GET /api/drug/field_def/{field_name}                                            -> login_only
+pending GET /api/drug/field_def/{field_name}/refs                                       -> login_only
+pending GET /api/drug/field_def/{field_name}/refs/{ref_val}                             -> login_only
+pending GET /api/drug/code_def                                                          -> login_only
+pending GET /api/drug/code_def/{code_id}                                                -> login_only
+pending POST /api/drug/custom                                                           -> RequireAnyStudy data.write
+pending GET /api/drug/db/update                                                         -> login_only
+pending PUT /api/drug/db/update                                                         -> RequireGlobal system.manage
+pending GET /api/study/{study_id}/export                                                -> RequireStudy export.run
+pending POST /api/study/{study_id}/export                                               -> RequireStudy export.run
+pending GET /api/study/{study_id}/export/{export_job_id}                                -> RequireStudy export.run
+pending GET /api/study/{study_id}/export/{export_job_id}/download                       -> RequireStudy export.run
+pending GET /api/export/schema/{export_format}                                          -> login_only
+pending GET /api/debug/worker/job                                                       -> RequireGlobal system.manage
+
+# Routes of the access API that do not exist yet. They are listed so that every
+# capability has a planned use.
+planned GET /api/access/catalog                                                         -> login_only
+planned GET /api/user/me/access                                                         -> login_only
+planned GET /api/study/{study_id}/access/me                                             -> RequireStudy study.view
+planned GET /api/study/{study_id}/access                                                -> RequireStudy access.manage
+planned GET /api/access/grants                                                          -> in_handler user.read,access.manage
+planned POST /api/access/grants                                                         -> in_handler access.manage,access.grant_global
+planned DELETE /api/access/grants/{grant_id}                                            -> in_handler access.manage,access.grant_global
+planned GET /api/user/directory                                                         -> in_handler user.read,access.manage
+planned GET /api/access/audit                                                           -> in_handler audit.read,access.manage
+planned PUT /api/user/{user_id}/deactivated                                             -> in_handler user.manage,access.grant_global

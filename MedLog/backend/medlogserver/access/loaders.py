@@ -10,14 +10,25 @@ from typing import Optional
 import uuid
 
 from medlogserver.access.errors import object_not_found
+from medlogserver.access.errors import study_not_found
 from medlogserver.db.event import EventCRUD
 from medlogserver.db.intake import IntakeCRUD
 from medlogserver.db.interview import InterviewCRUD
+from medlogserver.db.study import StudyCRUD
 from medlogserver.db.worker_job import WorkerJobCRUD
 from medlogserver.model.event import Event
 from medlogserver.model.intake import Intake
 from medlogserver.model.interview import Interview
+from medlogserver.model.study import Study
 from medlogserver.model.worker_job import WorkerJob
+
+
+async def load_study(study_crud: StudyCRUD, study_id: uuid.UUID) -> Study:
+    """The study of the path, deactivated or not. The guard has already decided that the
+    caller may see it; a study deleted in the meantime answers 404."""
+    return await study_crud.get(
+        study_id, show_deactivated=True, raise_exception_if_none=study_not_found(study_id)
+    )
 
 
 async def load_event_in_study(

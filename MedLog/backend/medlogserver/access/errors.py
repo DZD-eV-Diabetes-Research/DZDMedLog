@@ -116,6 +116,23 @@ def study_deactivated(study_name: Optional[str]) -> AccessDenied:
     )
 
 
+def capability_only_on_deactivated_studies(capability: Capability) -> AccessDenied:
+    """The caller holds the capability, but only on deactivated studies."""
+    return AccessDenied(
+        detail=(
+            f"Alle Studien, in denen Sie das Recht „{CAPABILITIES[capability].label}“ haben, "
+            "sind deaktiviert. Das ist erst nach einer Reaktivierung wieder möglich."
+        ),
+        reason=DenialReason.STUDY_DEACTIVATED,
+        study_deactivated=True,
+    )
+
+
+def self_action(detail: str) -> AccessDenied:
+    """Rules that forbid acting on oneself, e.g. granting rights to oneself."""
+    return AccessDenied(detail=detail, reason=DenialReason.SELF_ACTION)
+
+
 def study_not_found(study_id: uuid.UUID) -> HTTPException:
     # Deliberately the same answer for "does not exist" and "not visible to you".
     return HTTPException(

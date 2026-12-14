@@ -1,0 +1,157 @@
+"""Helpers for the live access tests of the routes: actors, grants, requests, refusals.
+
+Roles without an equivalent in the old permission storage (exporter, study coordinator,
+all-studies grants) can only be given by writing an `access_grant` row. The live server
+reads the same database and loads grants per request, so a row is effective at once.
+
+Every request names its actor explicitly. `utils.req` falls back to the admin token when no
+token is passed, which would turn a forgotten argument into a silently passing negative test.
+"""
+
+import asyncio
+import datetime
+import os
+import uuid
+from dataclasses import dataclass
+from typing import Any, Dict, Optional
+
+import requests
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
+from sqlmodel.ext.asyncio.session import AsyncSession
+
+from medlogserver.access.errors import role_labels_providing
+from utils import (
+    authorize_for_access_token,
+    create_test_user,
+    get_access_token,
+    get_medlogserver_base_url,
+    medlogserver_config,
+    req,
+)
+
+PASSWORD = "access-test-pw-4711"
+
+
+@dataclass(frozen=True)
+class Actor:
+    label: str
+    user_id: Optional[uuid.UUID]
+    token: Optional[str]
+
+
+ANONYMOUS = Actor(label="anonymous", user_id=None, token=None)
+
+
+def unique_name(label: str) -> str:
+    """Names stay unique on a kept SQLite database across runs."""
+    return f"{label}-{uuid.uuid4().hex[:8]}"
+
+
+def admin_actor() -> Actor:
+    return Actor(label="admin", user_id=None, token=get_access_token())
+
+
+def create_actor(label: str) -> Actor:
+    user_name = unique_name(f"access-{label}")
+    user = create_test_user(user_name=user_name, password=PASSWORD, email=f"{user_name}@test.de")
+    token = authorize_for_access_token(username=user_name, pw=PASSWORD)
+    return Actor(label=label, user_id=user.id, token=token)
+
+
+async def _insert_grant(values: Dict[str, Any]) -> None:
+    from medlogserver.model.access_grant import AccessGrant
+
+    engine = create_async_engine(os.environ["SQL_DATABASE_URL"], poolclass=NullPool)
+    try:
+        async with AsyncSession(engine) as session:
+            session.add(AccessGrant(**values))
+            await session.commit()
+    finally:
+        await engine.dispose()
+
+
+def grant_role_directly(
+    actor: Actor,
+    role: str,
+    scope: str = "study",
+    study_id: Optional[uuid.UUID] = None,
+    expires_at: Optional[datetime.datetime] = None,
+) -> None:
+    asyncio.run(
+        _insert_grant(
+            dict(
+                user_id=actor.user_id,
+                role=role,
+                scope=scope,
+                study_id=study_id,
+                source="manual",
+                expires_at=expires_at,
+            )
+        )
+    )
+
+
+def give_old_study_flags(actor: Actor, study_id: uuid.UUID, **flags: bool) -> None:
+    """Study rights through the old permission route (as admin)."""
+    req(f"api/study/{study_id}/permissions/{actor.user_id}", method="put", b=flags)
+
+
+def give_old_user_manager_role(actor: Actor) -> None:
+    req(
+        f"api/user/{actor.user_id}",
+        method="patch",
+        b={"roles": [medlogserver_config.USERMANAGER_ROLE_NAME]},
+    )
+
+
+def call(
+    actor: Actor,
+    method: str,
+    path: str,
+    body: Any = None,
+    query: Optional[Dict[str, Any]] = None,
+) -> requests.Response:
+    headers = {"Authorization": f"Bearer {actor.token}"} if actor.token else {}
+    return requests.request(
+        method,
+        f"{get_medlogserver_base_url()}/{path.lstrip('/')}",
+        json=body,
+        params=query,
+        headers=headers,
+        timeout=30,
+    )
+
+
+def assert_status(response: requests.Response, status: int, context: str = "") -> Any:
+    assert response.status_code == status, (
+        f"{context}: expected {status}, got {response.status_code}: {response.text[:500]}"
+    )
+    if response.headers.get("content-type", "").startswith("application/json"):
+        return response.json()
+    return response.content
+
+
+def assert_refused(
+    response: requests.Response,
+    reason: str,
+    missing_capability: Optional[str] = None,
+    study_name: Optional[str] = None,
+    status: int = 403,
+    context: str = "",
+) -> Dict[str, Any]:
+    """A refusal with a reason the client can explain (403 by default)."""
+    body = assert_status(response, status, context)
+    assert body["reason"] == reason, f"{context}: {body}"
+    assert body["detail"], f"{context}: refusal without detail"
+    if missing_capability is not None:
+        assert body["missing_capability"] == missing_capability, f"{context}: {body}"
+        assert body["roles_providing_it"] == role_labels_providing(missing_capability), body
+    if study_name is not None:
+        assert study_name in body["detail"], f"{context}: {body['detail']}"
+    return body
+
+
+def assert_not_found(response: requests.Response, context: str = "") -> None:
+    """The answer for a missing object and for one the caller may not see."""
+    assert_status(response, 404, context)

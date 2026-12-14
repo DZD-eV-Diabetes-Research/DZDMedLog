@@ -114,8 +114,11 @@ def check_global_capability(context: AccessContext, capability: Capability) -> N
 
 
 def check_any_study_capability(context: AccessContext, capability: Capability) -> None:
-    if not context.access.has_any_study(capability):
-        raise errors.missing_capability(capability)
+    if context.access.has_any_study(capability):
+        return
+    if context.access.has_any_study_only_suppressed(capability):
+        raise errors.capability_only_on_deactivated_studies(capability)
+    raise errors.missing_capability(capability)
 
 
 class RequireStudy(AccessRule):

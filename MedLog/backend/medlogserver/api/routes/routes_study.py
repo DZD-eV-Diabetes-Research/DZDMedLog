@@ -25,18 +25,16 @@ from medlogserver.api.paginator import (
     create_query_params_class,
     QueryParamsInterface,
 )
-from medlogserver.db.user import (
-    User,
+from medlogserver.access.capabilities import Capability
+from medlogserver.access.guards import (
+    InHandlerCheck,
+    RequireAnyStudy,
+    RequireGlobal,
+    RequireStudy,
+    StudyGuard,
+    in_handler,
 )
-from medlogserver.api.auth.security import (
-    user_is_admin,
-    user_is_usermanager,
-    get_current_user,
-)
-from medlogserver.api.routes.routes_auth import (
-    NEEDS_ADMIN_API_INFO,
-    NEEDS_USERMAN_API_INFO,
-)
+from medlogserver.access.loaders import load_study
 
 from medlogserver.model.study import (
     Study,
@@ -49,14 +47,6 @@ from medlogserver.model.study import (
 )
 from medlogserver.db.study import StudyCRUD
 from medlogserver.db.interview import InterviewCRUD
-from medlogserver.model.study_permission import StudyPermisson
-from medlogserver.db.study_permission import StudyPermissonCRUD
-from medlogserver.api.study_access import (
-    user_has_studies_access_map,
-    UserStudyAccessCollection,
-    UserStudyAccess,
-    user_has_study_access,
-)
 from medlogserver.api.base import HTTPErrorResponeRepresentation
 from medlogserver.model._base_model import MedLogBaseModel
 from medlogserver.utils import handle_integrity_error
@@ -70,8 +60,6 @@ from medlogserver.api.proband_id import (
     MAX_PROBAND_ID_LENGTH,
     MAX_PROBAND_ID_PATTERN_LENGTH,
 )
-from medlogserver.api.study_access import user_is_study_admin_somewhere
-
 from medlogserver.config import Config
 
 config = Config()
@@ -93,30 +81,21 @@ StudyQueryParams: Type[QueryParamsInterface] = create_query_params_class(Study)
 )
 async def list_studies(
     show_deactived: bool = Query(False),
-    current_user: User = Security(get_current_user),
-    study_permissions_helper: UserStudyAccessCollection = Security(
-        user_has_studies_access_map
-    ),
+    check: InHandlerCheck = Security(in_handler([Capability.STUDY_VIEW])),
     study_crud: StudyCRUD = Depends(StudyCRUD.get_crud),
     pagination: QueryParamsInterface = Depends(StudyQueryParams),
 ) -> PaginatedResponse[StudyApiRead]:
-
-    # ToDo: This is a pretty cost intensive endpoint/query. Would be a good candiate for some kind of cache. UPDATE: now all logic is in Security(user_has_study_access_map) fix/cache that
 
     # Thought (Tim): the pagination is everything but scalable in this Endpoint, because we fetch all studies, check them for permissions and paginate that result.
     # better would be a pagination on database level.
     # But we can assume that there will never be an MedLog instance that will host more than a couple of studies.
     # so everything is fine...
     all_studies = await study_crud.list(show_deactivated=show_deactived)
-    allowed_studies: List[Study] = []
-    # `is_admin`/`is_usermanager` are methods, they must be called. Without the
-    # parentheses the bound method object is always truthy and every user sees every study.
-    if current_user.is_admin() or current_user.is_usermanager():
-        allowed_studies = all_studies
-    else:
-        for study in all_studies:
-            if study_permissions_helper.user_has_access_to(study_id=study.id):
-                allowed_studies.append(study)
+    # A filter, not a gate: a caller without any visible study gets an empty list.
+    check.mark_checked()
+    allowed_studies: List[Study] = [
+        study for study in all_studies if check.has_study(Capability.STUDY_VIEW, study.id)
+    ]
     allowed_studies = pagination.order(allowed_studies)
     # `limit` is a page size, not an end index. A falsy limit means "no limit", matching
     # `QueryParamsInterface.append_to_query()`.
@@ -137,13 +116,22 @@ async def list_studies(
 @fast_api_study_router.post(
     "/study",
     response_model=StudyApiRead,
-    description=f"Create a new study. {NEEDS_ADMIN_API_INFO}",
+    description=(
+        "Create a new study. Needs the capability `study.create`. Creating a study whose "
+        "`no_permissions` differs from the configured default needs `access.grant_global`."
+    ),
 )
 async def create_study(
     study: StudyCreateAPI,
-    current_user_is_admin: User = Security(user_is_admin),
+    check: InHandlerCheck = Security(
+        in_handler([Capability.STUDY_CREATE, Capability.ACCESS_GRANT_GLOBAL])
+    ),
     study_crud: StudyCRUD = Depends(StudyCRUD.get_crud),
 ) -> StudyApiRead:
+    check.require_global(Capability.STUDY_CREATE)
+    if study.no_permissions != config.APP_STUDY_PERMISSION_SYSTEM_DISABLED_BY_DEFAULT:
+        # An open study gives every user data access: as far reaching as a global grant.
+        check.require_global(Capability.ACCESS_GRANT_GLOBAL)
     # Reject a broken proband-ID regex up front so it can never be stored and later
     # break interview creation.
     assert_valid_proband_id_pattern(study.proband_external_id_pattern)
@@ -169,20 +157,21 @@ async def create_study(
         "(one new event per source event, keeping name, 'order_position', 'external_id', "
         "'event_type_mode' and 'event_type'). "
         "Only the new name is supplied by the caller. "
-        "**Not** copied: interviews, intakes and study permissions - the clone starts "
-        "empty and, like a freshly created study, is only accessible to instance admins "
-        "until permissions are granted. The clone is always active, even when the source "
-        "study is deactivated. "
-        f"{NEEDS_ADMIN_API_INFO}"
+        "**Not** copied: interviews, intakes and access grants - the clone starts empty and "
+        "is only accessible to holders of instance or all-studies grants until access is "
+        "granted. The clone is always active, even when the source study is deactivated. "
+        "Needs `study.view` on the source study and `study.create`. Without "
+        "`access.grant_global` the clone gets the configured default for `no_permissions` "
+        "instead of the source's value."
     ),
     responses={
         status.HTTP_403_FORBIDDEN: {
             "model": HTTPErrorResponeRepresentation,
-            "description": "Caller is not a global medlog-admin.",
+            "description": "Caller lacks `study.create`.",
         },
         status.HTTP_404_NOT_FOUND: {
             "model": HTTPErrorResponeRepresentation,
-            "description": "No study with the given `study_id` exists.",
+            "description": "No study with the given `study_id` exists, or the caller can not see it.",
         },
         status.HTTP_409_CONFLICT: {
             "model": HTTPErrorResponeRepresentation,
@@ -204,19 +193,22 @@ async def clone_study(
     clone_request: Annotated[
         StudyCloneAPI, Body(description="Name of the new study.")
     ],
-    current_user_is_admin: User = Security(user_is_admin),
+    check: InHandlerCheck = Security(
+        in_handler(
+            [Capability.STUDY_VIEW, Capability.STUDY_CREATE, Capability.ACCESS_GRANT_GLOBAL]
+        )
+    ),
     study_crud: StudyCRUD = Depends(StudyCRUD.get_crud),
 ) -> StudyApiRead:
+    # study.view first: a source the caller can not see answers 404, not 403.
+    check.require_study(Capability.STUDY_VIEW, study_id)
+    check.require_global(Capability.STUDY_CREATE)
     # Deactivated studies stay clonable on purpose: an archived study is a perfectly
     # good template for the next one.
-    source_study = await study_crud.get(
-        study_id=study_id,
-        show_deactivated=True,
-        raise_exception_if_none=HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"No study with id '{study_id}'",
-        ),
-    )
+    source_study = await load_study(study_crud, study_id)
+    no_permissions_of_clone = None
+    if not check.has_global(Capability.ACCESS_GRANT_GLOBAL):
+        no_permissions_of_clone = config.APP_STUDY_PERMISSION_SYSTEM_DISABLED_BY_DEFAULT
 
     # A pattern that passed validation when the source study was saved can be rejected by
     # today's rules (e.g. the backtracking screening added later). Refuse to carry such a
@@ -250,6 +242,7 @@ async def clone_study(
         source_study=source_study,
         new_display_name=clone_request.display_name,
         raise_custom_exception_if_exists=name_conflict_exception,
+        no_permissions=no_permissions_of_clone,
     )
     return StudyApiRead.from_study(cloned_study)
 
@@ -257,7 +250,11 @@ async def clone_study(
 @fast_api_study_router.patch(
     "/study/{study_id}",
     response_model=StudyApiRead,
-    description=f"Update existing study",
+    description=(
+        "Update existing study. Needs `study.configure`, also on a deactivated study (that "
+        "is how it is reactivated). Changing `no_permissions` additionally needs "
+        "`study.open_access`."
+    ),
 )
 async def update_study(
     study_id: Annotated[uuid.UUID, Path()],
@@ -276,16 +273,20 @@ async def update_study(
         ),
     ] = False,
     study_crud: StudyCRUD = Depends(StudyCRUD.get_crud),
-    study_permission_crud: StudyPermissonCRUD = Depends(StudyPermissonCRUD.get_crud),
     interview_crud: InterviewCRUD = Depends(InterviewCRUD.get_crud),
-    study_access: UserStudyAccess = Security(user_has_study_access),
-    current_user: User = Security(get_current_user),
+    check: InHandlerCheck = Security(
+        in_handler([Capability.STUDY_CONFIGURE, Capability.STUDY_OPEN_ACCESS])
+    ),
 ) -> StudyApiRead:
-    if not study_access.user_is_study_admin():
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"You are not allowed to update this study",
-        )
+    check.require_study(Capability.STUDY_CONFIGURE, study_id)
+    stored_study = await load_study(study_crud, study_id)
+    if (
+        "no_permissions" in study.model_fields_set
+        and study.no_permissions != stored_study.no_permissions
+    ):
+        # Compared with the stored value: a full object PATCH that resends the current
+        # value must not need the right to open the study.
+        check.require_study(Capability.STUDY_OPEN_ACCESS, study_id)
     assert_valid_proband_id_pattern(study.proband_external_id_pattern)
 
     # Guard (issue #318, item 5): changing the normalization rule on a study that already
@@ -295,7 +296,7 @@ async def update_study(
     if (
         "proband_external_id_normalization" in study.model_fields_set
         and study.proband_external_id_normalization
-        != study_access.study.proband_external_id_normalization
+        != stored_study.proband_external_id_normalization
         and not confirm_normalization_change
     ):
         existing_interviews = await interview_crud.list(filter_study_id=study_id)
@@ -310,7 +311,7 @@ async def update_study(
                         "'confirm_normalization_change=true' to proceed."
                     ),
                     "affected_interview_count": len(existing_interviews),
-                    "current_normalization": study_access.study.proband_external_id_normalization.value,
+                    "current_normalization": stored_study.proband_external_id_normalization.value,
                     "requested_normalization": study.proband_external_id_normalization.value,
                 },
             )
@@ -337,9 +338,10 @@ async def validate_proband_external_id(
     proband_external_id: Annotated[
         str, Body(embed=True, max_length=MAX_PROBAND_ID_LENGTH)
     ],
-    study_access: UserStudyAccess = Security(user_has_study_access),
+    guard: StudyGuard = Security(RequireStudy(Capability.STUDY_VIEW)),
+    study_crud: StudyCRUD = Depends(StudyCRUD.get_crud),
 ) -> ProbandIdValidationResult:
-    study = study_access.study
+    study = await load_study(study_crud, guard.study_id)
     result = core_check_proband_id(
         study.proband_external_id_pattern,
         study.proband_external_id_normalization,
@@ -393,19 +395,19 @@ class ProbandIdPatternTestRequest(MedLogBaseModel):
         "'pattern_compiles' (false when the entered regex does not compile) and "
         "'pattern_safe' (false when the regex compiles but is rejected as prone to "
         "catastrophic backtracking). "
-        f"Restricted to study administrators (or instance admins)."
+        "Needs `study.configure` on at least one study."
     ),
+    dependencies=[Security(RequireAnyStudy(Capability.STUDY_CONFIGURE))],
 )
 async def validate_proband_external_id_pattern(
     body: Annotated[ProbandIdPatternTestRequest, Body()],
-    current_user: User = Security(user_is_study_admin_somewhere),
 ) -> ProbandIdPatternTestResult:
     # Stateless by design: no study is loaded and nothing is persisted. The pattern here is
     # *caller-supplied* (unlike the interview / saved-study paths where it is admin-authored
     # and screened at save time), so this is the sharpest ReDoS surface. Two controls apply:
-    #   1. Authorization is restricted to study administrators (item 6 / least privilege) —
-    #      the intended audience — instead of any authenticated user, shrinking the attacker
-    #      set for the one path where the caller brings their own regex.
+    #   1. Authorization is restricted to whoever configures studies (item 6 / least
+    #      privilege) instead of any authenticated user, shrinking the attacker set for the
+    #      one path where the caller brings their own regex.
     #   2. core_check_proband_id enforces the pattern length cap + nested-unbounded-quantifier
     #      rejection *before* any match runs, and the request model caps pattern/sample length.
     result = core_check_proband_id(
@@ -431,10 +433,10 @@ async def validate_proband_external_id_pattern(
     responses={
         status.HTTP_401_UNAUTHORIZED: {"model": None},
     },
+    dependencies=[Security(RequireGlobal(Capability.SYSTEM_MANAGE))],
 )
 async def delete_study(
     study_id: Annotated[str, Path()],
-    current_user_is_admin: User = Security(user_is_admin),
     study_crud: StudyCRUD = Depends(StudyCRUD.get_crud),
 ):
     raise HTTPException(

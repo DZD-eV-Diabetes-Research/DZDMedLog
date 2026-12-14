@@ -19,10 +19,12 @@ from typing import Annotated
 
 from fastapi import Depends, APIRouter
 
-from medlogserver.api.auth.security import (
-    get_current_user,
-)
-from medlogserver.model.user import User
+from medlogserver.access import errors
+from medlogserver.access.capabilities import Capability
+from medlogserver.access.guards import RequireStudy, StudyGuard, login_only
+from medlogserver.access.loaders import load_study
+from medlogserver.db.study import StudyCRUD
+from medlogserver.db.user import UserCRUD
 from medlogserver.model.study_permission import (
     StudyPermisson,
     StudyPermissionRead,
@@ -31,10 +33,6 @@ from medlogserver.model.study_permission import (
 from medlogserver.model.study_permission_doc import StudyPermissionDesc
 from medlogserver.db.study_permission import StudyPermissonCRUD
 from medlogserver.config import Config
-from medlogserver.api.study_access import (
-    user_has_study_access,
-    UserStudyAccess,
-)
 from medlogserver.api.paginator import (
     PaginatedResponse,
     create_query_params_class,
@@ -48,6 +46,8 @@ from medlogserver.log import get_logger
 log = get_logger()
 
 
+# The routes of this module are replaced by the access API (grants per role). Until then
+# they keep working on the old permission table, which the access context still reads.
 fast_api_permissions_router: APIRouter = APIRouter()
 
 StudyPermissonQueryParams: Type[QueryParamsInterface] = create_query_params_class(
@@ -60,10 +60,9 @@ StudyPermissonQueryParams: Type[QueryParamsInterface] = create_query_params_clas
     "/study/permissions/available",
     response_model=List[StudyPermissionDesc],
     description=f"List all permissons names you can apply to a user per study.",
+    dependencies=[Security(login_only)],
 )
-async def list_available_study_permissions_with_description(
-    current_user: User = Security(get_current_user),
-) -> List[StudyPermissionDesc]:
+async def list_available_study_permissions_with_description() -> List[StudyPermissionDesc]:
     docs = []
     for name, field_info in StudyPermissonUpdate.model_fields.items():
         docs.append(
@@ -78,23 +77,16 @@ async def list_available_study_permissions_with_description(
 @fast_api_permissions_router.get(
     "/study/{study_id}/permissions",
     response_model=PaginatedResponse[StudyPermissionRead],
-    description=f"List all access permissons for a study. User must be system admin, system user manager or study admin to see these.",
+    description=f"List all access permissons for a study. Needs `access.manage` on the study.",
 )
 async def list_study_permissions(
-    study_access: UserStudyAccess = Security(user_has_study_access),
+    guard: StudyGuard = Security(RequireStudy(Capability.ACCESS_MANAGE)),
     permission_crud: StudyPermissonCRUD = Depends(StudyPermissonCRUD.get_crud),
     pagination: QueryParamsInterface = Depends(StudyPermissonQueryParams),
 ) -> PaginatedResponse[StudyPermissionRead]:
-    if not study_access.user_can_manage_study_permissions():
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not allowed to manage study permissions",
-        )
-    result_items = await permission_crud.list(
-        filter_study_id=study_access.study.id, pagination=pagination
-    )
+    result_items = await permission_crud.list(filter_study_id=guard.study_id, pagination=pagination)
     return PaginatedResponse(
-        total_count=await permission_crud.count(filter_study_id=study_access.study.id),
+        total_count=await permission_crud.count(filter_study_id=guard.study_id),
         offset=pagination.offset,
         count=len(result_items),
         items=result_items,
@@ -105,61 +97,34 @@ async def list_study_permissions(
 @fast_api_permissions_router.get(
     "/study/{study_id}/permissions/me",
     response_model=StudyPermissionRead,
-    description=f"Get the permission details for this user for a certain study.",
+    description=(
+        "The caller's permission flags for a study, derived from the effective access: "
+        "`is_study_viewer` = reads data, `is_study_interviewer` = enters data (also while "
+        "the study is deactivated), `is_study_admin` = configures the study."
+    ),
 )
 async def get_my_permission_for_study(
-    study_access: UserStudyAccess = Security(user_has_study_access),
+    guard: StudyGuard = Security(RequireStudy(Capability.STUDY_VIEW)),
     permission_crud: StudyPermissonCRUD = Depends(StudyPermissonCRUD.get_crud),
-    current_user: User = Depends(get_current_user),
+    study_crud: StudyCRUD = Depends(StudyCRUD.get_crud),
 ) -> StudyPermisson:
-    perm = await permission_crud.get_by_user_and_study(
-        current_user.id,
-        study_access.study.id,
+    # Built from the effective access instead of the stored row, so the client gates
+    # exactly what the server enforces (open studies, instance and all-studies grants
+    # included). The stored row is not changed.
+    study_access = guard.study_access
+    granted = study_access.capabilities | study_access.suppressed_by_deactivation
+    stored = await permission_crud.get_by_user_and_study(guard.user.id, guard.study_id)
+    permission = StudyPermisson(
+        id=stored.id if stored else uuid.uuid4(),
+        user_id=guard.user.id,
+        study_id=guard.study_id,
+        is_study_viewer=Capability.DATA_READ in granted,
+        is_study_interviewer=Capability.DATA_WRITE in granted,
+        is_study_admin=Capability.STUDY_CONFIGURE in granted,
     )
-    if perm is None and current_user.is_admin():
-        # System admins have implicit full access to all studies with no DB row.
-        # Synthesise a virtual all-true permission so the response serialises correctly.
-        perm = StudyPermisson(
-            id=uuid.uuid4(),
-            user_id=current_user.id,
-            study_id=study_access.study.id,
-            is_study_viewer=True,
-            is_study_interviewer=True,
-            is_study_admin=True,
-        )
-        perm.user_ref = current_user
-        perm.study_ref = study_access.study
-    elif perm is None and current_user.is_usermanager():
-        # Usermanagers may list all studies (for permission management) but hold no
-        # study-level permission of their own, so every flag is False here. The flags
-        # mean study-level roles, not the system usermanager role.
-        perm = StudyPermisson(
-            id=uuid.uuid4(),
-            user_id=current_user.id,
-            study_id=study_access.study.id,
-            is_study_viewer=False,
-            is_study_interviewer=False,
-            is_study_admin=False,
-        )
-        perm.user_ref = current_user
-        perm.study_ref = study_access.study
-    if study_access.study.no_permissions and not current_user.is_admin():
-        # A `no_permissions` study makes every user a viewer and interviewer without a DB
-        # row (issue #194). Report these effective roles, so the client offers interviews.
-        # Built as a new object: the DB row itself must not be altered. Study admin is not
-        # implied by the flag and is taken from the row only.
-        effective_perm = StudyPermisson(
-            id=perm.id if perm else uuid.uuid4(),
-            user_id=current_user.id,
-            study_id=study_access.study.id,
-            is_study_viewer=True,
-            is_study_interviewer=True,
-            is_study_admin=perm.is_study_admin if perm else False,
-        )
-        effective_perm.user_ref = current_user
-        effective_perm.study_ref = study_access.study
-        perm = effective_perm
-    return perm
+    permission.user_ref = guard.user
+    permission.study_ref = await load_study(study_crud, guard.study_id)
+    return permission
 
 
 ############
@@ -170,23 +135,12 @@ async def get_my_permission_for_study(
 )
 async def get_permission_details(
     user_id: uuid.UUID,
-    study_access: UserStudyAccess = Security(user_has_study_access),
+    guard: StudyGuard = Security(RequireStudy(Capability.ACCESS_MANAGE)),
     permission_crud: StudyPermissonCRUD = Depends(StudyPermissonCRUD.get_crud),
 ) -> StudyPermisson:
-    if not study_access.user_can_manage_study_permissions():
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not allowed to manage study permissions",
-        )
-    # bleimehl: SECURITY WARNING: in theory a study admin from one study, who could obtain a permission UUID from another study,
-    # could manipulate permission from that other study without permission.
-    # determined as low risk, at the moment we can assumes that registered admins are not malicious actors
-    # and to obtain that other UUID its need some criminal energy :) .
-    # ToDo: include a check if that permission really belongs to the study
-
     return await permission_crud.get_by_user_and_study(
         user_id,
-        study_access.study.id,
+        guard.study_id,
         raise_exception_if_none=HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="This user has not permission defined for this study",
@@ -197,22 +151,32 @@ async def get_permission_details(
 @fast_api_permissions_router.put(
     "/study/{study_id}/permissions/{user_id}",
     response_model=StudyPermissionRead,
-    description=f"Create or update new study permision for a user.",
+    description=(
+        "Create or update new study permision for a user. Needs `access.manage` on the "
+        "study. Nobody changes their own permissions; the target user must exist and be active."
+    ),
 )
 async def create_or_update_permission(
     user_id: uuid.UUID,
     study_perm: StudyPermissonUpdate,
-    study_access: UserStudyAccess = Security(user_has_study_access),
+    guard: StudyGuard = Security(RequireStudy(Capability.ACCESS_MANAGE)),
     permission_crud: StudyPermissonCRUD = Depends(StudyPermissonCRUD.get_crud),
+    user_crud: UserCRUD = Depends(UserCRUD.get_crud),
 ) -> StudyPermisson:
-    if not study_access.user_can_manage_study_permissions():
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not allowed to manage study permissions",
+    if user_id == guard.user.id:
+        raise errors.self_action(
+            "Niemand kann die eigenen Rechte ändern. Eine andere Person mit dem Recht "
+            f"„Zugriff vergeben“ kann das tun: {', '.join(errors.role_labels_providing(Capability.ACCESS_MANAGE))}."
         )
-
+    await user_crud.get(
+        user_id,
+        raise_exception_if_none=HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Diesen Benutzer gibt es nicht, oder das Konto ist deaktiviert.",
+        ),
+    )
     return await permission_crud.update_or_create_if_not_exists(
-        user_id=user_id, study_id=study_access.study.id, study_permission=study_perm
+        user_id=user_id, study_id=guard.study_id, study_permission=study_perm
     )
 
 
@@ -229,21 +193,16 @@ async def create_or_update_permission(
 )
 async def delete_study_permission(
     user_id: uuid.UUID,
-    study_access: UserStudyAccess = Security(user_has_study_access),
+    guard: StudyGuard = Security(RequireStudy(Capability.ACCESS_MANAGE)),
     permission_crud: StudyPermissonCRUD = Depends(StudyPermissonCRUD.get_crud),
 ):
-    if not study_access.user_can_manage_study_permissions():
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not allowed to manage study permissions",
-        )
     permission = await permission_crud.get_by_user_and_study(
         user_id,
-        study_access.study.id,
+        guard.study_id,
         raise_exception_if_none=HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="This user has no permission defined for this study",
         ),
     )
-    log.info(f"Delete permission for user {user_id} on study {study_access.study.id}")
+    log.info(f"Delete permission for user {user_id} on study {guard.study_id}")
     await permission_crud.delete(id_=permission.id)

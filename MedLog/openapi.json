@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MedLog REST API",
-    "version": "1.0.13b2.post1.dev0+g74ea1d0c6.d20261214"
+    "version": "1.0.13b2.post1.dev3+g9692768f9.d20261214"
   },
   "paths": {
     "/api/health": {
@@ -1417,7 +1417,7 @@
           "Study"
         ],
         "summary": "Create Study",
-        "description": "Create a new study. Needs admin role.",
+        "description": "Create a new study. Needs the capability `study.create`. Creating a study whose `no_permissions` differs from the configured default needs `access.grant_global`.",
         "operationId": "create_study_api_study_post",
         "security": [
           {
@@ -1464,7 +1464,7 @@
           "Study"
         ],
         "summary": "Clone the setup of an existing study into a new study",
-        "description": "Create a new study that reuses the setup of an existing one. Copied are the study configuration (proband ID pattern, its error text, normalization and example, plus the 'no_permissions' flag) and the complete event structure (one new event per source event, keeping name, 'order_position', 'external_id', 'event_type_mode' and 'event_type'). Only the new name is supplied by the caller. **Not** copied: interviews, intakes and study permissions - the clone starts empty and, like a freshly created study, is only accessible to instance admins until permissions are granted. The clone is always active, even when the source study is deactivated. Needs admin role.",
+        "description": "Create a new study that reuses the setup of an existing one. Copied are the study configuration (proband ID pattern, its error text, normalization and example, plus the 'no_permissions' flag) and the complete event structure (one new event per source event, keeping name, 'order_position', 'external_id', 'event_type_mode' and 'event_type'). Only the new name is supplied by the caller. **Not** copied: interviews, intakes and access grants - the clone starts empty and is only accessible to holders of instance or all-studies grants until access is granted. The clone is always active, even when the source study is deactivated. Needs `study.view` on the source study and `study.create`. Without `access.grant_global` the clone gets the configured default for `no_permissions` instead of the source's value.",
         "operationId": "clone_study_api_study__study_id__clone_post",
         "security": [
           {
@@ -1508,7 +1508,7 @@
             }
           },
           "403": {
-            "description": "Caller is not a global medlog-admin.",
+            "description": "Caller lacks `study.create`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1518,7 +1518,7 @@
             }
           },
           "404": {
-            "description": "No study with the given `study_id` exists.",
+            "description": "No study with the given `study_id` exists, or the caller can not see it.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1556,7 +1556,7 @@
           "Study"
         ],
         "summary": "Update Study",
-        "description": "Update existing study",
+        "description": "Update existing study. Needs `study.configure`, also on a deactivated study (that is how it is reactivated). Changing `no_permissions` additionally needs `study.open_access`.",
         "operationId": "update_study_api_study__study_id__patch",
         "security": [
           {
@@ -1729,7 +1729,7 @@
           "Study"
         ],
         "summary": "Validate Proband External Id Pattern",
-        "description": "Stateless helper for the study-configuration UI: validate a 'sample' proband ID against an *unsaved* 'pattern' + 'normalization', so a live test field can be offered before the study is saved. Touches no database. Returns whether the sample is valid, the normalized sample actually tested, an error text, 'pattern_compiles' (false when the entered regex does not compile) and 'pattern_safe' (false when the regex compiles but is rejected as prone to catastrophic backtracking). Restricted to study administrators (or instance admins).",
+        "description": "Stateless helper for the study-configuration UI: validate a 'sample' proband ID against an *unsaved* 'pattern' + 'normalization', so a live test field can be offered before the study is saved. Touches no database. Returns whether the sample is valid, the normalized sample actually tested, an error text, 'pattern_compiles' (false when the entered regex does not compile) and 'pattern_safe' (false when the regex compiles but is rejected as prone to catastrophic backtracking). Needs `study.configure` on at least one study.",
         "operationId": "validate_proband_external_id_pattern_api_proband_external_id_validate_pattern_post",
         "requestBody": {
           "content": {
@@ -1807,7 +1807,7 @@
           "Study Permissions"
         ],
         "summary": "List Study Permissions",
-        "description": "List all access permissons for a study. User must be system admin, system user manager or study admin to see these.",
+        "description": "List all access permissons for a study. Needs `access.manage` on the study.",
         "operationId": "list_study_permissions_api_study__study_id__permissions_get",
         "security": [
           {
@@ -1919,7 +1919,7 @@
           "Study Permissions"
         ],
         "summary": "Get My Permission For Study",
-        "description": "Get the permission details for this user for a certain study.",
+        "description": "The caller's permission flags for a study, derived from the effective access: `is_study_viewer` = reads data, `is_study_interviewer` = enters data (also while the study is deactivated), `is_study_admin` = configures the study.",
         "operationId": "get_my_permission_for_study_api_study__study_id__permissions_me_get",
         "security": [
           {
@@ -2025,7 +2025,7 @@
           "Study Permissions"
         ],
         "summary": "Create Or Update Permission",
-        "description": "Create or update new study permision for a user.",
+        "description": "Create or update new study permision for a user. Needs `access.manage` on the study. Nobody changes their own permissions; the target user must exist and be active.",
         "operationId": "create_or_update_permission_api_study__study_id__permissions__user_id__put",
         "security": [
           {
@@ -2418,7 +2418,7 @@
           "Event"
         ],
         "summary": "Delete an event",
-        "description": "Delete a study event permanently.\n\nThe event must have **no interviews** attached. If any exist, a `409` is returned with\ntheir IDs \u2014 delete them first via\n`DELETE /study/{study_id}/event/{event_id}/interview/{interview_id}`.\n\nRequires **study admin** or global **medlog-admin** role.",
+        "description": "Delete a study event permanently.\n\nThe event must have **no interviews** attached. If any exist, a `409` is returned with\ntheir IDs \u2014 delete them first via\n`DELETE /study/{study_id}/event/{event_id}/interview/{interview_id}`.\n\nRequires `study.configure` on an active study.",
         "operationId": "delete_event_api_study__study_id__event__event_id__delete",
         "security": [
           {
@@ -2464,7 +2464,7 @@
             }
           },
           "403": {
-            "description": "Caller is not a study admin or global admin.",
+            "description": "Caller lacks `study.configure`, or the study is deactivated.",
             "content": {
               "application/json": {
                 "schema": {

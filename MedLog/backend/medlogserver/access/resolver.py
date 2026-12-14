@@ -164,8 +164,19 @@ class EffectiveAccess:
         return capability in self.instance_capabilities
 
     def has_any_study(self, capability: Capability) -> bool:
+        """The capability on at least one study. An instance or all-studies grant counts
+        even when no study exists yet: it covers studies created later."""
+        if capability in self.all_studies_capabilities:
+            return True
         return any(
             capability in study_access.capabilities for study_access in self.studies.values()
+        )
+
+    def has_any_study_only_suppressed(self, capability: Capability) -> bool:
+        """The capability is granted on some study, but every such study is deactivated."""
+        return not self.has_any_study(capability) and any(
+            capability in study_access.suppressed_by_deactivation
+            for study_access in self.studies.values()
         )
 
     def visible_study_ids(self) -> List[uuid.UUID]:
