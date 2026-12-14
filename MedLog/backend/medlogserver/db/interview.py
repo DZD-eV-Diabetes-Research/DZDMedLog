@@ -126,25 +126,3 @@ class InterviewCRUD(
         if interview is None and raise_exception_if_none:
             raise raise_exception_if_none
         return interview
-
-    async def assert_belongs_to_study(
-        self,
-        interview_id: str | UUID,
-        study_id: str | UUID,
-        raise_exception_if_not=None,
-    ) -> bool:
-        query = (
-            select(Event)
-            .join(Interview)
-            .where(and_(Event.study_id == study_id, Interview.id == interview_id))
-        )
-        log.debug(f"##query: {query}")
-        results = await self.session.exec(statement=query)
-
-        event: Event | None = results.first()
-        log.debug(f"##query: {query} \nRESULT: {event}")
-        if event is None:
-            if raise_exception_if_not:
-                raise raise_exception_if_not
-            return False
-        return True

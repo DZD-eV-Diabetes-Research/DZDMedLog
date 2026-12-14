@@ -9,6 +9,8 @@ on study A never reaches into study B. The queries live in the CRUD classes
 from typing import Optional
 import uuid
 
+from fastapi import Depends, Path
+
 from medlogserver.access.errors import object_not_found
 from medlogserver.access.errors import study_not_found
 from medlogserver.db.event import EventCRUD
@@ -29,6 +31,14 @@ async def load_study(study_crud: StudyCRUD, study_id: uuid.UUID) -> Study:
     return await study_crud.get(
         study_id, show_deactivated=True, raise_exception_if_none=study_not_found(study_id)
     )
+
+
+async def get_study_of_path(
+    study_id: uuid.UUID = Path(), study_crud: StudyCRUD = Depends(StudyCRUD.get_crud)
+) -> Study:
+    """Dependency form of `load_study`. Declare it after the route's guard: the guard decides
+    whether the caller may see the study at all."""
+    return await load_study(study_crud, study_id)
 
 
 async def load_event_in_study(

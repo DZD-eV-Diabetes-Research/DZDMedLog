@@ -120,7 +120,8 @@ def test_endpoint_study_permissions_get():
         access_token=test_user_access_token,
         tolerated_error_codes=[403],
     )
-    assert res == {"detail": "User not authorized to create interview in this study"}
+    assert res["reason"] == "missing_capability", res
+    assert res["missing_capability"] == "data.write", res
 
     # step 4: give inetrview permissions
     view_perm = StudyPermissonUpdate(is_study_interviewer=1)
@@ -324,7 +325,8 @@ def test_full_permission_workflow():
         access_token=test_user_access_token,
         tolerated_error_codes=[403],
     )
-    assert res == {"detail": "User not authorized to create interview in this study"}
+    assert res["reason"] == "missing_capability", res
+    assert res["missing_capability"] == "data.write", res
 
     # step 4: give inetrview permissions
     view_perm = StudyPermissonUpdate(is_study_interviewer=1)

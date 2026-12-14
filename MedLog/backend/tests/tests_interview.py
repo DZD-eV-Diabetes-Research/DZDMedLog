@@ -418,7 +418,7 @@ def test_interview_of_other_study_is_not_reachable_through_own_study():
     interview_b = study_b.events[0].interviews[0].interview
     foreign_path = f"api/study/{study_a.study.id}/event/{event_b}/interview"
 
-    assert req(foreign_path, method="get", access_token=token) == []
+    req(foreign_path, method="get", expected_http_code=404, access_token=token)
     req(
         f"{foreign_path}/{interview_b.id}",
         method="get",

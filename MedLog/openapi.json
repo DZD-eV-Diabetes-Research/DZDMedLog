@@ -3077,7 +3077,7 @@
           "Interview"
         ],
         "summary": "Delete an interview",
-        "description": "Delete an interview.\n\n**Study/global admins** can delete any interview at any time. Its intake records are\ndeleted with it (cascade delete).\n\n**The interviewer who created the interview** can delete it only\n\n* while it has no intakes (`409` otherwise), and\n* within `INTERVIEW_SELF_DELETE_WINDOW_HOURS` hours after it was entered into MedLog\n  (`created_at`, not the interview date). The interview's `self_delete_until_utc`\n  shows the end of that window (`403` afterwards).\n\nOther interviewers get a `403` whose message names the interviewer who created the\ninterview (display name), so they know whom to ask. Deleting an interview does not delete the parent event.",
+        "description": "Delete an interview.\n\n**Holders of `data.manage`** (study admin, admin) can delete any interview at any time.\nIts intake records are deleted with it (cascade delete).\n\n**The interviewer who created the interview** (`data.write`) can delete it only\n\n* while it has no intakes (`409` otherwise), and\n* within `INTERVIEW_SELF_DELETE_WINDOW_HOURS` hours after it was entered into MedLog\n  (`created_at`, not the interview date). The interview's `self_delete_until_utc`\n  shows the end of that window (`403` afterwards).\n\nOther interviewers get a `403` whose message names the interviewer who created the\ninterview (display name), so they know whom to ask. Deleting an interview does not delete the parent event.",
         "operationId": "delete_interview_api_study__study_id__event__event_id__interview__interview_id__delete",
         "security": [
           {
@@ -3135,7 +3135,7 @@
             }
           },
           "403": {
-            "description": "Caller has no interviewer-level access on this study, is an interviewer but did not create this interview (the message names the interviewer who created it), or created it but the self-delete window (`self_delete_until_utc`) has passed. Only a study/global admin can delete it then.",
+            "description": "Caller holds neither `data.manage` nor `data.write` on this study (reason `missing_capability`), the study is deactivated (`study_deactivated`), the caller did not create this interview (`ownership`, the message names the interviewer who created it), or the self-delete window (`self_delete_until_utc`) has passed (`window_expired`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -3155,7 +3155,7 @@
             }
           },
           "409": {
-            "description": "Caller is the interviewer who created the interview, but it has intakes. Delete the intakes first, or ask a study admin.",
+            "description": "Caller is the interviewer who created the interview, but it has intakes (reason `has_intakes`). Delete the intakes first, or ask someone with `data.manage`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3570,7 +3570,7 @@
           "Intake"
         ],
         "summary": "Delete an intake record",
-        "description": "Delete a single medication intake record.\n\n**Authorization:** caller must have at least interviewer role (`403` otherwise), and must be\neither the interviewer who created the **parent interview** or a study/global admin (`403` otherwise).\nOwnership is tied to the interview, not to who added this specific intake.\n\nA study admin can delete all intakes of an interview at once by deleting the interview\nitself (`DELETE /study/{study_id}/event/{event_id}/interview/{interview_id}`). The\ninterviewer who created it can delete the interview only after its intakes are deleted.",
+        "description": "Delete a single medication intake record.\n\n**Authorization:** `data.manage` (study admin, admin) deletes any intake. With `data.write`\nonly intakes of interviews the caller created (`403` otherwise). Ownership is tied to the\ninterview, not to who added this specific intake.\n\nA study admin can delete all intakes of an interview at once by deleting the interview\nitself (`DELETE /study/{study_id}/event/{event_id}/interview/{interview_id}`). The\ninterviewer who created it can delete the interview only after its intakes are deleted.",
         "operationId": "delete_intake_api_study__study_id__interview__interview_id__intake__intake_id__delete",
         "security": [
           {
@@ -3633,7 +3633,7 @@
             }
           },
           "403": {
-            "description": "Caller has no interviewer-level access on this study, or is an interviewer but did not create the parent interview. Ownership is determined by the parent interview's `interviewer_user_id`, not by who added this intake. Only the interview owner or a study/global admin may delete it.",
+            "description": "Caller holds neither `data.manage` nor `data.write` on this study (reason `missing_capability`), the study is deactivated (`study_deactivated`), or the caller holds only `data.write` and did not create the parent interview (`ownership`). Ownership is determined by the parent interview's `interviewer_user_id`, not by who added this intake.",
             "content": {
               "application/json": {
                 "schema": {

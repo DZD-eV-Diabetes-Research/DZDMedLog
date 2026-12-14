@@ -362,32 +362,6 @@ class IntakeCRUD(
             raise raise_exception_if_none
         return intake
 
-    async def assert_belongs_to_study(
-        self,
-        intake_id: UUID,
-        study_id: UUID,
-        interview_id: UUID = None,
-        raise_exception_if_not=None,
-    ) -> bool:
-        query = (
-            select(Intake)
-            .join(Interview)
-            .join(Event)
-            .where(and_(Event.study_id == study_id, Intake.id == intake_id))
-        )
-        if interview_id is not None:
-            query = query.where(Interview.id == interview_id)
-        log.debug(f"##query: {query}")
-        results = await self.session.exec(statement=query)
-
-        intake: Event | None = results.first()
-        log.debug(f"##query: {query} \nRESULT: {intake}")
-        if intake is None:
-            if raise_exception_if_not:
-                raise raise_exception_if_not
-            return False
-        return True
-
     async def interview_has_intakes(self, interview_id: UUID) -> bool:
         query = select(Intake.id).where(Intake.interview_id == interview_id).limit(1)
         return (await self.session.exec(query)).first() is not None

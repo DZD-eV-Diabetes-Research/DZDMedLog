@@ -14,9 +14,18 @@ from fastapi import (
 import uuid
 from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
+from medlogserver.access.capabilities import Capability
+from medlogserver.access.guards import InHandlerCheck, RequireStudy, StudyGuard, in_handler
+from medlogserver.access.loaders import (
+    get_study_of_path,
+    load_intake_in_study,
+    load_interview_in_study,
+)
+from medlogserver.access.ownership import assert_can_delete_intake
 from medlogserver.db.interview import InterviewCRUD
-from medlogserver.db.user import User
-from medlogserver.api.auth.security import get_current_user
+from medlogserver.model._base_model import get_now_datetime_witout_timezone
+from medlogserver.model.interview import interview_self_delete_until
+from medlogserver.model.study import Study
 from medlogserver.api.base import HTTPErrorResponeRepresentation
 from medlogserver.model.intake import (
     Intake,
@@ -28,13 +37,6 @@ from medlogserver.model.intake import (
 )
 from medlogserver.db.intake import IntakeCRUD
 from medlogserver.model.intake_rules import EARLIEST_PLAUSIBLE_DATE
-from medlogserver.api.study_access import (
-    user_has_studies_access_map,
-    user_has_study_access,
-    UserStudyAccess,
-    assert_interview_is_part_of_study,
-    assert_intake_is_part_of_study,
-)
 from medlogserver.api.paginator import (
     PaginatedResponse,
     create_query_params_class,
@@ -193,19 +195,11 @@ IntakeQueryParams: Type[QueryParamsInterface] = create_query_params_class(
 async def get_intake(
     intake_id: uuid.UUID,
     interview_id: Annotated[uuid.UUID, Path()],
-    study_access: UserStudyAccess = Security(user_has_study_access),
+    guard: StudyGuard = Security(RequireStudy(Capability.DATA_READ)),
     intake_crud: IntakeCRUD = Depends(IntakeCRUD.get_crud),
 ) -> Intake:
-    await assert_intake_is_part_of_study(
-        study_id=study_access.study.id,
-        intake_id=intake_id,
-        intake_crud=intake_crud,
-        interview_id=interview_id,
-    )
-    return await intake_crud.get(
-        id_=intake_id,
-        study_id=study_access.study.id,
-        raise_exception_if_none=HTTPException(status_code=status.HTTP_404_NOT_FOUND),
+    return await load_intake_in_study(
+        intake_crud, guard.study_id, intake_id, interview_id=interview_id
     )
 
 
@@ -231,21 +225,11 @@ async def get_intake(
 async def create_intake(
     intake: Annotated[IntakeCreateAPI, Body()],
     interview_id: Annotated[uuid.UUID, Path()],
-    study_access: UserStudyAccess = Security(user_has_study_access),
+    guard: StudyGuard = Security(RequireStudy(Capability.DATA_WRITE)),
     intake_crud: IntakeCRUD = Depends(IntakeCRUD.get_crud),
     interview_crud: InterviewCRUD = Depends(InterviewCRUD.get_crud),
 ) -> Intake:
-    if not study_access.user_is_study_interviewer():
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not allowed to create intake",
-        )
-    # lets check if the the interview is part of the study. otherwise caller could evade study permissions here by calling a interview id from another study.
-    await assert_interview_is_part_of_study(
-        study_id=study_access.study.id,
-        interview_id=interview_id,
-        interview_crud=interview_crud,
-    )
+    await load_interview_in_study(interview_crud, guard.study_id, interview_id)
     log.debug(f"create_intake(): intake: {intake}")
     log.debug(f"interview_id: {interview_id}")
     # ToDo: Casting to uuid is a hotfix here. it should be validated/transformed in the model itself
@@ -283,21 +267,10 @@ async def update_intake(
     intake_id: uuid.UUID,
     intake: IntakeUpdate,
     interview_id: Annotated[uuid.UUID, Path()],
-    study_access: UserStudyAccess = Security(user_has_study_access),
+    guard: StudyGuard = Security(RequireStudy(Capability.DATA_WRITE)),
     intake_crud: IntakeCRUD = Depends(IntakeCRUD.get_crud),
 ) -> Intake:
-    if not study_access.user_is_study_interviewer():
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not allowed to update intake",
-        )
-    # lets check if the the interview is part of study. otherwise caller could evade study permissions here by calling a interview id from another study.
-    await assert_intake_is_part_of_study(
-        study_id=study_access.study.id,
-        intake_id=intake_id,
-        intake_crud=intake_crud,
-        interview_id=interview_id,
-    )
+    await load_intake_in_study(intake_crud, guard.study_id, intake_id, interview_id=interview_id)
     try:
         return await intake_crud.update(update_obj=intake, id_=intake_id)
     except (IntakeValidationError, ValidationError) as e:
@@ -320,10 +293,11 @@ async def update_intake(
         status.HTTP_403_FORBIDDEN: {
             "model": HTTPErrorResponeRepresentation,
             "description": (
-                "Caller has no interviewer-level access on this study, or "
-                "is an interviewer but did not create the parent interview. "
-                "Ownership is determined by the parent interview's `interviewer_user_id`, "
-                "not by who added this intake. Only the interview owner or a study/global admin may delete it."
+                "Caller holds neither `data.manage` nor `data.write` on this study (reason "
+                "`missing_capability`), the study is deactivated (`study_deactivated`), or the "
+                "caller holds only `data.write` and did not create the parent interview "
+                "(`ownership`). Ownership is determined by the parent interview's "
+                "`interviewer_user_id`, not by who added this intake."
             ),
         },
         status.HTTP_404_NOT_FOUND: {
@@ -335,47 +309,39 @@ async def update_intake(
 async def delete_intake(
     intake_id: Annotated[uuid.UUID, Path(description="ID of the intake record to delete.")],
     interview_id: Annotated[uuid.UUID, Path(description="ID of the interview the intake belongs to.")],
-    current_user: Annotated[User, Security(get_current_user)],
-    study_access: UserStudyAccess = Security(user_has_study_access),
+    study_id: Annotated[uuid.UUID, Path()],
+    check: InHandlerCheck = Security(
+        in_handler([Capability.DATA_WRITE, Capability.DATA_MANAGE])
+    ),
     intake_crud: IntakeCRUD = Depends(IntakeCRUD.get_crud),
     interview_crud: InterviewCRUD = Depends(InterviewCRUD.get_crud),
 ):
     """
     Delete a single medication intake record.
 
-    **Authorization:** caller must have at least interviewer role (`403` otherwise), and must be
-    either the interviewer who created the **parent interview** or a study/global admin (`403` otherwise).
-    Ownership is tied to the interview, not to who added this specific intake.
+    **Authorization:** `data.manage` (study admin, admin) deletes any intake. With `data.write`
+    only intakes of interviews the caller created (`403` otherwise). Ownership is tied to the
+    interview, not to who added this specific intake.
 
     A study admin can delete all intakes of an interview at once by deleting the interview
     itself (`DELETE /study/{study_id}/event/{event_id}/interview/{interview_id}`). The
     interviewer who created it can delete the interview only after its intakes are deleted.
     """
-    if not study_access.user_is_study_interviewer():
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not authorized to delete intake",
-        )
-    # Verify the intake belongs to the given interview and study to prevent cross-study access.
-    await assert_intake_is_part_of_study(
-        study_id=study_access.study.id,
-        intake_id=intake_id,
-        intake_crud=intake_crud,
-        interview_id=interview_id,
+    # Checked before anything is loaded: without either right the caller learns nothing
+    # about which intakes exist.
+    study_access = check.require_study_one_of(
+        [Capability.DATA_WRITE, Capability.DATA_MANAGE], study_id
     )
-    interview = await interview_crud.get(
-        interview_id,
-        raise_exception_if_none=HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"No interview with id '{interview_id}'",
-        ),
+    await load_intake_in_study(intake_crud, study_id, intake_id, interview_id=interview_id)
+    interview = await load_interview_in_study(interview_crud, study_id, interview_id)
+    assert_can_delete_intake(
+        study_access,
+        user_id=check.context.user_id,
+        interviewer_user_id=interview.interviewer_user_id,
+        interview_self_delete_until=interview_self_delete_until(interview.created_at),
+        now=get_now_datetime_witout_timezone(),
+        study_name=check.context.study_name(study_id),
     )
-    is_owner = interview.interviewer_user_id == current_user.id
-    if not (study_access.user_is_study_admin() or is_owner):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not authorized to delete this intake. Must be study admin or the interviewer who created the parent interview.",
-        )
     log.warning("ToDo: The med record are not deleted yet")
     return await intake_crud.delete(intake_id)
 
@@ -391,23 +357,24 @@ async def list_all_intakes(
     interview_id: Annotated[
         uuid.UUID, Query(description="Filter intakes by a certain interview.")
     ] = None,
-    study_access: UserStudyAccess = Security(user_has_study_access),
+    guard: StudyGuard = Security(RequireStudy(Capability.DATA_READ)),
+    study: Study = Depends(get_study_of_path),
     intake_crud: IntakeCRUD = Depends(IntakeCRUD.get_crud),
     pagination: QueryParamsInterface = Depends(IntakeQueryParams),
 ) -> PaginatedResponse[Intake]:
     intakes = await intake_crud.list(
-        filter_study_id=study_access.study.id,
+        filter_study_id=study.id,
         filter_proband_external_id=proband_id,
         filter_interview_id=interview_id,
-        proband_external_id_normalization=study_access.study.proband_external_id_normalization,
+        proband_external_id_normalization=study.proband_external_id_normalization,
         pagination=pagination,
     )
     return PaginatedResponse(
         total_count=await intake_crud.count(
-            filter_study_id=study_access.study.id,
+            filter_study_id=study.id,
             filter_proband_external_id=proband_id,
             filter_interview_id=interview_id,
-            proband_external_id_normalization=study_access.study.proband_external_id_normalization,
+            proband_external_id_normalization=study.proband_external_id_normalization,
         ),
         offset=pagination.offset,
         count=len(intakes),
@@ -426,23 +393,24 @@ async def list_all_intakes_detailed(
     interview_id: Annotated[
         uuid.UUID, Query(description="Filter intakes by a certain interview.")
     ] = None,
-    study_access: UserStudyAccess = Security(user_has_study_access),
+    guard: StudyGuard = Security(RequireStudy(Capability.DATA_READ)),
+    study: Study = Depends(get_study_of_path),
     intake_crud: IntakeCRUD = Depends(IntakeCRUD.get_crud),
     pagination: QueryParamsInterface = Depends(IntakeQueryParams),
 ) -> PaginatedResponse[IntakeDetailListItem]:
     intakes = await intake_crud.list_detailed(
-        filter_study_id=study_access.study.id,
+        filter_study_id=study.id,
         filter_proband_external_id=proband_id,
         filter_interview_id=interview_id,
-        proband_external_id_normalization=study_access.study.proband_external_id_normalization,
+        proband_external_id_normalization=study.proband_external_id_normalization,
         pagination=pagination,
     )
     return PaginatedResponse(
         total_count=await intake_crud.count(
-            filter_study_id=study_access.study.id,
+            filter_study_id=study.id,
             filter_proband_external_id=proband_id,
             filter_interview_id=interview_id,
-            proband_external_id_normalization=study_access.study.proband_external_id_normalization,
+            proband_external_id_normalization=study.proband_external_id_normalization,
         ),
         offset=pagination.offset,
         count=len(intakes),
@@ -469,22 +437,23 @@ async def list_all_intakes_detailed(
 )
 async def list_all_intakes_of_last_completed_interview(
     proband_id: str,
-    study_access: UserStudyAccess = Security(user_has_study_access),
+    guard: StudyGuard = Security(RequireStudy(Capability.DATA_READ)),
+    study: Study = Depends(get_study_of_path),
     intake_crud: IntakeCRUD = Depends(IntakeCRUD.get_crud),
     interview_crud: InterviewCRUD = Depends(InterviewCRUD.get_crud),
 ) -> List[Intake]:
     last_completed_interview = await interview_crud.get_last_by_proband(
-        study_id=study_access.study.id,
+        study_id=study.id,
         proband_external_id=proband_id,
         completed=True,
-        proband_external_id_normalization=study_access.study.proband_external_id_normalization,
+        proband_external_id_normalization=study.proband_external_id_normalization,
     )
     if last_completed_interview:
         return await intake_crud.list(
-            filter_study_id=study_access.study.id,
+            filter_study_id=study.id,
             filter_proband_external_id=proband_id,
             filter_interview_id=last_completed_interview.id,
-            proband_external_id_normalization=study_access.study.proband_external_id_normalization,
+            proband_external_id_normalization=study.proband_external_id_normalization,
         )
     else:
         return Response(
@@ -513,22 +482,23 @@ async def list_all_intakes_of_last_completed_interview(
 )
 async def list_all_intakes_of_last_completed_interview_detailed(
     proband_id: str,
-    study_access: UserStudyAccess = Security(user_has_study_access),
+    guard: StudyGuard = Security(RequireStudy(Capability.DATA_READ)),
+    study: Study = Depends(get_study_of_path),
     intake_crud: IntakeCRUD = Depends(IntakeCRUD.get_crud),
     interview_crud: InterviewCRUD = Depends(InterviewCRUD.get_crud),
 ) -> List[IntakeDetailListItem]:
     last_completed_interview = await interview_crud.get_last_by_proband(
-        study_id=study_access.study.id,
+        study_id=study.id,
         proband_external_id=proband_id,
         completed=True,
-        proband_external_id_normalization=study_access.study.proband_external_id_normalization,
+        proband_external_id_normalization=study.proband_external_id_normalization,
     )
     if last_completed_interview:
         return await intake_crud.list_detailed(
-            filter_study_id=study_access.study.id,
+            filter_study_id=study.id,
             filter_proband_external_id=proband_id,
             filter_interview_id=last_completed_interview.id,
-            proband_external_id_normalization=study_access.study.proband_external_id_normalization,
+            proband_external_id_normalization=study.proband_external_id_normalization,
         )
     else:
         return Response(
@@ -557,22 +527,23 @@ async def list_all_intakes_of_last_completed_interview_detailed(
 )
 async def list_all_intakes_of_last_uncompleted_interview(
     proband_id: str,
-    study_access: UserStudyAccess = Security(user_has_study_access),
+    guard: StudyGuard = Security(RequireStudy(Capability.DATA_READ)),
+    study: Study = Depends(get_study_of_path),
     intake_crud: IntakeCRUD = Depends(IntakeCRUD.get_crud),
     interview_crud: InterviewCRUD = Depends(InterviewCRUD.get_crud),
 ) -> List[Intake] | Response:
     last_uncompleted_interview = await interview_crud.get_last_by_proband(
-        study_id=study_access.study.id,
+        study_id=study.id,
         proband_external_id=proband_id,
         completed=False,
-        proband_external_id_normalization=study_access.study.proband_external_id_normalization,
+        proband_external_id_normalization=study.proband_external_id_normalization,
     )
     if last_uncompleted_interview:
         return await intake_crud.list(
-            filter_study_id=study_access.study.id,
+            filter_study_id=study.id,
             filter_proband_external_id=proband_id,
             filter_interview_id=last_uncompleted_interview.id,
-            proband_external_id_normalization=study_access.study.proband_external_id_normalization,
+            proband_external_id_normalization=study.proband_external_id_normalization,
         )
     else:
         return Response(
@@ -601,22 +572,23 @@ async def list_all_intakes_of_last_uncompleted_interview(
 )
 async def list_all_intakes_of_last_uncompleted_interview_detailed(
     proband_id: str,
-    study_access: UserStudyAccess = Security(user_has_study_access),
+    guard: StudyGuard = Security(RequireStudy(Capability.DATA_READ)),
+    study: Study = Depends(get_study_of_path),
     intake_crud: IntakeCRUD = Depends(IntakeCRUD.get_crud),
     interview_crud: InterviewCRUD = Depends(InterviewCRUD.get_crud),
 ) -> IntakeDetailListItem:
     last_incompleted_interview = await interview_crud.get_last_by_proband(
-        study_id=study_access.study.id,
+        study_id=study.id,
         proband_external_id=proband_id,
         completed=False,
-        proband_external_id_normalization=study_access.study.proband_external_id_normalization,
+        proband_external_id_normalization=study.proband_external_id_normalization,
     )
     if last_incompleted_interview:
         return await intake_crud.list_detailed(
-            filter_study_id=study_access.study.id,
+            filter_study_id=study.id,
             filter_proband_external_id=proband_id,
             filter_interview_id=last_incompleted_interview.id,
-            proband_external_id_normalization=study_access.study.proband_external_id_normalization,
+            proband_external_id_normalization=study.proband_external_id_normalization,
         )
     else:
         return Response(
@@ -634,10 +606,9 @@ async def list_all_intakes_of_last_uncompleted_interview_detailed(
 )
 async def list_all_intakes_of_interview(
     interview_id: uuid.UUID,
-    study_access: UserStudyAccess = Security(user_has_study_access),
+    guard: StudyGuard = Security(RequireStudy(Capability.DATA_READ)),
     intake_crud: IntakeCRUD = Depends(IntakeCRUD.get_crud),
     interview_crud: InterviewCRUD = Depends(InterviewCRUD.get_crud),
 ) -> List[Intake]:
-    return await intake_crud.list(
-        filter_interview_id=interview_id, filter_study_id=study_access.study.id
-    )
+    await load_interview_in_study(interview_crud, guard.study_id, interview_id)
+    return await intake_crud.list(filter_interview_id=interview_id, filter_study_id=guard.study_id)

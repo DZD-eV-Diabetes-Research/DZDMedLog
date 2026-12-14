@@ -212,6 +212,30 @@ class InHandlerCheck:
         self.checked = True
         return check_study_capability(self.context, study_id, capability, active)
 
+    def require_study_one_of(
+        self, capabilities: Iterable[Capability], study_id: uuid.UUID
+    ) -> StudyAccess:
+        """At least one of the capabilities on the study (alternatives like "delete any" or
+        "delete own"). Refuses like `require_study` with the first capability."""
+        capabilities = list(capabilities)
+        for capability in capabilities:
+            self._assert_declared(capability)
+        self.checked = True
+        study_access = self.context.access.study(study_id)
+        if study_access is not None and any(
+            capability in study_access.capabilities for capability in capabilities
+        ):
+            return study_access
+        if study_access is not None:
+            suppressed = [
+                capability
+                for capability in capabilities
+                if capability in study_access.suppressed_by_deactivation
+            ]
+            if suppressed:
+                return check_study_capability(self.context, study_id, suppressed[0])
+        return check_study_capability(self.context, study_id, capabilities[0])
+
     def require_global(self, capability: Capability) -> None:
         self._assert_declared(capability)
         self.checked = True
@@ -296,6 +320,7 @@ _CHECK_METHODS = frozenset(
     {
         "mark_checked",
         "require_study",
+        "require_study_one_of",
         "require_global",
         "require_any_study",
         "has_study",

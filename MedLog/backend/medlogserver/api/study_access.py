@@ -178,20 +178,6 @@ class UserStudyAccessCollection:
         return self.user_has_access_to(study_id=study_id, as_role="admin")
 
 
-async def user_has_studies_access_map(
-    user: Annotated[User, Security(get_current_user)],
-    study_permisson_crud: Annotated[
-        StudyPermissonCRUD, Depends(StudyPermissonCRUD.get_crud)
-    ],
-    study_crud: Annotated[StudyCRUD, Depends(StudyCRUD.get_crud)],
-) -> UserStudyAccessCollection:
-    access_helper = UserStudyAccessCollection(user=user)
-    await access_helper.init(
-        study_crud=study_crud, study_permisson_crud=study_permisson_crud
-    )
-    return access_helper
-
-
 async def user_has_study_access(
     study_id: uuid.UUID,
     user: Annotated[User, Security(get_current_user)],
@@ -236,44 +222,3 @@ async def user_has_study_access(
             detail=f"No access to study {study_id}.",
         )
     return study_access
-
-
-async def assert_interview_is_part_of_study(
-    study_id: str,
-    interview_id: str,
-    interview_crud: InterviewCRUD,
-):
-    error = HTTPException(
-        status_code=status.HTTP_400_BAD_REQUEST,
-        detail=f"Something went wrong: Interview with id {interview_id} is not part of study with id {study_id}.",
-    )
-    return await interview_crud.assert_belongs_to_study(
-        interview_id=interview_id, study_id=study_id, raise_exception_if_not=error
-    )
-
-
-async def assert_intake_is_part_of_study(
-    study_id: str, intake_id: str, intake_crud: IntakeCRUD, interview_id: str = None
-):
-    error = HTTPException(
-        status_code=status.HTTP_400_BAD_REQUEST,
-        detail=f"Something went wrong: Intake with id {intake_id} is not parts of study with id {study_id}.",
-    )
-    if interview_id is not None:
-        error = HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Something went wrong: Intake with id {intake_id} is not parts of study with id {study_id} or not part of interview with id {interview_id}.",
-        )
-    intake: Intake = await intake_crud.get(
-        id_=intake_id,
-        raise_exception_if_none=HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Something went wrong: Intake with id {intake_id} can not be found in the database.",
-        ),
-    )
-    return await intake_crud.assert_belongs_to_study(
-        intake_id=intake.id,
-        study_id=study_id,
-        interview_id=interview_id,
-        raise_exception_if_not=error,
-    )

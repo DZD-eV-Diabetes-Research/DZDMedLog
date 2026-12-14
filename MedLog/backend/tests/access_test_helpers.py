@@ -155,3 +155,40 @@ def assert_refused(
 def assert_not_found(response: requests.Response, context: str = "") -> None:
     """The answer for a missing object and for one the caller may not see."""
     assert_status(response, 404, context)
+
+
+_drug_id_cache: Dict[str, str] = {}
+
+
+def intake_body() -> Dict[str, Any]:
+    """A valid intake of the dummy drug set."""
+    if "id" not in _drug_id_cache:
+        items = req("api/drug/search", q={"search_term": "Test2Drug"})["items"]
+        assert items, "the dummy drug 'Test2Drug' is not in the drug index"
+        _drug_id_cache["id"] = items[0]["drug"]["id"]
+    return {
+        "drug_id": _drug_id_cache["id"],
+        "intake_start_date": "2024-01-01",
+        "consumed_meds_today": "No",
+        "as_needed_dose_unit": None,
+    }
+
+
+async def _move_interview_created_at(interview_id: uuid.UUID, hours_ago: float) -> None:
+    from medlogserver.model.interview import Interview
+
+    engine = create_async_engine(os.environ["SQL_DATABASE_URL"], poolclass=NullPool)
+    try:
+        async with AsyncSession(engine) as session:
+            interview = await session.get(Interview, uuid.UUID(str(interview_id)))
+            interview.created_at = datetime.datetime.now(datetime.UTC).replace(
+                tzinfo=None
+            ) - datetime.timedelta(hours=hours_ago)
+            session.add(interview)
+            await session.commit()
+    finally:
+        await engine.dispose()
+
+
+def pretend_interview_was_entered_hours_ago(interview_id: uuid.UUID, hours_ago: float) -> None:
+    asyncio.run(_move_interview_created_at(interview_id, hours_ago))

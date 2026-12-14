@@ -257,7 +257,8 @@ def test_owner_cannot_delete_own_interview_after_window(session_db):
     response = req(
         interview_path, method="delete", expected_http_code=403, access_token=token
     )
-    assert "study admin" in response["detail"]
+    assert response["reason"] == "window_expired", response
+    assert response["window_ends_at"], response
     assert req(interview_path, method="get")["id"] == interview["id"]
 
     # a study admin still can
@@ -313,6 +314,7 @@ def test_other_interviewer_delete_error_names_creator():
         access_token=other_token,
     )
     assert "(Jane Doe 419)" in res["detail"], res
+    assert res["reason"] == "ownership", res
 
     # A deactivated creator is still named.
     req(f"/api/user/{owner_id}", method="patch", b={"deactivated": True})
@@ -323,6 +325,7 @@ def test_other_interviewer_delete_error_names_creator():
         access_token=other_token,
     )
     assert "(Jane Doe 419)" in res["detail"], res
+    assert res["reason"] == "ownership", res
 
 
 def test_global_admin_can_delete_old_interview_with_intakes(session_db):

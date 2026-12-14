@@ -64,26 +64,26 @@ PATCH /api/study/{study_id}/event/{event_id}                                    
 DELETE /api/study/{study_id}/event/{event_id}                                           -> RequireStudy study.configure active
 POST /api/study/{study_id}/event/order                                                  -> RequireStudy study.configure active
 GET /api/study/{study_id}/proband/{proband_id}/event                                    -> RequireStudy data.read
-pending GET /api/study/{study_id}/interview                                             -> RequireStudy data.read
-pending GET /api/study/{study_id}/event/{event_id}/interview                            -> RequireStudy data.read
-pending GET /api/study/{study_id}/event/{event_id}/interview/{interview_id}             -> RequireStudy data.read
-pending GET /api/study/{study_id}/proband/{proband_id}/interview                        -> RequireStudy data.read
-pending GET /api/study/{study_id}/proband/{proband_id}/interview/last                   -> RequireStudy data.read
-pending GET /api/study/{study_id}/proband/{proband_id}/interview/current                -> RequireStudy data.read
-pending POST /api/study/{study_id}/event/{event_id}/interview                           -> RequireStudy data.write
-pending PATCH /api/study/{study_id}/event/{event_id}/interview/{interview_id}           -> RequireStudy data.write
-pending DELETE /api/study/{study_id}/event/{event_id}/interview/{interview_id}          -> in_handler data.write,data.manage
-pending GET /api/study/{study_id}/interview/{interview_id}/intake/{intake_id}           -> RequireStudy data.read
-pending POST /api/study/{study_id}/interview/{interview_id}/intake                      -> RequireStudy data.write
-pending PATCH /api/study/{study_id}/interview/{interview_id}/intake/{intake_id}         -> RequireStudy data.write
-pending DELETE /api/study/{study_id}/interview/{interview_id}/intake/{intake_id}        -> in_handler data.write,data.manage
-pending GET /api/study/{study_id}/proband/{proband_id}/intake                           -> RequireStudy data.read
-pending GET /api/study/{study_id}/proband/{proband_id}/intake/details                   -> RequireStudy data.read
-pending GET /api/study/{study_id}/proband/{proband_id}/interview/last/intake            -> RequireStudy data.read
-pending GET /api/study/{study_id}/proband/{proband_id}/interview/last/intake/details    -> RequireStudy data.read
-pending GET /api/study/{study_id}/proband/{proband_id}/interview/current/intake         -> RequireStudy data.read
-pending GET /api/study/{study_id}/proband/{proband_id}/interview/current/intake/details -> RequireStudy data.read
-pending GET /api/study/{study_id}/interview/{interview_id}/intake                       -> RequireStudy data.read
+GET /api/study/{study_id}/interview                                             -> RequireStudy data.read
+GET /api/study/{study_id}/event/{event_id}/interview                            -> RequireStudy data.read
+GET /api/study/{study_id}/event/{event_id}/interview/{interview_id}             -> RequireStudy data.read
+GET /api/study/{study_id}/proband/{proband_id}/interview                        -> RequireStudy data.read
+GET /api/study/{study_id}/proband/{proband_id}/interview/last                   -> RequireStudy data.read
+GET /api/study/{study_id}/proband/{proband_id}/interview/current                -> RequireStudy data.read
+POST /api/study/{study_id}/event/{event_id}/interview                           -> RequireStudy data.write
+PATCH /api/study/{study_id}/event/{event_id}/interview/{interview_id}           -> RequireStudy data.write
+DELETE /api/study/{study_id}/event/{event_id}/interview/{interview_id}          -> in_handler data.write,data.manage
+GET /api/study/{study_id}/interview/{interview_id}/intake/{intake_id}           -> RequireStudy data.read
+POST /api/study/{study_id}/interview/{interview_id}/intake                      -> RequireStudy data.write
+PATCH /api/study/{study_id}/interview/{interview_id}/intake/{intake_id}         -> RequireStudy data.write
+DELETE /api/study/{study_id}/interview/{interview_id}/intake/{intake_id}        -> in_handler data.write,data.manage
+GET /api/study/{study_id}/proband/{proband_id}/intake                           -> RequireStudy data.read
+GET /api/study/{study_id}/proband/{proband_id}/intake/details                   -> RequireStudy data.read
+GET /api/study/{study_id}/proband/{proband_id}/interview/last/intake            -> RequireStudy data.read
+GET /api/study/{study_id}/proband/{proband_id}/interview/last/intake/details    -> RequireStudy data.read
+GET /api/study/{study_id}/proband/{proband_id}/interview/current/intake         -> RequireStudy data.read
+GET /api/study/{study_id}/proband/{proband_id}/interview/current/intake/details -> RequireStudy data.read
+GET /api/study/{study_id}/interview/{interview_id}/intake                       -> RequireStudy data.read
 pending GET /api/drug/search                                                            -> login_only
 pending GET /api/drug/id/{drug_id}                                                      -> login_only
 pending GET /api/drug/field_def                                                         -> login_only

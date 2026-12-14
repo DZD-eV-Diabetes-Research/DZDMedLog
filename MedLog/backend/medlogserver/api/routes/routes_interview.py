@@ -18,12 +18,16 @@ from fastapi.responses import JSONResponse
 from fastapi import Depends, APIRouter
 
 
-from medlogserver.db.user import User, UserCRUD
-from medlogserver.api.auth.security import (
-    user_is_admin,
-    user_is_usermanager,
-    get_current_user,
+from medlogserver.access.capabilities import Capability
+from medlogserver.access.guards import InHandlerCheck, RequireStudy, StudyGuard, in_handler
+from medlogserver.access.loaders import (
+    get_study_of_path,
+    load_event_in_study,
+    load_interview_in_study,
 )
+from medlogserver.access.ownership import assert_can_delete_interview
+from medlogserver.db.user import UserCRUD
+from medlogserver.model.study import Study
 
 from medlogserver.config import Config
 from medlogserver.model.interview import (
@@ -41,12 +45,6 @@ from medlogserver.db.interview import InterviewCRUD
 from medlogserver.db.intake import IntakeCRUD
 from medlogserver.model.event import Event, resolve_interview_event_type
 from medlogserver.db.event import EventCRUD
-from medlogserver.api.study_access import (
-    user_has_studies_access_map,
-    user_has_study_access,
-    UserStudyAccess,
-    UserStudyAccessCollection,
-)
 from medlogserver.api.base import HTTPMessage, HTTPErrorResponeRepresentation
 from medlogserver.api.proband_id import normalize_and_validate_proband_id
 
@@ -73,21 +71,6 @@ def _resolve_event_type_or_422(
         )
 
 
-async def _assert_interview_in_study_or_404(
-    interview_crud: InterviewCRUD, interview_id: uuid.UUID, study_access: UserStudyAccess
-):
-    """The study in the path is what the access check was done for, so an interview of
-    another study must not be reachable through it, even with a matching event id."""
-    await interview_crud.assert_belongs_to_study(
-        interview_id=interview_id,
-        study_id=study_access.study.id,
-        raise_exception_if_not=HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"No interview with id '{interview_id}' found in this study",
-        ),
-    )
-
-
 _event_type_error_response = {
     "model": HTTPErrorResponeRepresentation,
     "description": "`event_type` does not fit the `event_type_mode` of the event, see `event_type`.",
@@ -100,10 +83,11 @@ _event_type_error_response = {
     description=f"List all interviews of one study.",
 )
 async def list_all_interviews_of_study(
-    study_access: UserStudyAccess = Security(user_has_study_access),
+    guard: StudyGuard = Security(RequireStudy(Capability.DATA_READ)),
+    study: Study = Depends(get_study_of_path),
     interview_crud: InterviewCRUD = Depends(InterviewCRUD.get_crud),
 ) -> List[Interview]:
-    return await interview_crud.list(filter_study_id=study_access.study.id)
+    return await interview_crud.list(filter_study_id=study.id)
 
 
 @fast_api_interview_router.get(
@@ -113,12 +97,12 @@ async def list_all_interviews_of_study(
 )
 async def list_interviews_by_study_event(
     event_id: Annotated[uuid.UUID, Path()],
-    study_access: UserStudyAccess = Security(user_has_study_access),
+    guard: StudyGuard = Security(RequireStudy(Capability.DATA_READ)),
+    event_crud: EventCRUD = Depends(EventCRUD.get_crud),
     interview_crud: InterviewCRUD = Depends(InterviewCRUD.get_crud),
 ) -> List[Interview]:
-    return await interview_crud.list(
-        filter_event_id=event_id, filter_study_id=study_access.study.id
-    )
+    await load_event_in_study(event_crud, guard.study_id, event_id)
+    return await interview_crud.list(filter_event_id=event_id, filter_study_id=guard.study_id)
 
 
 @fast_api_interview_router.get(
@@ -129,24 +113,12 @@ async def list_interviews_by_study_event(
 async def get_interview(
     event_id: Annotated[uuid.UUID, Path()],
     interview_id: Annotated[uuid.UUID, Path()],
-    study_access: UserStudyAccess = Security(user_has_study_access),
+    guard: StudyGuard = Security(RequireStudy(Capability.DATA_READ)),
     interview_crud: InterviewCRUD = Depends(InterviewCRUD.get_crud),
 ) -> Interview:
-    await _assert_interview_in_study_or_404(interview_crud, interview_id, study_access)
-    interview: Interview = await interview_crud.get(
-        interview_id,
-        raise_exception_if_none=HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"No interview with id '{interview_id}'",
-        ),
+    return await load_interview_in_study(
+        interview_crud, guard.study_id, interview_id, event_id=event_id
     )
-    if interview.event_id == event_id:
-        return interview
-    else:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No interview with this id under this event available",
-        )
 
 
 @fast_api_interview_router.get(
@@ -156,13 +128,14 @@ async def get_interview(
 )
 async def list_interviews_of_proband(
     proband_id: Annotated[str, Path()],
-    study_access: UserStudyAccess = Security(user_has_study_access),
+    guard: StudyGuard = Security(RequireStudy(Capability.DATA_READ)),
+    study: Study = Depends(get_study_of_path),
     interview_crud: InterviewCRUD = Depends(InterviewCRUD.get_crud),
 ) -> List[Interview]:
     return await interview_crud.list(
         filter_proband_external_id=proband_id,
-        filter_study_id=study_access.study.id,
-        proband_external_id_normalization=study_access.study.proband_external_id_normalization,
+        filter_study_id=study.id,
+        proband_external_id_normalization=study.proband_external_id_normalization,
     )
 
 
@@ -184,14 +157,15 @@ async def list_interviews_of_proband(
 )
 async def get_last_completed_interview(
     proband_id: Annotated[str, Path()],
-    study_access: UserStudyAccess = Security(user_has_study_access),
+    guard: StudyGuard = Security(RequireStudy(Capability.DATA_READ)),
+    study: Study = Depends(get_study_of_path),
     interview_crud: InterviewCRUD = Depends(InterviewCRUD.get_crud),
 ) -> Optional[Interview]:
     interview = await interview_crud.get_last_by_proband(
-        study_id=study_access.study.id,
+        study_id=study.id,
         proband_external_id=proband_id,
         completed=True,
-        proband_external_id_normalization=study_access.study.proband_external_id_normalization,
+        proband_external_id_normalization=study.proband_external_id_normalization,
     )
     if interview is None:
         # https://fastapi.tiangolo.com/advanced/additional-responses/#additional-response-with-model
@@ -221,14 +195,15 @@ async def get_last_completed_interview(
 )
 async def get_last_non_completed_interview(
     proband_id: Annotated[str, Path()],
-    study_access: UserStudyAccess = Security(user_has_study_access),
+    guard: StudyGuard = Security(RequireStudy(Capability.DATA_READ)),
+    study: Study = Depends(get_study_of_path),
     interview_crud: InterviewCRUD = Depends(InterviewCRUD.get_crud),
 ) -> Optional[Interview]:
     interview = await interview_crud.get_last_by_proband(
-        study_id=study_access.study.id,
+        study_id=study.id,
         proband_external_id=proband_id,
         completed=False,
-        proband_external_id_normalization=study_access.study.proband_external_id_normalization,
+        proband_external_id_normalization=study.proband_external_id_normalization,
     )
     if interview is None:
         return Response(
@@ -249,34 +224,18 @@ async def get_last_non_completed_interview(
 async def create_interview(
     interview: Annotated[InterviewCreateAPI, Body()],
     event_id: Annotated[uuid.UUID, Path()],
-    user: Annotated[User, Security(get_current_user)],
-    study_access: UserStudyAccess = Security(user_has_study_access),
+    guard: StudyGuard = Security(RequireStudy(Capability.DATA_WRITE)),
+    study: Study = Depends(get_study_of_path),
     event_crud: EventCRUD = Depends(EventCRUD.get_crud),
     interview_crud: InterviewCRUD = Depends(InterviewCRUD.get_crud),
 ) -> Interview:
-    if not study_access.user_is_study_interviewer():
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="User not authorized to create interview in this study",
-        )
-    event: Event = await event_crud.get(
-        event_id,
-        raise_exception_if_none=HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"No event found with id '{event_id}'",
-        ),
-    )
-    if event.study_id != study_access.study.id:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"No event found with id '{event_id}' in this study",
-        )
+    event: Event = await load_event_in_study(event_crud, guard.study_id, event_id)
 
     # Backend is authoritative: normalize the proband ID per the study rule and validate it
     # against the study's configured pattern. Raises HTTP 422 (with the study error text) on
     # mismatch. The returned value is the canonical/normalized ID used for lookup and storage.
     interview.proband_external_id = normalize_and_validate_proband_id(
-        study_access.study, interview.proband_external_id
+        study, interview.proband_external_id
     )
 
     # https://github.com/DZD-eV-Diabetes-Research/DZDMedLog/issues/127
@@ -285,7 +244,7 @@ async def create_interview(
     existing_interview = await interview_crud.list(
         filter_event_id=event_id,
         filter_proband_external_id=interview.proband_external_id,
-        proband_external_id_normalization=study_access.study.proband_external_id_normalization,
+        proband_external_id_normalization=study.proband_external_id_normalization,
     )
     if len(existing_interview) != 0:
         raise HTTPException(
@@ -299,7 +258,7 @@ async def create_interview(
     )
     interview_create = InterviewCreate(
         event_id=event.id,
-        interviewer_user_id=user.id,
+        interviewer_user_id=guard.user.id,
         **interview.model_dump(exclude_unset=True),
     )
     # create_interview_.event_id = event_id
@@ -325,23 +284,15 @@ async def update_interview(
     interview_id: uuid.UUID,
     event_id: uuid.UUID,
     interview_update: InterviewUpdateAPI,
-    study_access: UserStudyAccess = Security(user_has_study_access),
+    guard: StudyGuard = Security(RequireStudy(Capability.DATA_WRITE)),
     event_crud: EventCRUD = Depends(EventCRUD.get_crud),
     interview_crud: InterviewCRUD = Depends(InterviewCRUD.get_crud),
     intake_crud: IntakeCRUD = Depends(IntakeCRUD.get_crud),
 ) -> Interview:
-    if not study_access.user_is_study_interviewer():
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="User not authorized to update interview in this study",
-        )
-    await _assert_interview_in_study_or_404(interview_crud, interview_id, study_access)
-    interview_from_db: Interview = await interview_crud.get(interview_id)
-    if interview_from_db is None or interview_from_db.event_id != event_id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No interview with this id under this event available",
-        )
+    event: Event = await load_event_in_study(event_crud, guard.study_id, event_id)
+    interview_from_db: Interview = await load_interview_in_study(
+        interview_crud, guard.study_id, interview_id, event_id=event_id
+    )
     # "No meds taken" contradicts existing intakes (issue #409). Adding an intake does
     # the reverse and switches the answer to true (issue #404).
     if (
@@ -358,7 +309,6 @@ async def update_interview(
                 "Delete the intakes first."
             ),
         )
-    event: Event = await event_crud.get(event_id)
     # Also fills in the type of an interview created before the event got a "fixed" or
     # "default" event type, and asks for one under "required_choice".
     event_type = _resolve_event_type_or_422(
@@ -389,11 +339,11 @@ async def update_interview(
         status.HTTP_403_FORBIDDEN: {
             "model": HTTPErrorResponeRepresentation,
             "description": (
-                "Caller has no interviewer-level access on this study, "
-                "is an interviewer but did not create this interview (the message names the "
-                "interviewer who created it), "
-                "or created it but the self-delete window (`self_delete_until_utc`) has passed. "
-                "Only a study/global admin can delete it then."
+                "Caller holds neither `data.manage` nor `data.write` on this study (reason "
+                "`missing_capability`), the study is deactivated (`study_deactivated`), the "
+                "caller did not create this interview (`ownership`, the message names the "
+                "interviewer who created it), or the self-delete window "
+                "(`self_delete_until_utc`) has passed (`window_expired`)."
             ),
         },
         status.HTTP_404_NOT_FOUND: {
@@ -403,8 +353,9 @@ async def update_interview(
         status.HTTP_409_CONFLICT: {
             "model": HTTPErrorResponeRepresentation,
             "description": (
-                "Caller is the interviewer who created the interview, but it has intakes. "
-                "Delete the intakes first, or ask a study admin."
+                "Caller is the interviewer who created the interview, but it has intakes "
+                "(reason `has_intakes`). Delete the intakes first, or ask someone with "
+                "`data.manage`."
             ),
         },
     },
@@ -412,8 +363,10 @@ async def update_interview(
 async def delete_interview(
     interview_id: Annotated[uuid.UUID, Path(description="ID of the interview to delete.")],
     event_id: Annotated[uuid.UUID, Path(description="ID of the event the interview belongs to.")],
-    current_user: Annotated[User, Security(get_current_user)],
-    study_access: UserStudyAccess = Security(user_has_study_access),
+    study_id: Annotated[uuid.UUID, Path()],
+    check: InHandlerCheck = Security(
+        in_handler([Capability.DATA_WRITE, Capability.DATA_MANAGE])
+    ),
     interview_crud: InterviewCRUD = Depends(InterviewCRUD.get_crud),
     intake_crud: IntakeCRUD = Depends(IntakeCRUD.get_crud),
     user_crud: UserCRUD = Depends(UserCRUD.get_crud),
@@ -421,10 +374,10 @@ async def delete_interview(
     """
     Delete an interview.
 
-    **Study/global admins** can delete any interview at any time. Its intake records are
-    deleted with it (cascade delete).
+    **Holders of `data.manage`** (study admin, admin) can delete any interview at any time.
+    Its intake records are deleted with it (cascade delete).
 
-    **The interviewer who created the interview** can delete it only
+    **The interviewer who created the interview** (`data.write`) can delete it only
 
     * while it has no intakes (`409` otherwise), and
     * within `INTERVIEW_SELF_DELETE_WINDOW_HOURS` hours after it was entered into MedLog
@@ -434,56 +387,31 @@ async def delete_interview(
     Other interviewers get a `403` whose message names the interviewer who created the
     interview (display name), so they know whom to ask. Deleting an interview does not delete the parent event.
     """
-    if not study_access.user_is_study_interviewer():
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not authorized to delete interview",
-        )
-    await _assert_interview_in_study_or_404(interview_crud, interview_id, study_access)
-    interview = await interview_crud.get(
-        interview_id,
-        raise_exception_if_none=HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"No interview with id '{interview_id}'",
-        ),
+    # Checked before the interview is loaded: without either right the caller learns
+    # nothing about which interviews exist.
+    study_access = check.require_study_one_of(
+        [Capability.DATA_WRITE, Capability.DATA_MANAGE], study_id
     )
-    if interview.event_id != event_id:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"No interview with id '{interview_id}' found under this event",
-        )
-    if not study_access.user_is_study_admin():
-        # Self-delete by the creating interviewer (issue #409)
-        if interview.interviewer_user_id != current_user.id:
-            # Name the creator so the caller knows whom to ask (issue #419).
-            # A deactivated creator is still named; the message works without a name too.
-            creator = await user_crud.get(
-                interview.interviewer_user_id, show_deactivated=True
-            )
-            creator_name = f" ({creator.display_name})" if creator else ""
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=(
-                    "Not authorized to delete this interview. Only a study admin or the "
-                    f"interviewer who created it{creator_name} can delete it."
-                ),
-            )
-        # Window first: after it, deleting the intakes would not help either.
-        delete_until = interview_self_delete_until(interview.created_at)
-        if get_now_datetime_witout_timezone() >= delete_until:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=(
-                    f"Interviewers can only delete their own interviews within "
-                    f"{config.INTERVIEW_SELF_DELETE_WINDOW_HOURS} hours after entering them "
-                    f"(until {delete_until.isoformat()} UTC). Ask a study admin to delete the interview."
-                ),
-            )
-        if await intake_crud.interview_has_intakes(interview_id):
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="The interview has intakes. Delete the intakes first, or ask a study admin to delete the interview.",
-            )
+    interview = await load_interview_in_study(
+        interview_crud, study_id, interview_id, event_id=event_id
+    )
+    user_id = check.context.user_id
+    creator_display_name = None
+    if interview.interviewer_user_id != user_id:
+        # Name the creator so the caller knows whom to ask (issue #419). A deactivated
+        # creator is still named.
+        creator = await user_crud.get(interview.interviewer_user_id, show_deactivated=True)
+        creator_display_name = creator.display_name if creator else None
+    assert_can_delete_interview(
+        study_access,
+        user_id=user_id,
+        interviewer_user_id=interview.interviewer_user_id,
+        self_delete_until=interview_self_delete_until(interview.created_at),
+        has_intakes=await intake_crud.interview_has_intakes(interview_id),
+        now=get_now_datetime_witout_timezone(),
+        creator_display_name=creator_display_name,
+        study_name=check.context.study_name(study_id),
+    )
     await intake_crud.delete_by_interview_id(interview_id)
     await interview_crud.delete(
         id_=interview_id,
