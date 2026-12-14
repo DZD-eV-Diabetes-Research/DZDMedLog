@@ -527,6 +527,56 @@ def test_migrated_grants_resolve_to_the_old_rights(migration_db):
     assert not access_of("p-none").has_study(Capability.STUDY_VIEW, mapped)
 
 
+def test_access_context_reads_old_rights_like_the_migration_copied_them(migration_db):
+    """Until the old storage is removed the access context translates it at runtime
+    (`access/legacy_rights.py`). Both translations must give the same rights."""
+    from medlogserver.access.legacy_rights import grants_from_legacy_rights
+    from medlogserver.access.resolver import GrantInput, StudyState, resolve
+
+    engine = migration_db
+    _migrate("upgrade", REVISION_BEFORE)
+    ids = _seed(engine)
+    _migrate("upgrade", REVISION)
+
+    tables = _tables(engine)
+    with engine.connect() as conn:
+        roles = {
+            row.id: row.roles
+            for row in conn.execute(sa.select(tables["user"].c.id, tables["user"].c.roles))
+        }
+        permissions = conn.execute(sa.select(tables["study_permission"])).all()
+    grants = _grants(engine)
+    studies = [
+        StudyState(id=ids["studies"][name], no_permissions=open_, deactivated=old)
+        for name, open_, old in STUDIES
+    ]
+    now = datetime.datetime(2026, 12, 14)
+
+    def rights(access):
+        return (
+            access.instance_capabilities,
+            {study_id: study.capabilities for study_id, study in access.studies.items()},
+        )
+
+    for user_name, user_id in ids["users"].items():
+        migrated = [
+            GrantInput(
+                role=grant.role, scope=grant.scope, source=grant.source, study_id=grant.study_id
+            )
+            for grant in grants.values()
+            if grant.user_id == user_id
+        ]
+        translated = grants_from_legacy_rights(
+            roles[user_id],
+            [row for row in permissions if row.user_id == user_id],
+            admin_role_name=ADMIN_ROLE_NAME,
+            usermanager_role_name=USERMANAGER_ROLE_NAME,
+        )
+        from_migration = resolve(user_active=True, grants=migrated, studies=studies, now=now)
+        from_runtime = resolve(user_active=True, grants=translated, studies=studies, now=now)
+        assert rights(from_runtime) == rights(from_migration), user_name
+
+
 def test_migration_downgrade_keeps_old_rights_and_upgrades_again(migration_db):
     engine = migration_db
     _migrate("upgrade", REVISION_BEFORE)

@@ -3,6 +3,9 @@
 Guards depend on `get_access_context`. It loads the inputs of the resolver once per request
 (grants of the user, study states, token scope) and caches the result for the request, FastAPI
 resolves a dependency only once per request.
+
+Until the old role and permission storage is removed, the rights stored there count as well
+(see `legacy_rights.py`).
 """
 
 from dataclasses import dataclass, field
@@ -12,6 +15,7 @@ import uuid
 
 from fastapi import Depends
 
+from medlogserver.access.legacy_rights import grants_from_legacy_rights
 from medlogserver.access.resolver import (
     EffectiveAccess,
     GrantInput,
@@ -20,10 +24,14 @@ from medlogserver.access.resolver import (
     resolve,
 )
 from medlogserver.api.auth.security import get_current_user
+from medlogserver.config import Config
 from medlogserver.db.access_grant import AccessGrantCRUD
 from medlogserver.db.study import StudyCRUD
+from medlogserver.db.study_permission import StudyPermissonCRUD
 from medlogserver.model._base_model import get_now_datetime_witout_timezone
 from medlogserver.model.user import User
+
+config = Config()
 
 
 @dataclass
@@ -44,6 +52,7 @@ class AccessContext:
 async def load_access_context(
     grant_crud: AccessGrantCRUD,
     study_crud: StudyCRUD,
+    study_permission_crud: StudyPermissonCRUD,
     user: User,
     *,
     now: Optional[datetime.datetime] = None,
@@ -52,25 +61,33 @@ async def load_access_context(
 ) -> AccessContext:
     """Load the grants of `user` and the state of every study, and resolve them.
 
-    Two queries per request: the grants of one user, and id, flags and name of every
-    study (a MedLog instance holds few studies). Deactivated studies are included, the
-    resolver decides what they still allow.
+    Three queries per request: the grants of one user, the old study permission rows of
+    that user, and id, flags and name of every study (a MedLog instance holds few studies).
+    Deactivated studies are included, the resolver decides what they still allow.
     """
     grant_rows = await grant_crud.list_by_user(user.id)
+    study_permission_rows = await study_permission_crud.list_flags_of_user(user.id)
     study_rows = await study_crud.list_access_states()
+    stored_grants = [
+        GrantInput(
+            role=grant.role,
+            scope=grant.scope,
+            source=grant.source,
+            study_id=grant.study_id,
+            expires_at=grant.expires_at,
+            grant_id=grant.id,
+        )
+        for grant in grant_rows
+    ]
+    legacy_grants = grants_from_legacy_rights(
+        user.roles,
+        study_permission_rows,
+        admin_role_name=config.ADMIN_ROLE_NAME,
+        usermanager_role_name=config.USERMANAGER_ROLE_NAME,
+    )
     access = resolve(
         user_active=not user.deactivated,
-        grants=[
-            GrantInput(
-                role=grant.role,
-                scope=grant.scope,
-                source=grant.source,
-                study_id=grant.study_id,
-                expires_at=grant.expires_at,
-                grant_id=grant.id,
-            )
-            for grant in grant_rows
-        ],
+        grants=stored_grants + legacy_grants,
         studies=[
             StudyState(
                 id=study.id, no_permissions=study.no_permissions, deactivated=study.deactivated
@@ -93,10 +110,11 @@ async def get_access_context(
     user: User = Depends(get_current_user),
     grant_crud: AccessGrantCRUD = Depends(AccessGrantCRUD.get_crud),
     study_crud: StudyCRUD = Depends(StudyCRUD.get_crud),
+    study_permission_crud: StudyPermissonCRUD = Depends(StudyPermissonCRUD.get_crud),
 ) -> AccessContext:
     """The access context of the request, resolved once per request.
 
     Token presets are not applied yet: every token acts with the full rights of its
     user, as before.
     """
-    return await load_access_context(grant_crud, study_crud, user)
+    return await load_access_context(grant_crud, study_crud, study_permission_crud, user)

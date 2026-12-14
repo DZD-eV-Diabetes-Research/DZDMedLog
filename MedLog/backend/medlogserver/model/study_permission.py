@@ -22,6 +22,7 @@ from sqlmodel import (
     Relationship,
 )
 from datetime import datetime
+from dataclasses import dataclass
 import uuid
 from uuid import UUID
 
@@ -119,3 +120,14 @@ class StudyPermisson(StudyPermissonBase, BaseTable, table=True):
             "viewonly": True,
         }
     )
+
+
+@dataclass(frozen=True)
+class StudyPermissionFlags:
+    """The flags of one `study_permission` row, read by the access context until the
+    old permission table is removed."""
+
+    study_id: uuid.UUID
+    is_study_viewer: bool
+    is_study_interviewer: bool
+    is_study_admin: bool

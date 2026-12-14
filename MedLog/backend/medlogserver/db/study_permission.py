@@ -30,6 +30,7 @@ from medlogserver.model.study_permission import (
     StudyPermisson,
     StudyPermissonUpdate,
     StudyPermissionRead,
+    StudyPermissionFlags,
 )
 from medlogserver.db._base_crud import create_crud_base
 from medlogserver.api.paginator import QueryParamsInterface
@@ -74,6 +75,26 @@ class StudyPermissonCRUD(
             query = pagination.append_to_query(query)
         results = await self.session.exec(statement=query)
         return results.all()
+
+    async def list_flags_of_user(self, user_id: uuid.UUID) -> List[StudyPermissionFlags]:
+        """Study id and permission flags of every row of the user, without the joined
+        user and study objects. The access context reads this on every request."""
+        query = select(
+            StudyPermisson.study_id,
+            StudyPermisson.is_study_viewer,
+            StudyPermisson.is_study_interviewer,
+            StudyPermisson.is_study_admin,
+        ).where(StudyPermisson.user_id == user_id)
+        rows = (await self.session.exec(statement=query)).all()
+        return [
+            StudyPermissionFlags(
+                study_id=row.study_id,
+                is_study_viewer=bool(row.is_study_viewer),
+                is_study_interviewer=bool(row.is_study_interviewer),
+                is_study_admin=bool(row.is_study_admin),
+            )
+            for row in rows
+        ]
 
     async def get(
         self,
