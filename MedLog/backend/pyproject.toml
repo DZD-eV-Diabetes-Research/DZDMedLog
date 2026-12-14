@@ -83,3 +83,6 @@ log_cli = true
 log_cli_level = "INFO"
 log_cli_format = "%(asctime)s  %(levelname)-8s  %(name)s — %(message)s"
 log_cli_date_format = "%H:%M:%S"
+markers = [
+    "no_live_server: in-process test that needs neither the live server nor the session database. A run that selects only such tests does not start them.",
+]

@@ -374,8 +374,25 @@ def _start_subprocess(
     return proc
 
 
+def _only_in_process_tests(session) -> bool:
+    """True if every selected test is marked `no_live_server`.
+
+    Iterating on in-process tests (resolver, migrations, config) then takes seconds instead of
+    waiting for the server start and the initial drug import.
+    """
+    items = getattr(session, "items", None) or []
+    return bool(items) and all(
+        item.get_closest_marker("no_live_server") is not None for item in items
+    )
+
+
 @pytest.fixture(scope="session", autouse=True)
-def live_server(database):
+def live_server(request):
+    if _only_in_process_tests(request.session):
+        logger.info("Only in-process tests selected, the live server is not started.")
+        yield
+        return
+    request.getfixturevalue("database")
     import requests
     import urllib3
     from utils import (

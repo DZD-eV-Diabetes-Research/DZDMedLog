@@ -1,0 +1,132 @@
+"""Uniform, explainable access errors.
+
+Every refusal carries a machine readable `reason` next to the German, user facing `detail`, so
+the client can explain why something is not possible and who can do it instead:
+
+    {"detail": "...", "reason": "missing_capability", "missing_capability": "export.run",
+     "roles_providing_it": ["Datenexport", "Studienleitung", "Administration"]}
+
+Rules:
+
+* no `study.view` on the study: 404, as if the study did not exist
+* `study.view`, but a capability is missing: 403 `missing_capability`
+* the capability exists, but the study is deactivated: 403 `study_deactivated`
+* a missing right never answers 401, the client treats 401 as "log in again"
+"""
+
+import datetime
+from enum import StrEnum
+from typing import Any, Dict, List, Optional
+import uuid
+
+from fastapi import HTTPException, Request, status
+from fastapi.responses import JSONResponse
+
+from medlogserver.access.capabilities import CAPABILITIES, Capability
+from medlogserver.access.roles import roles_providing
+
+
+class DenialReason(StrEnum):
+    MISSING_CAPABILITY = "missing_capability"
+    STUDY_DEACTIVATED = "study_deactivated"
+    OWNERSHIP = "ownership"
+    WINDOW_EXPIRED = "window_expired"
+    HAS_INTAKES = "has_intakes"
+    MANAGED_BY_IDP = "managed_by_idp"
+    MANAGED_BY_CONFIG = "managed_by_config"
+    SELF_ACTION = "self_action"
+    LAST_ADMIN = "last_admin"
+    PRIVILEGED_TARGET = "privileged_target"
+
+
+class AccessDenied(Exception):
+    """A refused action. Rendered by `access_denied_handler` with top level fields."""
+
+    def __init__(
+        self,
+        detail: str,
+        reason: DenialReason,
+        status_code: int = status.HTTP_403_FORBIDDEN,
+        missing_capability: Optional[Capability] = None,
+        roles_providing_it: Optional[List[str]] = None,
+        study_deactivated: Optional[bool] = None,
+        window_ends_at: Optional[datetime.datetime] = None,
+    ):
+        super().__init__(detail)
+        self.detail = detail
+        self.reason = reason
+        self.status_code = status_code
+        self.missing_capability = missing_capability
+        self.roles_providing_it = roles_providing_it
+        self.study_deactivated = study_deactivated
+        self.window_ends_at = window_ends_at
+
+    def to_body(self) -> Dict[str, Any]:
+        body: Dict[str, Any] = {"detail": self.detail, "reason": str(self.reason)}
+        if self.missing_capability is not None:
+            body["missing_capability"] = str(self.missing_capability)
+        if self.roles_providing_it is not None:
+            body["roles_providing_it"] = self.roles_providing_it
+        if self.study_deactivated is not None:
+            body["study_deactivated"] = self.study_deactivated
+        if self.window_ends_at is not None:
+            body["window_ends_at"] = self.window_ends_at.isoformat()
+        return body
+
+
+async def access_denied_handler(request: Request, error: AccessDenied) -> JSONResponse:
+    return JSONResponse(status_code=error.status_code, content=error.to_body())
+
+
+def role_labels_providing(capability: Capability) -> List[str]:
+    return [role.label for role in roles_providing(capability)]
+
+
+def _join_labels(labels: List[str]) -> str:
+    if len(labels) <= 1:
+        return "".join(labels)
+    return ", ".join(labels[:-1]) + " und " + labels[-1]
+
+
+def missing_capability(capability: Capability, study_name: Optional[str] = None) -> AccessDenied:
+    labels = role_labels_providing(capability)
+    where = f" in der Studie „{study_name}“" if study_name else ""
+    detail = (
+        f"Dafür fehlt das Recht „{CAPABILITIES[capability].label}“{where}. "
+        f"Das dürfen: {_join_labels(labels)}."
+    )
+    return AccessDenied(
+        detail=detail,
+        reason=DenialReason.MISSING_CAPABILITY,
+        missing_capability=capability,
+        roles_providing_it=labels,
+    )
+
+
+def study_deactivated(study_name: Optional[str]) -> AccessDenied:
+    """The caller holds the capability, but the study is deactivated."""
+    name = f"„{study_name}“ " if study_name else ""
+    return AccessDenied(
+        detail=(
+            f"Die Studie {name}ist deaktiviert. Das ist erst nach einer Reaktivierung "
+            "wieder möglich."
+        ),
+        reason=DenialReason.STUDY_DEACTIVATED,
+        study_deactivated=True,
+    )
+
+
+def study_not_found(study_id: uuid.UUID) -> HTTPException:
+    # Deliberately the same answer for "does not exist" and "not visible to you".
+    return HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail=f"Study with id {study_id} does not exist.",
+    )
+
+
+def object_not_found(kind: str, object_id) -> HTTPException:
+    """An object that does not exist, or does not belong to the study in the path."""
+    return HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail=f"No {kind} with id '{object_id}' in this study.",
+    )

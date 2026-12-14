@@ -39,6 +39,26 @@ class InterviewCRUD(
         update_model=InterviewUpdate,
     )
 ):
+    async def get_if_belongs_to_study(
+        self,
+        study_id: uuid.UUID,
+        interview_id: uuid.UUID,
+        event_id: Optional[uuid.UUID] = None,
+        raise_exception_if_none: Exception = None,
+    ) -> Optional[Interview]:
+        """The interview, only if it belongs to the study (and to the event, if given)."""
+        query = (
+            select(Interview)
+            .join(Event, Event.id == Interview.event_id)
+            .where(and_(Interview.id == interview_id, Event.study_id == study_id))
+        )
+        if event_id is not None:
+            query = query.where(Interview.event_id == event_id)
+        interview = (await self.session.exec(query)).first()
+        if interview is None and raise_exception_if_none:
+            raise raise_exception_if_none
+        return interview
+
     async def list(
         self,
         filter_event_id: str = None,

@@ -38,6 +38,18 @@ log = get_logger()
 config = Config()
 
 
+# The worker task names an export job can have, and the tag export jobs carry.
+EXPORT_TASK_NAMES = frozenset({Tasks.EXPORT_STUDY_INTAKES.name})
+EXPORT_TAG = "export"
+
+
+def is_export_job_of_study(job: WorkerJob, study_id: uuid.UUID) -> bool:
+    if job.task_name not in EXPORT_TASK_NAMES and EXPORT_TAG not in (job.tags or []):
+        return False
+    job_study_id = (job.task_params or {}).get("study_id")
+    return job_study_id is not None and str(job_study_id) == str(study_id)
+
+
 class WorkerJobCRUD(
     create_crud_base(
         table_model=WorkerJob,
@@ -46,6 +58,23 @@ class WorkerJobCRUD(
         update_model=WorkerJobUpdate,
     )
 ):
+    async def get_export_job_if_belongs_to_study(
+        self,
+        study_id: uuid.UUID,
+        job_id: uuid.UUID,
+        raise_exception_if_none: Exception = None,
+    ) -> Optional[WorkerJob]:
+        """An export job of this study. Other jobs (drug imports, exports of other
+        studies) count as not found."""
+        job = (
+            await self.session.exec(select(WorkerJob).where(WorkerJob.id == job_id))
+        ).first()
+        if job is None or not is_export_job_of_study(job, study_id):
+            if raise_exception_if_none:
+                raise raise_exception_if_none
+            return None
+        return job
+
     async def create(
         self,
         obj: WorkerJobCreate,

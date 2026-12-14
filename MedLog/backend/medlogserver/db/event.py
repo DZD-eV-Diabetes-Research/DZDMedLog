@@ -31,6 +31,19 @@ config = Config()
 
 
 class EventCRUD(create_crud_base(Event, EventRead, EventCreate, EventUpdate)):
+    async def get_if_belongs_to_study(
+        self,
+        study_id: uuid.UUID,
+        event_id: uuid.UUID,
+        raise_exception_if_none: Exception = None,
+    ) -> Optional[Event]:
+        """The event, only if it belongs to the study."""
+        query = select(Event).where(Event.id == event_id, Event.study_id == study_id)
+        event = (await self.session.exec(query)).first()
+        if event is None and raise_exception_if_none:
+            raise raise_exception_if_none
+        return event
+
     async def count(
         self,
         filter_study_id: uuid.UUID | str = None,

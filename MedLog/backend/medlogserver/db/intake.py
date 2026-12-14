@@ -50,6 +50,27 @@ class IntakeCRUD(
         update_model=IntakeUpdate,
     )
 ):
+    async def get_if_belongs_to_study(
+        self,
+        study_id: uuid.UUID,
+        intake_id: uuid.UUID,
+        interview_id: Optional[uuid.UUID] = None,
+        raise_exception_if_none: Exception = None,
+    ) -> Optional[Intake]:
+        """The intake, only if it belongs to the study (and to the interview, if given)."""
+        query = (
+            select(Intake)
+            .join(Interview, Interview.id == Intake.interview_id)
+            .join(Event, Event.id == Interview.event_id)
+            .where(and_(Intake.id == intake_id, Event.study_id == study_id))
+        )
+        if interview_id is not None:
+            query = query.where(Intake.interview_id == interview_id)
+        intake = (await self.session.exec(query)).first()
+        if intake is None and raise_exception_if_none:
+            raise raise_exception_if_none
+        return intake
+
     async def _plausibility_reference(
         self, interview_id: Optional[UUID]
     ) -> IntakeReference:
