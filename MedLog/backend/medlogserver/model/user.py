@@ -170,3 +170,8 @@ class User(_UserWithName, UserUpdateByAdmin, TimestampModel, table=True):
         default=None,
         description="Last time (UTC) the user logged in via an OpenID Connect provider. Roles and study permissions of OIDC users are synced from the provider at login. `null` if the user never logged in via OIDC.",
     )
+    expected_auth_source: Optional[str] = Field(
+        default=None,
+        max_length=16,
+        description="How this account is expected to log in: `local` or `oidc`. Set when an account is created in advance for a user who will log in via an OpenID Connect provider. `null` if not set.",
+    )

@@ -6,10 +6,24 @@ resolves a dependency only once per request.
 """
 
 from dataclasses import dataclass, field
+import datetime
 from typing import Any, Dict, Optional
 import uuid
 
-from medlogserver.access.resolver import EffectiveAccess
+from fastapi import Depends
+
+from medlogserver.access.resolver import (
+    EffectiveAccess,
+    GrantInput,
+    StudyState,
+    TokenScope,
+    resolve,
+)
+from medlogserver.api.auth.security import get_current_user
+from medlogserver.db.access_grant import AccessGrantCRUD
+from medlogserver.db.study import StudyCRUD
+from medlogserver.model._base_model import get_now_datetime_witout_timezone
+from medlogserver.model.user import User
 
 
 @dataclass
@@ -27,9 +41,62 @@ class AccessContext:
         return self.study_names.get(study_id)
 
 
-async def get_access_context() -> AccessContext:
-    """Placeholder, replaced by the database backed implementation.
+async def load_access_context(
+    grant_crud: AccessGrantCRUD,
+    study_crud: StudyCRUD,
+    user: User,
+    *,
+    now: Optional[datetime.datetime] = None,
+    token_scope: Optional[TokenScope] = None,
+    token_auth_id: Optional[uuid.UUID] = None,
+) -> AccessContext:
+    """Load the grants of `user` and the state of every study, and resolve them.
 
-    Tests override this dependency (`app.dependency_overrides`).
+    Two queries per request: the grants of one user, and id, flags and name of every
+    study (a MedLog instance holds few studies). Deactivated studies are included, the
+    resolver decides what they still allow.
     """
-    raise NotImplementedError("The access context is not wired to the database yet")
+    grant_rows = await grant_crud.list_by_user(user.id)
+    study_rows = await study_crud.list_access_states()
+    access = resolve(
+        user_active=not user.deactivated,
+        grants=[
+            GrantInput(
+                role=grant.role,
+                scope=grant.scope,
+                source=grant.source,
+                study_id=grant.study_id,
+                expires_at=grant.expires_at,
+                grant_id=grant.id,
+            )
+            for grant in grant_rows
+        ],
+        studies=[
+            StudyState(
+                id=study.id, no_permissions=study.no_permissions, deactivated=study.deactivated
+            )
+            for study in study_rows
+        ],
+        now=now or get_now_datetime_witout_timezone(),
+        token_scope=token_scope,
+    )
+    return AccessContext(
+        user_id=user.id,
+        user=user,
+        access=access,
+        study_names={study.id: study.display_name for study in study_rows},
+        token_auth_id=token_auth_id,
+    )
+
+
+async def get_access_context(
+    user: User = Depends(get_current_user),
+    grant_crud: AccessGrantCRUD = Depends(AccessGrantCRUD.get_crud),
+    study_crud: StudyCRUD = Depends(StudyCRUD.get_crud),
+) -> AccessContext:
+    """The access context of the request, resolved once per request.
+
+    Token presets are not applied yet: every token acts with the full rights of its
+    user, as before.
+    """
+    return await load_access_context(grant_crud, study_crud, user)

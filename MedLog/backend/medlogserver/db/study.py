@@ -1,4 +1,4 @@
-from typing import AsyncGenerator, List, Optional, Literal, Sequence, Annotated, Dict
+from typing import AsyncGenerator, List, Optional, Literal, Sequence, Annotated, Dict, Tuple
 from pydantic import validate_email, StringConstraints, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 from fastapi import Depends
@@ -48,6 +48,14 @@ class StudyCRUD(
             query = pagination.append_to_query(query)
         results = await self.session.exec(statement=query)
         return results.all()
+
+    async def list_access_states(self) -> List[Tuple[UUID, bool, bool, Optional[str]]]:
+        """(id, no_permissions, deactivated, display_name) of every study, deactivated
+        ones included: the input of the access resolver."""
+        query = select(
+            Study.id, Study.no_permissions, Study.deactivated, Study.display_name
+        )
+        return list((await self.session.exec(query)).all())
 
     async def get(
         self,

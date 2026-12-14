@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MedLog REST API",
-    "version": "1.0.12b2.post1.dev3+g2e551cd42.d20261208"
+    "version": "1.0.13b2.post1.dev0+g74ea1d0c6.d20261214"
   },
   "paths": {
     "/api/health": {
@@ -950,7 +950,8 @@
                 "deactivated",
                 "is_email_verified",
                 "user_name",
-                "last_oidc_login_at"
+                "last_oidc_login_at",
+                "expected_auth_source"
               ],
               "type": "string",
               "description": "Order the result set by this attribute",
@@ -1366,7 +1367,8 @@
                 "proband_external_id_normalization",
                 "proband_external_id_example",
                 "deactivated",
-                "id"
+                "id",
+                "key"
               ],
               "type": "string",
               "description": "Order the result set by this attribute",
@@ -9980,6 +9982,18 @@
             "type": "string",
             "format": "uuid",
             "title": "Id"
+          },
+          "key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
           }
         },
         "type": "object",
@@ -10522,6 +10536,19 @@
             ],
             "title": "Last Oidc Login At",
             "description": "Last time (UTC) the user logged in via an OpenID Connect provider. Roles and study permissions of OIDC users are synced from the provider at login. `null` if the user never logged in via OIDC."
+          },
+          "expected_auth_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 16
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Auth Source",
+            "description": "How this account is expected to log in: `local` or `oidc`. Set when an account is created in advance for a user who will log in via an OpenID Connect provider. `null` if not set."
           }
         },
         "type": "object",

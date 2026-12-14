@@ -1,0 +1,118 @@
+"""Grants and the access audit log.
+
+A grant gives one role to one user, with a scope (`instance`, `study` or `all_studies`) and a
+source (`manual`, `oidc:<provider-slug>`, `config`, `provisioning`, `legacy`). Sources never
+overwrite each other: the same person may hold the same role from two sources.
+
+The audit log is append only. Its user and study columns are plain UUIDs without foreign keys,
+with the names copied into `details`, so it survives the deletion of users and studies.
+"""
+
+import datetime
+from typing import Any, Dict, Optional
+import uuid
+
+from sqlalchemy import CheckConstraint, Column, ForeignKey, Index, JSON, Uuid, text
+from sqlmodel import Field
+
+from medlogserver.model._base_model import (
+    BaseTable,
+    MedLogBaseModel,
+    get_now_datetime_witout_timezone,
+)
+
+ACCESS_GRANT_SCOPES = ("instance", "study", "all_studies")
+
+
+class AccessGrant(MedLogBaseModel, BaseTable, table=True):
+    __tablename__ = "access_grant"
+    __table_args__ = (
+        CheckConstraint(
+            "scope IN ('instance', 'study', 'all_studies')",
+            name="ck_access_grant_scope",
+        ),
+        CheckConstraint(
+            "(scope = 'study' AND study_id IS NOT NULL) OR (scope <> 'study' AND study_id IS NULL)",
+            name="ck_access_grant_study_iff_study_scope",
+        ),
+        # Two partial unique indexes instead of one with coalesce(): works on SQLite and
+        # Postgres alike.
+        Index(
+            "uq_access_grant_study_scoped",
+            "user_id",
+            "role",
+            "study_id",
+            "source",
+            unique=True,
+            sqlite_where=text("study_id IS NOT NULL"),
+            postgresql_where=text("study_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_access_grant_unscoped",
+            "user_id",
+            "role",
+            "scope",
+            "source",
+            unique=True,
+            sqlite_where=text("study_id IS NULL"),
+            postgresql_where=text("study_id IS NULL"),
+        ),
+    )
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True, nullable=False)
+    user_id: uuid.UUID = Field(
+        sa_column=Column(
+            Uuid(),
+            ForeignKey("user.id", ondelete="CASCADE"),
+            nullable=False,
+            index=True,
+        )
+    )
+    role: str = Field(max_length=64)
+    scope: str = Field(max_length=16)
+    study_id: Optional[uuid.UUID] = Field(
+        default=None,
+        sa_column=Column(
+            Uuid(),
+            ForeignKey("study.id", ondelete="CASCADE"),
+            nullable=True,
+            index=True,
+        ),
+    )
+    source: str = Field(max_length=64)
+    expires_at: Optional[datetime.datetime] = Field(default=None)
+    # no foreign key: a grant stays valid when the person who granted it is deleted
+    granted_by_user_id: Optional[uuid.UUID] = Field(default=None)
+    granted_at: datetime.datetime = Field(
+        default_factory=get_now_datetime_witout_timezone, nullable=False
+    )
+    reason: Optional[str] = Field(default=None, max_length=1024)
+
+
+class AuditActorKind:
+    USER = "user"
+    OIDC_SYNC = "oidc_sync"
+    CONFIG = "config"
+    CLI = "cli"
+    MIGRATION = "migration"
+    SYSTEM = "system"
+
+
+class AccessAuditEvent(MedLogBaseModel, BaseTable, table=True):
+    __tablename__ = "access_audit_event"
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True, nullable=False)
+    at: datetime.datetime = Field(
+        default_factory=get_now_datetime_witout_timezone, nullable=False, index=True
+    )
+    actor_user_id: Optional[uuid.UUID] = Field(default=None)
+    actor_token_id: Optional[uuid.UUID] = Field(default=None)
+    actor_kind: str = Field(max_length=16)
+    action: str = Field(max_length=64, index=True)
+    target_user_id: Optional[uuid.UUID] = Field(default=None, index=True)
+    study_id: Optional[uuid.UUID] = Field(default=None, index=True)
+    role: Optional[str] = Field(default=None, max_length=64)
+    scope: Optional[str] = Field(default=None, max_length=16)
+    source: Optional[str] = Field(default=None, max_length=64)
+    reason: Optional[str] = Field(default=None, max_length=1024)
+    details: Optional[Dict[str, Any]] = Field(default=None, sa_column=Column(JSON))

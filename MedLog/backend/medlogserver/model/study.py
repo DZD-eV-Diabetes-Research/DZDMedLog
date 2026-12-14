@@ -8,8 +8,13 @@ from typing import Optional
 from sqlmodel.ext.asyncio.session import AsyncSession
 from sqlmodel import Field, select, delete, Column, JSON, SQLModel
 import datetime
+import re
+import unicodedata
 import uuid
 from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy import event as sa_event, orm as sa_orm
 
 from medlogserver.db._session import get_async_session, get_async_session_context
 from medlogserver.config import Config
@@ -177,6 +182,39 @@ class StudyCreate(StudyBase, table=False):
     id: Optional[uuid.UUID] = Field(default_factory=uuid.uuid4)
 
 
+STUDY_KEY_MAX_LENGTH = 64
+STUDY_KEY_FALLBACK = "study"
+_STUDY_KEY_TRANSLITERATION = str.maketrans(
+    {"ä": "ae", "ö": "oe", "ü": "ue", "Ä": "ae", "Ö": "oe", "Ü": "ue", "ß": "ss"}
+)
+
+
+def study_key_base(display_name: Optional[str]) -> str:
+    """Derive the slug part of a study key from a display name.
+
+    German umlauts are transliterated (ä -> ae), other accents are stripped, everything
+    outside ``[a-z0-9]`` becomes a single ``-``. An empty result falls back to
+    ``"study"``. The result leaves room for a numeric suffix (see
+    ``unique_study_key``).
+    """
+    value = (display_name or "").translate(_STUDY_KEY_TRANSLITERATION)
+    value = unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode()
+    value = re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
+    # Keep room for a "-<n>" suffix when deduplicating.
+    value = value[: STUDY_KEY_MAX_LENGTH - 8].strip("-")
+    return value or STUDY_KEY_FALLBACK
+
+
+def unique_study_key(base: str, taken: "set[str]") -> str:
+    """Return ``base``, or ``base-2``, ``base-3``, ... whichever is not in ``taken``."""
+    if base not in taken:
+        return base
+    number = 2
+    while f"{base}-{number}" in taken:
+        number += 1
+    return f"{base}-{number}"
+
+
 class Study(StudyCreate, BaseTable, TimestampModel, table=True):
     __tablename__ = "study"
 
@@ -188,6 +226,50 @@ class Study(StudyCreate, BaseTable, TimestampModel, table=True):
         unique=True,
         # sa_column_kwargs={"server_default": text("gen_random_uuid()")},
     )
+    # Stable, technical identifier of the study (slug), referenced by configuration such
+    # as the OIDC study mapping. Unlike the display name it does not change on rename.
+    # Filled automatically from the display name on insert when not set explicitly
+    # (see `_fill_study_key`). Kept out of the API read and export models for now.
+    key: Optional[str] = Field(
+        default=None,
+        max_length=STUDY_KEY_MAX_LENGTH,
+        index=True,
+        unique=True,
+        nullable=False,
+    )
+
+
+@sa_event.listens_for(Study, "before_insert")
+def _fill_study_key(mapper, connection, target: Study) -> None:
+    """Give every new study a unique key, whichever code path inserts it.
+
+    Not safe against two concurrent transactions creating names with the same slug: the
+    second one fails on the unique index. Rare (study creation is an admin action); a
+    retry gets the next number.
+    """
+    if target.key:
+        return
+    base = study_key_base(target.display_name)
+    study_table = Study.__table__
+    taken = set(
+        connection.execute(
+            sa.select(study_table.c.key).where(
+                sa.or_(
+                    study_table.c.key == base,
+                    study_table.c.key.like(f"{base}-%"),
+                )
+            )
+        ).scalars()
+    )
+    # Studies added in the same flush are not in the database yet, but have their key.
+    session = sa_orm.object_session(target)
+    if session is not None:
+        taken |= {
+            pending.key
+            for pending in session.new
+            if isinstance(pending, Study) and pending is not target and pending.key
+        }
+    target.key = unique_study_key(base, taken)
 
 
 class StudyApiRead(StudyCreate, BaseTable, TimestampModel, table=False):

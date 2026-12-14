@@ -8,6 +8,7 @@ from medlogserver.model.user_auth import UserAuth
 from medlogserver.model.user import User
 from medlogserver.model.worker_job import WorkerJob
 from medlogserver.model.export_schema import ExportSchema
+from medlogserver.model.access_grant import AccessGrant, AccessAuditEvent
 from medlogserver.model.drug_data.drug_attr_field_definition import (
     DrugAttrFieldDefinition,
 )
@@ -48,4 +49,6 @@ all_tables = [
     DrugDataSetVersion,
     DrugData,
     ExportSchema,
+    AccessGrant,
+    AccessAuditEvent,
 ]
