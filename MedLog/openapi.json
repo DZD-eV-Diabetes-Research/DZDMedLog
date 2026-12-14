@@ -5172,7 +5172,7 @@
           "Export"
         ],
         "summary": "List Export Jobs",
-        "description": "List export jobs.",
+        "description": "List the export jobs of the study. Everyone with `export.run` on the study sees all export jobs of the study, not only the own ones.",
         "operationId": "list_export_jobs_api_study__study_id__export_get",
         "security": [
           {
@@ -5361,7 +5361,7 @@
           "Export"
         ],
         "summary": "Get Export",
-        "description": "Get an existing export. This endpoint can be used to get the state or result download path",
+        "description": "Get an export job of the study, to read its state or result download path. Answers `404` for a job of another study and for worker jobs that are no export.",
         "operationId": "get_export_api_study__study_id__export__export_job_id__get",
         "security": [
           {
@@ -5401,16 +5401,6 @@
               }
             }
           },
-          "404": {
-            "description": "Export job does not exist.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/medlogserver__utils__Error__1"
-                }
-              }
-            }
-          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -5430,7 +5420,7 @@
           "Export"
         ],
         "summary": "Download Export",
-        "description": "Download the export. Job muste be in state `SUCCESS`",
+        "description": "Download the export file. The job must be in state `SUCCESS`. Answers `404` for a job of another study and for worker jobs that are no export.",
         "operationId": "download_export_api_study__study_id__export__export_job_id__download_get",
         "security": [
           {
@@ -5468,17 +5458,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/medlogserver__utils__Error__2"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Export job does not exist.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/medlogserver__utils__Error__3"
+                  "$ref": "#/components/schemas/medlogserver__utils__Error__1"
                 }
               }
             }
@@ -5540,7 +5520,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/medlogserver__utils__Error__4"
+                  "$ref": "#/components/schemas/medlogserver__utils__Error__2"
                 }
               }
             }
@@ -11545,41 +11525,13 @@
             },
             "type": "object",
             "title": "Detail",
-            "default": "Export job does not exist."
-          }
-        },
-        "type": "object",
-        "title": "Error"
-      },
-      "medlogserver__utils__Error__2": {
-        "properties": {
-          "detail": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": "object",
-            "title": "Detail",
             "default": "Export job is not finished yet. Try again later."
           }
         },
         "type": "object",
         "title": "Error"
       },
-      "medlogserver__utils__Error__3": {
-        "properties": {
-          "detail": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": "object",
-            "title": "Detail",
-            "default": "Export job does not exist."
-          }
-        },
-        "type": "object",
-        "title": "Error"
-      },
-      "medlogserver__utils__Error__4": {
+      "medlogserver__utils__Error__2": {
         "properties": {
           "detail": {
             "additionalProperties": {

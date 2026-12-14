@@ -95,11 +95,11 @@ pending GET /api/drug/code_def/{code_id}                                        
 pending POST /api/drug/custom                                                           -> RequireAnyStudy data.write
 pending GET /api/drug/db/update                                                         -> login_only
 pending PUT /api/drug/db/update                                                         -> RequireGlobal system.manage
-pending GET /api/study/{study_id}/export                                                -> RequireStudy export.run
-pending POST /api/study/{study_id}/export                                               -> RequireStudy export.run
-pending GET /api/study/{study_id}/export/{export_job_id}                                -> RequireStudy export.run
-pending GET /api/study/{study_id}/export/{export_job_id}/download                       -> RequireStudy export.run
-pending GET /api/export/schema/{export_format}                                          -> login_only
+GET /api/study/{study_id}/export                                                -> RequireStudy export.run
+POST /api/study/{study_id}/export                                               -> RequireStudy export.run
+GET /api/study/{study_id}/export/{export_job_id}                                -> RequireStudy export.run
+GET /api/study/{study_id}/export/{export_job_id}/download                       -> RequireStudy export.run
+GET /api/export/schema/{export_format}                                          -> login_only
 pending GET /api/debug/worker/job                                                       -> RequireGlobal system.manage
 
 # Routes of the access API that do not exist yet. They are listed so that every

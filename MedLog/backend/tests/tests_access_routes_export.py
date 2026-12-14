@@ -1,0 +1,262 @@
+"""Who may create, list, read and download the exports of a study.
+
+Live server. Built once per module:
+
+* A, B: one interview each. D: an export created before deactivation. N: open study.
+* One export job per study A, B and D, created by admin; A and D are waited for together.
+* Actors: admin, study admin of A and D, interviewer of A and D, viewer of A, two exporters of
+  A, exporter of D, exporter of all studies, user manager, study coordinator, a user without
+  any grant.
+"""
+
+import time
+import uuid
+from dataclasses import dataclass
+
+import pytest
+
+from access_test_helpers import (
+    Actor,
+    admin_actor,
+    assert_not_found,
+    assert_refused,
+    assert_status,
+    call,
+    create_actor,
+    give_old_study_flags,
+    give_old_user_manager_role,
+    grant_role_directly,
+    unique_name,
+)
+from utils import create_test_study, req
+
+# The worker picks up export jobs within seconds; a small study exports in well under that.
+EXPORT_WAIT_SECONDS = 90
+
+
+@dataclass
+class StudyWithExport:
+    id: uuid.UUID
+    name: str
+    job_id: str | None = None
+
+
+@dataclass
+class World:
+    studies: dict[str, StudyWithExport]
+    actors: dict[str, Actor]
+
+
+def _study(label: str, with_interview: bool = True) -> StudyWithExport:
+    name = unique_name(f"Access Export {label}")
+    data = create_test_study(
+        study_name=name,
+        with_events=1 if with_interview else 0,
+        with_interviews_per_event_per_proband=1 if with_interview else 0,
+        proband_count=1,
+    )
+    return StudyWithExport(id=data.study.id, name=name)
+
+
+def _create_export(actor: Actor, study: StudyWithExport) -> str:
+    response = call(actor, "post", f"api/study/{study.id}/export", query={"format": "csv"})
+    return assert_status(response, 200, f"{actor.label} creates export")["export_id"]
+
+
+def _wait_until_finished(study_and_job: list[tuple[StudyWithExport, str]]) -> None:
+    """Stops as soon as every job left queued/running, fails at once on a failed job."""
+    pending = list(study_and_job)
+    deadline = time.monotonic() + EXPORT_WAIT_SECONDS
+    while pending:
+        study, job_id = pending[0]
+        job = req(f"api/study/{study.id}/export/{job_id}")
+        assert job["state"] != "failed", f"export of {study.name} failed: {job}"
+        if job["state"] == "success":
+            pending.pop(0)
+            continue
+        assert time.monotonic() < deadline, f"export of {study.name} still {job['state']}"
+        time.sleep(0.5)
+
+
+def _export_paths(study: StudyWithExport, job_id: str | None = None) -> dict[str, tuple[str, str]]:
+    job_id = job_id or study.job_id
+    base = f"api/study/{study.id}/export"
+    return {
+        "list": ("get", base),
+        "create": ("post", base),
+        "get": ("get", f"{base}/{job_id}"),
+        "download": ("get", f"{base}/{job_id}/download"),
+    }
+
+
+@pytest.fixture(scope="module")
+def world():
+    studies = {
+        "A": _study("A"),
+        "B": _study("B"),
+        "D": _study("D"),
+        "N": _study("N", with_interview=False),
+    }
+    actors = {"admin": admin_actor()}
+    for label in (
+        "study_admin",
+        "interviewer",
+        "viewer",
+        "exporter",
+        "exporter2",
+        "exporter_of_d",
+        "exporter_all",
+        "user_manager",
+        "coordinator",
+        "nobody",
+    ):
+        actors[label] = create_actor(label)
+    for study in ("A", "D"):
+        give_old_study_flags(actors["study_admin"], studies[study].id, is_study_admin=True)
+        give_old_study_flags(actors["interviewer"], studies[study].id, is_study_interviewer=True)
+    give_old_study_flags(actors["viewer"], studies["A"].id, is_study_viewer=True)
+    give_old_user_manager_role(actors["user_manager"])
+    grant_role_directly(actors["exporter"], "exporter", study_id=studies["A"].id)
+    grant_role_directly(actors["exporter2"], "exporter", study_id=studies["A"].id)
+    grant_role_directly(actors["exporter_of_d"], "exporter", study_id=studies["D"].id)
+    grant_role_directly(actors["exporter_all"], "exporter", scope="all_studies")
+    grant_role_directly(actors["coordinator"], "study_coordinator", scope="instance")
+    for label in ("A", "B", "D"):
+        studies[label].job_id = _create_export(actors["admin"], studies[label])
+    _wait_until_finished([(studies["A"], studies["A"].job_id), (studies["D"], studies["D"].job_id)])
+    req(f"api/study/{studies['D'].id}", method="patch", b={"deactivated": True})
+    req(f"api/study/{studies['N'].id}", method="patch", b={"no_permissions": True})
+    yield World(studies=studies, actors=actors)
+    req(f"api/study/{studies['N'].id}", method="patch", b={"no_permissions": False})
+
+
+@pytest.mark.parametrize(
+    "actor_label, expected",
+    [
+        ("admin", 200),
+        ("study_admin", 200),
+        ("exporter", 200),
+        ("exporter_all", 200),
+        ("user_manager", 403),
+        ("coordinator", 403),
+        ("interviewer", 403),
+        ("viewer", 403),
+        ("nobody", 404),
+    ],
+)
+def test_export_routes_follow_the_export_capability_of_the_study(world, actor_label, expected):
+    study = world.studies["A"]
+    actor = world.actors[actor_label]
+    for route, (method, path) in _export_paths(study).items():
+        response = call(actor, method, path)
+        context = f"{actor_label} {route}"
+        if expected == 200:
+            assert_status(response, 200, context)
+        elif expected == 404:
+            assert_not_found(response, context)
+        else:
+            assert_refused(
+                response, "missing_capability", "export.run", study.name, context=context
+            )
+    if expected == 200:
+        download = call(actor, "get", _export_paths(study)["download"][1])
+        assert download.headers["content-type"].startswith("text/csv")
+        assert download.content
+
+
+@pytest.mark.parametrize("actor_label", ["admin", "exporter", "exporter_all"])
+def test_export_job_is_only_reachable_through_its_own_study(world, actor_label):
+    study = world.studies["A"]
+    foreign_job = world.studies["B"].job_id
+    for route in ("get", "download"):
+        method, path = _export_paths(study, foreign_job)[route]
+        response = call(world.actors[actor_label], method, path)
+        assert_not_found(response, f"{actor_label} {route}")
+        assert response.json()["detail"] == f"No export job with id '{foreign_job}' in this study."
+
+
+def test_open_study_does_not_open_export_jobs_of_other_studies(world):
+    open_study = world.studies["N"]
+    for route in ("get", "download"):
+        method, path = _export_paths(open_study, world.studies["A"].job_id)[route]
+        assert_not_found(call(world.actors["nobody"], method, path), route)
+
+
+@pytest.mark.parametrize("actor_label", ["admin", "exporter"])
+def test_export_routes_answer_404_for_worker_jobs_that_are_no_export(world, actor_label):
+    other_jobs = [
+        job for job in req("api/debug/worker/job") if "export" not in (job.get("tags") or [])
+    ]
+    assert other_jobs, "precondition: the worker has no job besides exports to test with"
+    study = world.studies["A"]
+    for job_id in (other_jobs[0]["id"], str(uuid.uuid4())):
+        for route in ("get", "download"):
+            method, path = _export_paths(study, job_id)[route]
+            assert_not_found(call(world.actors[actor_label], method, path), f"{route} {job_id}")
+
+
+def test_export_jobs_are_shared_among_exporters_of_the_study(world):
+    study = world.studies["A"]
+    own_job = _create_export(world.actors["exporter"], study)
+    for label in ("exporter2", "study_admin"):
+        listed = assert_status(
+            call(world.actors[label], "get", f"api/study/{study.id}/export", query={"limit": 1000}),
+            200,
+            label,
+        )
+        listed_ids = {job["export_id"] for job in listed["items"]}
+        assert {own_job, study.job_id} <= listed_ids, label
+        assert world.studies["B"].job_id not in listed_ids, label
+        assert_status(
+            call(world.actors[label], "get", f"api/study/{study.id}/export/{own_job}"), 200
+        )
+
+
+@pytest.mark.parametrize(
+    "actor_label, expected",
+    [("admin", 200), ("exporter_of_d", 200), ("interviewer", 403), ("nobody", 404)],
+)
+def test_export_stays_allowed_on_deactivated_study(world, actor_label, expected):
+    study = world.studies["D"]
+    for route, (method, path) in _export_paths(study).items():
+        response = call(world.actors[actor_label], method, path)
+        context = f"{actor_label} {route}"
+        if expected == 200:
+            assert_status(response, 200, context)
+        elif expected == 404:
+            assert_not_found(response, context)
+        else:
+            refusal = assert_refused(response, "missing_capability", "export.run", context=context)
+            assert "study_deactivated" not in refusal or not refusal["study_deactivated"], refusal
+
+
+def test_export_on_open_study_is_allowed_for_every_logged_in_user(world):
+    study = world.studies["N"]
+    created = {}
+    for label in ("nobody", "user_manager", "coordinator", "interviewer"):
+        actor = world.actors[label]
+        created[label] = _create_export(actor, study)
+        assert_status(call(actor, "get", f"api/study/{study.id}/export/{created[label]}"), 200)
+    listed = assert_status(
+        call(world.actors["nobody"], "get", f"api/study/{study.id}/export", query={"limit": 1000}),
+        200,
+    )
+    assert set(created.values()) <= {job["export_id"] for job in listed["items"]}
+
+
+def test_caller_without_export_run_learns_nothing_about_export_jobs(world):
+    study = world.studies["A"]
+    for route in ("get", "download"):
+        existing = call(world.actors["interviewer"], *_export_paths(study)[route])
+        unknown = call(world.actors["interviewer"], *_export_paths(study, str(uuid.uuid4()))[route])
+        assert_refused(existing, "missing_capability", "export.run", context=route)
+        assert existing.json() == unknown.json(), route
+
+        hidden = call(world.actors["nobody"], *_export_paths(study)[route])
+        hidden_unknown = call(
+            world.actors["nobody"], *_export_paths(study, str(uuid.uuid4()))[route]
+        )
+        assert_not_found(hidden, route)
+        assert_not_found(hidden_unknown, route)
+        expected = f"Study with id {study.id} does not exist."
+        assert hidden.json()["detail"] == hidden_unknown.json()["detail"] == expected
