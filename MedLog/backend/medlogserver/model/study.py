@@ -75,6 +75,26 @@ StudyDisplayName = Annotated[
 ]
 
 
+STUDY_KEY_MAX_LENGTH = 64
+STUDY_KEY_FALLBACK = "study"
+
+# A study key as accepted from API clients: lower case letters, digits and single hyphens
+# between them. Not normalized: a key is referenced by configuration, so the client sees
+# exactly what is stored.
+StudyKey = Annotated[
+    str,
+    StringConstraints(
+        pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$", min_length=1, max_length=STUDY_KEY_MAX_LENGTH
+    ),
+]
+
+STUDY_KEY_DESCRIPTION = (
+    "Stable technical identifier of the study, referenced by configuration such as the "
+    "OpenID Connect study mapping. Lower case letters, digits and single hyphens, at most "
+    f"{STUDY_KEY_MAX_LENGTH} characters. Unlike the name it does not change on rename."
+)
+
+
 class StudyBase(MedLogBaseModel, table=False):
     display_name: Optional[str] = Field(
         default=None,
@@ -142,6 +162,11 @@ class StudyCreateAPI(StudyBase, table=False):
             ]
         },
     )
+    key: Optional[StudyKey] = Field(
+        default=None,
+        description=f"{STUDY_KEY_DESCRIPTION} Omit to derive it from the name.",
+        schema_extra={"examples": ["plis"]},
+    )
 
 
 class StudyCloneAPI(MedLogBaseModel, table=False):
@@ -158,6 +183,14 @@ class StudyCloneAPI(MedLogBaseModel, table=False):
         ),
         schema_extra={"examples": ["BARIA-DDZ-Studie (Follow-Up)"]},
     )
+    key: Optional[StudyKey] = Field(
+        default=None,
+        description=(
+            f"{STUDY_KEY_DESCRIPTION} Omit to derive it from the new name; the key of the "
+            "source study is never copied."
+        ),
+        schema_extra={"examples": ["baria-ddz-follow-up"]},
+    )
 
 
 class StudyUpdate(StudyBase, table=False):
@@ -166,24 +199,31 @@ class StudyUpdate(StudyBase, table=False):
         description="New name of the study. Omit to keep the current name; it can not be removed.",
     )
     deactivated: bool = Field(default=False)
+    key: Optional[StudyKey] = Field(
+        default=None,
+        description=(
+            f"{STUDY_KEY_DESCRIPTION} Omit to keep the current key. Changing it needs "
+            "`access.grant_global` and the query parameter `confirm_key_change=true`, "
+            "because configuration that references the old key stops matching."
+        ),
+    )
 
-    @field_validator("display_name")
+    @field_validator("display_name", "key")
     @classmethod
-    def display_name_not_null(cls, value: Optional[str]) -> str:
-        # Only runs when the client sends the field, so a PATCH without a name keeps the
-        # current one. An explicit null would wipe the name, which is not allowed (#177).
+    def refuse_null(cls, value: Optional[str], info) -> str:
+        # Only runs when the client sends the field, so a PATCH without it keeps the
+        # current value. An explicit null would wipe it, which is not allowed (#177).
         if value is None:
-            raise ValueError("A study must have a name")
+            raise ValueError(f"A study must have a {info.field_name}")
         return value
 
 
 class StudyCreate(StudyBase, table=False):
     deactivated: bool = Field(default=False)
     id: Optional[uuid.UUID] = Field(default_factory=uuid.uuid4)
+    # None: derived from the display name on insert (see `_fill_study_key`).
+    key: Optional[StudyKey] = Field(default=None)
 
-
-STUDY_KEY_MAX_LENGTH = 64
-STUDY_KEY_FALLBACK = "study"
 _STUDY_KEY_TRANSLITERATION = str.maketrans(
     {"ä": "ae", "ö": "oe", "ü": "ue", "Ä": "ae", "Ö": "oe", "Ü": "ue", "ß": "ss"}
 )
@@ -229,7 +269,7 @@ class Study(StudyCreate, BaseTable, TimestampModel, table=True):
     # Stable, technical identifier of the study (slug), referenced by configuration such
     # as the OIDC study mapping. Unlike the display name it does not change on rename.
     # Filled automatically from the display name on insert when not set explicitly
-    # (see `_fill_study_key`). Kept out of the API read and export models for now.
+    # (see `_fill_study_key`). Kept out of the export, so the export format stays the same.
     key: Optional[str] = Field(
         default=None,
         max_length=STUDY_KEY_MAX_LENGTH,
@@ -285,6 +325,7 @@ class StudyApiRead(StudyCreate, BaseTable, TimestampModel, table=False):
     # `id` in the OpenAPI schema. Harmless at runtime, but a visible contract change for
     # any generated client, so keep `id` required.
     id: uuid.UUID
+    key: str = Field(description=STUDY_KEY_DESCRIPTION)
 
     oidc_managed_permissions: List[str] = Field(
         default_factory=list,
@@ -318,6 +359,7 @@ class StudyApiRead(StudyCreate, BaseTable, TimestampModel, table=False):
 
 class StudyExport(StudyCreate, BaseTable, table=False):
     deactivated: bool = Field(exclude=True)
+    key: Optional[str] = Field(default=None, exclude=True)
     no_permissions: bool = Field(exclude=True)
     created_at: datetime.datetime = Field(exclude=True)
     # Proband ID input helpers for the UI, no study data (issue #389).

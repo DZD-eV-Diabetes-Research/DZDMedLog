@@ -110,6 +110,7 @@ class AuditAction:
     PASSWORD_SET = "password_set"
     TOKEN_CREATED = "token_created"
     TOKEN_REVOKED = "token_revoked"
+    STUDY_KEY_CHANGED = "study_key_changed"
 
 
 class AccessAuditEvent(MedLogBaseModel, BaseTable, table=True):

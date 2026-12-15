@@ -34,7 +34,11 @@ from medlogserver.access.guards import (
     StudyGuard,
     in_handler,
 )
+from medlogserver.access.audit import audit_event_by_user
 from medlogserver.access.loaders import load_study
+from medlogserver.db.access_grant import AccessAuditEventCRUD
+from medlogserver.access.context import AccessContext
+from medlogserver.model.access_grant import AccessAuditEvent, AuditAction
 
 from medlogserver.model.study import (
     Study,
@@ -45,11 +49,10 @@ from medlogserver.model.study import (
     StudyCloneAPI,
     ProbandExternalIdNormalization,
 )
-from medlogserver.db.study import StudyCRUD
+from medlogserver.db.study import NameOrKeyConflict, StudyCRUD
 from medlogserver.db.interview import InterviewCRUD
 from medlogserver.api.base import HTTPErrorResponeRepresentation
 from medlogserver.model._base_model import MedLogBaseModel
-from medlogserver.utils import handle_integrity_error
 from medlogserver.api.proband_id import (
     assert_valid_proband_id_pattern,
     core_check_proband_id,
@@ -113,12 +116,29 @@ async def list_studies(
     )
 
 
+def _name_or_key_conflict(display_name: Optional[str], key: Optional[str]) -> NameOrKeyConflict:
+    return NameOrKeyConflict(
+        name_taken=HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Eine Studie mit dem Namen „{display_name}“ gibt es bereits.",
+        ),
+        key_taken=HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Den Studienschlüssel „{key}“ hat bereits eine andere Studie "
+                "(deaktivierte Studien zählen mit). Bitte einen anderen Schlüssel wählen."
+            ),
+        ),
+    )
+
+
 @fast_api_study_router.post(
     "/study",
     response_model=StudyApiRead,
     description=(
         "Create a new study. Needs the capability `study.create`. Creating a study whose "
-        "`no_permissions` differs from the configured default needs `access.grant_global`."
+        "`no_permissions` differs from the configured default needs `access.grant_global`. "
+        "Without `key` the key is derived from the name. A taken name or key answers 409."
     ),
 )
 async def create_study(
@@ -136,12 +156,8 @@ async def create_study(
     # break interview creation.
     assert_valid_proband_id_pattern(study.proband_external_id_pattern)
     study_create = StudyCreate(**study.model_dump(exclude_unset=True))
-    new_study = await study_crud.create(
-        study_create,
-        raise_custom_exception_if_exists=HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"Study with name '{study.display_name}' allready exists",
-        ),
+    new_study = await study_crud.create_unless_name_or_key_taken(
+        study_create, _name_or_key_conflict(study.display_name, study.key)
     )
     return StudyApiRead.from_study(new_study)
 
@@ -156,7 +172,8 @@ async def create_study(
         "example, plus the 'no_permissions' flag) and the complete event structure "
         "(one new event per source event, keeping name, 'order_position', 'external_id', "
         "'event_type_mode' and 'event_type'). "
-        "Only the new name is supplied by the caller. "
+        "Only the new name and optionally a new `key` are supplied by the caller; without "
+        "`key` it is derived from the new name, never copied from the source. "
         "**Not** copied: interviews, intakes and access grants - the clone starts empty and "
         "is only accessible to holders of instance or all-studies grants until access is "
         "granted. The clone is always active, even when the source study is deactivated. "
@@ -175,7 +192,7 @@ async def create_study(
         },
         status.HTTP_409_CONFLICT: {
             "model": HTTPErrorResponeRepresentation,
-            "description": "A study with the requested `display_name` already exists.",
+            "description": "A study with the requested `display_name` or `key` already exists.",
         },
         status.HTTP_422_UNPROCESSABLE_CONTENT: {
             "model": HTTPErrorResponeRepresentation,
@@ -191,7 +208,7 @@ async def clone_study(
         uuid.UUID, Path(description="ID of the study to clone (the template).")
     ],
     clone_request: Annotated[
-        StudyCloneAPI, Body(description="Name of the new study.")
+        StudyCloneAPI, Body(description="Name and optionally key of the new study.")
     ],
     check: InHandlerCheck = Security(
         in_handler(
@@ -226,25 +243,45 @@ async def clone_study(
             ),
         )
 
-    name_conflict_exception = HTTPException(
-        status_code=status.HTTP_409_CONFLICT,
-        detail=f"Study with name '{clone_request.display_name}' allready exists",
-    )
-    # Explicit pre-check for a clean error message; the CRUD still maps the unique
-    # constraint violation to the same 409 in case of a race.
-    existing_study_with_same_name = await study_crud.get_by_name(
-        study_name=clone_request.display_name, show_deactivated=True
-    )
-    if existing_study_with_same_name is not None:
-        raise name_conflict_exception
-
     cloned_study = await study_crud.clone(
         source_study=source_study,
         new_display_name=clone_request.display_name,
-        raise_custom_exception_if_exists=name_conflict_exception,
+        new_key=clone_request.key,
+        conflicts=_name_or_key_conflict(clone_request.display_name, clone_request.key),
         no_permissions=no_permissions_of_clone,
     )
     return StudyApiRead.from_study(cloned_study)
+
+
+def _changes(study_update: StudyUpdate, stored_study: Study, field: str) -> bool:
+    return field in study_update.model_fields_set and getattr(study_update, field) != getattr(
+        stored_study, field
+    )
+
+
+def _study_setting_events(
+    context: AccessContext, stored_study: Study, study_update: StudyUpdate
+) -> List[AccessAuditEvent]:
+    """One audit event per audited setting the update really changes."""
+
+    def event(action: str, **details) -> AccessAuditEvent:
+        return audit_event_by_user(
+            context,
+            action,
+            study_id=stored_study.id,
+            details={"study_key": stored_study.key, **details},
+        )
+
+    events = []
+    if _changes(study_update, stored_study, "key"):
+        events.append(
+            event(
+                AuditAction.STUDY_KEY_CHANGED,
+                old_key=stored_study.key,
+                new_key=study_update.key,
+            )
+        )
+    return events
 
 
 @fast_api_study_router.patch(
@@ -253,7 +290,8 @@ async def clone_study(
     description=(
         "Update existing study. Needs `study.configure`, also on a deactivated study (that "
         "is how it is reactivated). Changing `no_permissions` additionally needs "
-        "`study.open_access`."
+        "`study.open_access`. Changing `key` needs `access.grant_global` and "
+        "`confirm_key_change=true`; resending the current key needs neither."
     ),
 )
 async def update_study(
@@ -272,18 +310,50 @@ async def update_study(
             )
         ),
     ] = False,
+    confirm_key_change: Annotated[
+        bool,
+        Query(
+            description=(
+                "Must be set to true to change `key`. Configuration that references the old "
+                "key (such as the OpenID Connect study mapping) stops matching the study. "
+                "Without this flag a key change is rejected with 409."
+            )
+        ),
+    ] = False,
     study_crud: StudyCRUD = Depends(StudyCRUD.get_crud),
     interview_crud: InterviewCRUD = Depends(InterviewCRUD.get_crud),
+    audit_crud: AccessAuditEventCRUD = Depends(AccessAuditEventCRUD.get_crud),
     check: InHandlerCheck = Security(
-        in_handler([Capability.STUDY_CONFIGURE, Capability.STUDY_OPEN_ACCESS])
+        in_handler(
+            [
+                Capability.STUDY_CONFIGURE,
+                Capability.STUDY_OPEN_ACCESS,
+                Capability.ACCESS_GRANT_GLOBAL,
+            ]
+        )
     ),
 ) -> StudyApiRead:
     check.require_study(Capability.STUDY_CONFIGURE, study_id)
     stored_study = await load_study(study_crud, study_id)
-    if (
-        "no_permissions" in study.model_fields_set
-        and study.no_permissions != stored_study.no_permissions
-    ):
+    if _changes(study, stored_study, "key"):
+        # Mappings and provisioning find the study by its key: changing it is as far
+        # reaching as a global grant.
+        check.require_global(Capability.ACCESS_GRANT_GLOBAL)
+        if not confirm_key_change:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "message": (
+                        "Konfiguration, die den bisherigen Studienschlüssel nennt (etwa die "
+                        "Zuordnung von Gruppen des Identity Providers), findet die Studie "
+                        "danach nicht mehr. Zum Bestätigen erneut mit "
+                        "'confirm_key_change=true' senden."
+                    ),
+                    "current_key": stored_study.key,
+                    "requested_key": study.key,
+                },
+            )
+    if _changes(study, stored_study, "no_permissions"):
         # Compared with the stored value: a full object PATCH that resends the current
         # value must not need the right to open the study.
         check.require_study(Capability.STUDY_OPEN_ACCESS, study_id)
@@ -316,12 +386,13 @@ async def update_study(
                 },
             )
 
-    try:
-        return StudyApiRead.from_study(
-            await study_crud.update(id_=study_id, update_obj=study)
+    for event in _study_setting_events(check.context, stored_study, study):
+        audit_crud.add_to_transaction(event)
+    return StudyApiRead.from_study(
+        await study_crud.update_unless_name_or_key_taken(
+            study_id, study, _name_or_key_conflict(study.display_name, study.key)
         )
-    except Exception as e:
-        handle_integrity_error(e)
+    )
 
 
 @fast_api_study_router.post(

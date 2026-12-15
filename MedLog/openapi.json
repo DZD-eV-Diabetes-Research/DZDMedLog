@@ -1924,7 +1924,7 @@
           "Study"
         ],
         "summary": "Create Study",
-        "description": "Create a new study. Needs the capability `study.create`. Creating a study whose `no_permissions` differs from the configured default needs `access.grant_global`.",
+        "description": "Create a new study. Needs the capability `study.create`. Creating a study whose `no_permissions` differs from the configured default needs `access.grant_global`. Without `key` the key is derived from the name. A taken name or key answers 409.",
         "operationId": "create_study_api_study_post",
         "security": [
           {
@@ -1971,7 +1971,7 @@
           "Study"
         ],
         "summary": "Clone the setup of an existing study into a new study",
-        "description": "Create a new study that reuses the setup of an existing one. Copied are the study configuration (proband ID pattern, its error text, normalization and example, plus the 'no_permissions' flag) and the complete event structure (one new event per source event, keeping name, 'order_position', 'external_id', 'event_type_mode' and 'event_type'). Only the new name is supplied by the caller. **Not** copied: interviews, intakes and access grants - the clone starts empty and is only accessible to holders of instance or all-studies grants until access is granted. The clone is always active, even when the source study is deactivated. Needs `study.view` on the source study and `study.create`. Without `access.grant_global` the clone gets the configured default for `no_permissions` instead of the source's value.",
+        "description": "Create a new study that reuses the setup of an existing one. Copied are the study configuration (proband ID pattern, its error text, normalization and example, plus the 'no_permissions' flag) and the complete event structure (one new event per source event, keeping name, 'order_position', 'external_id', 'event_type_mode' and 'event_type'). Only the new name and optionally a new `key` are supplied by the caller; without `key` it is derived from the new name, never copied from the source. **Not** copied: interviews, intakes and access grants - the clone starts empty and is only accessible to holders of instance or all-studies grants until access is granted. The clone is always active, even when the source study is deactivated. Needs `study.view` on the source study and `study.create`. Without `access.grant_global` the clone gets the configured default for `no_permissions` instead of the source's value.",
         "operationId": "clone_study_api_study__study_id__clone_post",
         "security": [
           {
@@ -1998,7 +1998,7 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/StudyCloneAPI",
-                "description": "Name of the new study."
+                "description": "Name and optionally key of the new study."
               }
             }
           }
@@ -2035,7 +2035,7 @@
             }
           },
           "409": {
-            "description": "A study with the requested `display_name` already exists.",
+            "description": "A study with the requested `display_name` or `key` already exists.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2063,7 +2063,7 @@
           "Study"
         ],
         "summary": "Update Study",
-        "description": "Update existing study. Needs `study.configure`, also on a deactivated study (that is how it is reactivated). Changing `no_permissions` additionally needs `study.open_access`.",
+        "description": "Update existing study. Needs `study.configure`, also on a deactivated study (that is how it is reactivated). Changing `no_permissions` additionally needs `study.open_access`. Changing `key` needs `access.grant_global` and `confirm_key_change=true`; resending the current key needs neither.",
         "operationId": "update_study_api_study__study_id__patch",
         "security": [
           {
@@ -2092,6 +2092,18 @@
               "title": "Confirm Normalization Change"
             },
             "description": "Must be set to true to change 'proband_external_id_normalization' on a study that already has interviews. Changing the normalization re-folds how proband IDs are matched, which can silently merge or split existing probands in lookups. Without this flag such a change is rejected with 409."
+          },
+          {
+            "name": "confirm_key_change",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Must be set to true to change `key`. Configuration that references the old key (such as the OpenID Connect study mapping) stops matching the study. Without this flag a key change is rejected with 409.",
+              "default": false,
+              "title": "Confirm Key Change"
+            },
+            "description": "Must be set to true to change `key`. Configuration that references the old key (such as the OpenID Connect study mapping) stops matching the study. Without this flag a key change is rejected with 409."
           }
         ],
         "requestBody": {
@@ -11328,6 +11340,11 @@
             "format": "uuid",
             "title": "Id"
           },
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "Stable technical identifier of the study, referenced by configuration such as the OpenID Connect study mapping. Lower case letters, digits and single hyphens, at most 64 characters. Unlike the name it does not change on rename."
+          },
           "oidc_managed_permissions": {
             "items": {
               "type": "string"
@@ -11345,7 +11362,8 @@
         },
         "type": "object",
         "required": [
-          "id"
+          "id",
+          "key"
         ],
         "title": "StudyApiRead",
         "description": "Study as returned by the API: the stored study plus config-derived OIDC facts.\n\n``Study`` is ``table=True``, so computed API-only fields can not be added to it.\nThis read model mirrors the existing ``StudyExport`` pattern instead."
@@ -11360,6 +11378,24 @@
             "description": "Name of the new study. Must be unique across all studies, like any study name.",
             "examples": [
               "BARIA-DDZ-Studie (Follow-Up)"
+            ]
+          },
+          "key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key",
+            "description": "Stable technical identifier of the study, referenced by configuration such as the OpenID Connect study mapping. Lower case letters, digits and single hyphens, at most 64 characters. Unlike the name it does not change on rename. Omit to derive it from the new name; the key of the source study is never copied.",
+            "examples": [
+              "baria-ddz-follow-up"
             ]
           }
         },
@@ -11440,6 +11476,24 @@
             "description": "Optional positive example of a valid proband external ID for this study (e.g. 'AAA1111'), so the frontend can proactively show 'e.g. \u2026' next to the input. Purely informational \u2014 it is not validated against the pattern.",
             "examples": [
               "AAA1111"
+            ]
+          },
+          "key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key",
+            "description": "Stable technical identifier of the study, referenced by configuration such as the OpenID Connect study mapping. Lower case letters, digits and single hyphens, at most 64 characters. Unlike the name it does not change on rename. Omit to derive it from the name.",
+            "examples": [
+              "plis"
             ]
           }
         },
@@ -11639,6 +11693,21 @@
             "type": "boolean",
             "title": "Deactivated",
             "default": false
+          },
+          "key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key",
+            "description": "Stable technical identifier of the study, referenced by configuration such as the OpenID Connect study mapping. Lower case letters, digits and single hyphens, at most 64 characters. Unlike the name it does not change on rename. Omit to keep the current key. Changing it needs `access.grant_global` and the query parameter `confirm_key_change=true`, because configuration that references the old key stops matching."
           }
         },
         "type": "object",

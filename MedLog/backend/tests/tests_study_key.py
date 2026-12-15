@@ -1,21 +1,27 @@
 """Every study gets a stable key, whichever code path creates it.
 
-The key is a slug of the display name (umlauts transliterated, duplicates numbered) and
-stays out of the export, so the export format does not change. Runs against a throwaway
-database (`isolated_db`), no live server.
+The key is a slug of the display name (umlauts transliterated, duplicates numbered) unless
+given explicitly. It is part of the API and stays out of the export, so the export format
+does not change. Runs against a throwaway database (`isolated_db`), no live server; the API
+side is in `tests_study_key_api.py`.
 """
 
 import asyncio
 import uuid
 
 import pytest
+from fastapi import HTTPException
+from pydantic import ValidationError
 
 from isolated_db import isolated_db  # noqa: F401
 from medlogserver.model.study import (
     Study,
     StudyApiRead,
+    StudyCloneAPI,
     StudyCreate,
+    StudyCreateAPI,
     StudyExport,
+    StudyUpdate,
     study_key_base,
     unique_study_key,
 )
@@ -23,20 +29,20 @@ from medlogserver.model.study import (
 pytestmark = pytest.mark.no_live_server
 
 
-@pytest.mark.parametrize(
-    "display_name, expected",
-    [
-        (
-            "Prädiabetes-Lebensstil-Interventions-Studie (PLIS)",
-            "praediabetes-lebensstil-interventions-studie-plis",
-        ),
-        ("BARIA-DDZ-Studie", "baria-ddz-studie"),
-        ("Größe Ünd Café", "groesse-uend-cafe"),
-        ("   ", "study"),
-        (None, "study"),
-        ("x" * 200, "x" * 56),
-    ],
-)
+SLUG_EXAMPLES = [
+    (
+        "Prädiabetes-Lebensstil-Interventions-Studie (PLIS)",
+        "praediabetes-lebensstil-interventions-studie-plis",
+    ),
+    ("BARIA-DDZ-Studie", "baria-ddz-studie"),
+    ("Größe Ünd Café", "groesse-uend-cafe"),
+    ("   ", "study"),
+    (None, "study"),
+    ("x" * 200, "x" * 56),
+]
+
+
+@pytest.mark.parametrize("display_name, expected", SLUG_EXAMPLES)
 def test_study_key_is_a_slug_of_the_display_name(display_name, expected):
     assert study_key_base(display_name) == expected
 
@@ -47,10 +53,56 @@ def test_study_key_gets_a_numeric_suffix_when_taken():
     assert unique_study_key("a", {"a", "a-2", "a-3"}) == "a-4"
 
 
-def test_study_key_stays_out_of_the_export_and_the_api_read_model():
-    assert "key" not in StudyExport.model_fields
-    assert "key" not in StudyApiRead.model_fields
-    assert "key" not in StudyCreate.model_fields
+INVALID_KEYS = [
+    "Mit Leerzeichen",
+    "ABC",
+    "umlaut-ä",
+    "under_score",
+    "",
+    "x" * 65,
+    "-anfang",
+    "ende-",
+    "a--b",
+]
+VALID_KEYS = ["abc", "a-1", "2026-studie", "x" * 64] + [expected for _, expected in SLUG_EXAMPLES]
+
+
+def _key_bodies(key: str):
+    yield StudyCreateAPI, {"display_name": "Studie", "key": key}
+    yield StudyCloneAPI, {"display_name": "Studie", "key": key}
+    yield StudyUpdate, {"key": key}
+
+
+@pytest.mark.parametrize("key", INVALID_KEYS)
+def test_study_key_must_be_a_slug(key):
+    for model, body in _key_bodies(key):
+        with pytest.raises(ValidationError):
+            model(**body)
+
+
+@pytest.mark.parametrize("key", VALID_KEYS)
+def test_valid_study_keys_are_taken_unchanged(key):
+    for model, body in _key_bodies(key):
+        assert model(**body).key == key
+
+
+def test_study_key_can_not_be_removed_by_patch():
+    with pytest.raises(ValidationError):
+        StudyUpdate(key=None)
+    assert "key" not in StudyUpdate(display_name="Neu").model_fields_set
+
+
+def test_study_key_is_in_the_api_but_not_in_the_export():
+    from medlogserver.worker.tasks.export_layout import flatten_export_objects
+
+    assert "key" in StudyApiRead.model_fields
+    study = Study(id=uuid.uuid4(), display_name="Exportstudie", key="exportstudie")
+    export = StudyExport(**study.model_dump())
+    assert set(flatten_export_objects(export, "study")) == {
+        "study_display_name",
+        "study_proband_external_id_pattern",
+        "study_id",
+    }
 
 
 def test_new_studies_get_unique_keys_on_every_insert_path(isolated_db):
@@ -88,3 +140,58 @@ def test_studies_added_in_one_flush_get_different_keys(isolated_db):
             return {first.key, second.key}
 
     assert asyncio.run(scenario()) == {"gleich", "gleich-2"}
+
+
+@pytest.mark.parametrize(
+    "case, expected_conflict",
+    [
+        ("taken_key", "key"),
+        ("taken_name", "name"),
+        ("clone_with_taken_key", "key"),
+        ("clone_with_taken_name", "name"),
+        ("rename_to_taken_key", "key"),
+    ],
+)
+def test_key_collision_found_only_by_the_database_is_reported_as_a_key_conflict(
+    isolated_db, case, expected_conflict
+):
+    """Without a check before the write, the failed write tells name and key apart."""
+    from medlogserver.db._session import get_async_session_context
+    from medlogserver.db.study import NameOrKeyConflict, StudyCRUD
+
+    conflicts = NameOrKeyConflict(
+        name_taken=HTTPException(status_code=409, detail="name"),
+        key_taken=HTTPException(status_code=409, detail="key"),
+    )
+
+    async def scenario():
+        async with get_async_session_context() as session:
+            crud = StudyCRUD(session)
+            existing = await crud.create(StudyCreate(display_name="Vorhanden", key="vorhanden"))
+            other = await crud.create(StudyCreate(display_name="Andere", key="andere"))
+            with pytest.raises(HTTPException) as conflict:
+                if case == "taken_key":
+                    await crud.create_unless_name_or_key_taken(
+                        StudyCreate(display_name="Neu", key="vorhanden"), conflicts
+                    )
+                elif case == "taken_name":
+                    await crud.create_unless_name_or_key_taken(
+                        StudyCreate(display_name="Vorhanden", key="neu"), conflicts
+                    )
+                elif case == "clone_with_taken_key":
+                    await crud.clone(existing, "Klon", new_key="vorhanden", conflicts=conflicts)
+                elif case == "clone_with_taken_name":
+                    await crud.clone(existing, "Andere", new_key="klon", conflicts=conflicts)
+                elif case == "rename_to_taken_key":
+                    await crud.update_unless_name_or_key_taken(
+                        other.id, StudyUpdate(key="vorhanden"), conflicts
+                    )
+            # the session is usable again after the rollback
+            names = {study.display_name for study in await crud.list(show_deactivated=True)}
+            stored_other = await crud.get(other.id, show_deactivated=True)
+            return conflict.value.detail, names, stored_other.key
+
+    detail, names, other_key = asyncio.run(scenario())
+    assert detail == expected_conflict
+    assert names == {"Vorhanden", "Andere"}
+    assert other_key == "andere"

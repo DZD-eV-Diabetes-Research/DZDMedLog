@@ -49,7 +49,7 @@ DELETE /api/user/{user_id}/api-token/{api_token_id}                             
 GET /api/study                                                                          -> in_handler study.view
 POST /api/study                                                                         -> in_handler study.create,access.grant_global
 POST /api/study/{study_id}/clone                                                        -> in_handler study.create,study.view,access.grant_global
-PATCH /api/study/{study_id}                                                             -> in_handler study.configure,study.open_access
+PATCH /api/study/{study_id}                                                             -> in_handler study.configure,study.open_access,access.grant_global
 POST /api/study/{study_id}/proband-external-id/validate                                 -> RequireStudy study.view
 POST /api/proband-external-id/validate-pattern                                          -> RequireAnyStudy study.configure
 DELETE /api/study/{study_id}                                                            -> RequireGlobal system.manage

@@ -3,6 +3,7 @@ from pydantic import validate_email, StringConstraints, field_validator, model_v
 from pydantic_core import PydanticCustomError
 from fastapi import Depends
 import contextlib
+from dataclasses import dataclass
 from typing import Optional
 from sqlmodel.ext.asyncio.session import AsyncSession
 from sqlmodel import Field, select, delete, Column, JSON, SQLModel
@@ -26,6 +27,14 @@ from medlogserver.api.paginator import QueryParamsInterface
 
 log = get_logger()
 config = Config()
+
+
+@dataclass
+class NameOrKeyConflict:
+    """What to raise when a study write fails on a taken name or a taken key."""
+
+    name_taken: Exception
+    key_taken: Exception
 
 
 class StudyCRUD(
@@ -90,12 +99,72 @@ class StudyCRUD(
             raise raise_exception_if_none
         return study
 
+    async def get_by_key(self, key: str) -> Optional[Study]:
+        """The study with this key, deactivated ones included: keys are unique over all."""
+        return (await self.session.exec(select(Study).where(Study.key == key))).one_or_none()
+
+    async def _raise_name_or_key_conflict(
+        self,
+        error: IntegrityError,
+        display_name: Optional[str],
+        key: Optional[str],
+        exceptions: "NameOrKeyConflict",
+        excluding_study_id: Optional[UUID] = None,
+    ) -> None:
+        """After a failed write: raise the conflict that explains it.
+
+        Classified by querying again after the rollback, not by the error text, which
+        differs between database backends and versions.
+        """
+        await self.session.rollback()
+        if display_name is not None:
+            same_name = await self.get_by_name(display_name, show_deactivated=True)
+            if same_name is not None and same_name.id != excluding_study_id:
+                raise exceptions.name_taken
+        if key is not None:
+            same_key = await self.get_by_key(key)
+            if same_key is not None and same_key.id != excluding_study_id:
+                raise exceptions.key_taken
+        raise error
+
+    async def create_unless_name_or_key_taken(
+        self, study_create: StudyCreate, conflicts: "NameOrKeyConflict"
+    ) -> Study:
+        """Create a study; a taken name or a taken explicit key raises the matching
+        exception of `conflicts`. Without an explicit key one is derived from the name."""
+        new_study = Study.model_validate(study_create)
+        self.session.add(new_study)
+        try:
+            await self.session.commit()
+        except IntegrityError as error:
+            await self._raise_name_or_key_conflict(
+                error, study_create.display_name, study_create.key, conflicts
+            )
+        await self.session.refresh(new_study)
+        return new_study
+
+    async def update_unless_name_or_key_taken(
+        self, study_id: UUID, study_update: StudyUpdate, conflicts: "NameOrKeyConflict"
+    ) -> Study:
+        try:
+            return await self.update(id_=study_id, update_obj=study_update)
+        except IntegrityError as error:
+            changes = study_update.model_dump(exclude_unset=True)
+            await self._raise_name_or_key_conflict(
+                error,
+                changes.get("display_name"),
+                changes.get("key"),
+                conflicts,
+                excluding_study_id=study_id,
+            )
+
     async def clone(
         self,
         source_study: Study,
         new_display_name: str,
-        raise_custom_exception_if_exists: Optional[Exception] = None,
+        conflicts: Optional["NameOrKeyConflict"] = None,
         no_permissions: Optional[bool] = None,
+        new_key: Optional[str] = None,
     ) -> Study:
         """Create a new study from an existing one: same configuration, same event structure.
 
@@ -120,6 +189,8 @@ class StudyCRUD(
             include=set(StudyCreateAPI.model_fields.keys())
         )
         cloned_setup["display_name"] = new_display_name
+        # Never the source's key: keys are unique, and the clone is another study.
+        cloned_setup["key"] = new_key
         if no_permissions is not None:
             cloned_setup["no_permissions"] = no_permissions
         new_study = Study.model_validate(StudyCreate(**cloned_setup))
@@ -133,6 +204,7 @@ class StudyCRUD(
             await self.session.exec(source_events_query)
         ).all()
 
+        source_study_id = source_study.id
         try:
             self.session.add(new_study)
             # Write the study row before the events that reference it. There is no ORM
@@ -152,15 +224,15 @@ class StudyCRUD(
                     )
                 )
             await self.session.commit()
-        except IntegrityError as err:
-            await self.session.rollback()
-            # Only a duplicate study name is an expected conflict here. Anything else
-            # (e.g. a foreign key violation) would be misreported as "name already
-            # exists", so log the original before it is translated.
-            log.error(f"Cloning study '{source_study.id}' failed: {err}")
-            if raise_custom_exception_if_exists:
-                raise raise_custom_exception_if_exists
-            raise err
+        except IntegrityError as error:
+            # source_study is expired after the failed flush: log with the id read before.
+            log.error(f"Cloning study '{source_study_id}' failed: {error}")
+            if conflicts is None:
+                await self.session.rollback()
+                raise error
+            await self._raise_name_or_key_conflict(
+                error, new_display_name, new_key, conflicts
+            )
         await self.session.refresh(new_study)
         log.debug(
             f"Cloned study '{source_study.display_name}' ({source_study.id}) into "
