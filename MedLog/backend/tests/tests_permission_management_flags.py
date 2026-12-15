@@ -100,11 +100,7 @@ def _two_provider_config() -> Config:
             _provider(
                 PROVIDER_DISPLAY_NAME="ProviderOne",
                 STUDY_PERMISSION_MAPPING={
-                    "MappedStudy": {
-                        "idp-interviewers": ["is_study_interviewer"],
-                        # An unknown flag name must never reach the API response.
-                        "idp-typo-group": ["is_study_wizard"],
-                    }
+                    "MappedStudy": {"idp-interviewers": ["is_study_interviewer"]}
                 },
             ),
             _provider(
@@ -124,13 +120,6 @@ def test_managed_permissions_are_the_sorted_union_across_providers():
         "is_study_admin",
         "is_study_interviewer",
     ]
-
-
-def test_managed_permissions_drop_unknown_flag_names():
-    config = _two_provider_config()
-    assert "is_study_wizard" not in config.get_oidc_managed_study_permissions(
-        "MappedStudy"
-    )
 
 
 def test_managed_permissions_are_empty_for_an_unmapped_study():

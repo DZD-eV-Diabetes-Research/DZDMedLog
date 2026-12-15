@@ -19,9 +19,12 @@ def build_config(**overrides):
     named here still come from the test environment.
 
     CLIENT_URL defaults to None so that its derivation from PUBLIC_URL is
-    observable; the test conftest sets CLIENT_URL in the environment.
+    observable; the test conftest sets CLIENT_URL in the environment. No OIDC provider:
+    the live suite's test provider uses old mapping values, whose deprecation warnings
+    would mix into the URL warnings under test.
     """
     overrides.setdefault("CLIENT_URL", None)
+    overrides.setdefault("AUTH_OIDC_PROVIDERS", [])
     return Config(**overrides)
 
 

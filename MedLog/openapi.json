@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MedLog REST API",
-    "version": "1.0.13b2.post1.dev8+g406df884d.d20261215"
+    "version": "1.0.13b2.post1.dev15+ge9082f8cc.d20261215"
   },
   "paths": {
     "/api/health": {

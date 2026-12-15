@@ -22,6 +22,7 @@ import inspect
 from pathlib import Path, PurePath
 from textwrap import dedent
 from medlogserver import config_deprecations
+from medlogserver.access.oidc_mapping import ProviderMapping, translate_provider_mapping
 from medlogserver.utils import (
     db_url_for_logging,
     get_random_string,
@@ -327,7 +328,12 @@ class Config(BaseSettings):
         return urlparse(self.PUBLIC_URL).scheme
 
     def get_config_deprecation_warnings(self) -> List[str]:
-        return list(self._config_deprecation_warnings)
+        oidc_mapping_warnings = [
+            warning
+            for provider in (self.AUTH_OIDC_PROVIDERS or [])
+            for warning in self.get_oidc_provider_mapping(provider).warnings
+        ]
+        return list(self._config_deprecation_warnings) + oidc_mapping_warnings
 
     CLIENT_URL: Optional[str] = Field(
         default=None,
@@ -758,37 +764,36 @@ class Config(BaseSettings):
         ROLE_MAPPING: Dict[str, List[str]] = Field(
             default_factory=dict,
             description=(
-                "Maps OIDC group names to MedLog application roles. "
-                "Each key is an OIDC group name; the value is a list of MedLog role names to assign. "
-                "Available built-in roles are defined by ADMIN_ROLE_NAME and USERMANAGER_ROLE_NAME."
+                "Maps OIDC groups to MedLog roles. Each key is an OIDC group name; the value is a "
+                "list of role keys: the instance roles admin, user_manager, study_coordinator, or "
+                "the study roles viewer, interviewer, exporter, study_admin, which then apply to "
+                "all studies, including studies created later. "
+                "The old role names configured in ADMIN_ROLE_NAME and USERMANAGER_ROLE_NAME are "
+                "still accepted and translated, with a warning at startup. "
+                "Any other value stops the server at startup. "
+                "Roles from this mapping are given and taken away at every login of the user "
+                "(and when the session is renewed), MedLog never changes roles given by hand."
             ),
-            examples=[
-                {"oidc_appadmins": ["medlog-admin"], "oidc_usermgrs": ["medlog-user-manager"]}
-            ],
+            examples=[{"oidc_appadmins": ["admin"], "oidc_exporters": ["exporter"]}],
         )
         STUDY_PERMISSION_MAPPING: Dict[str, Dict[str, List[str]]] = Field(
             default_factory=dict,
             description=(
-                "Maps OIDC group membership to per-study permissions. "
-                "Top-level key is the study name; each inner key is an OIDC group name; "
-                "the value is a list of permissions to grant. "
-                "Valid permissions: is_study_interviewer, is_study_viewer, is_study_admin."
+                "Maps OIDC groups to roles on single studies. "
+                "The top-level key is the study key (shown in the study settings); each inner key "
+                "is an OIDC group name; the value is a list of study role keys: viewer, "
+                "interviewer, exporter, study_admin. "
+                "A study display name as top-level key and the old flags is_study_viewer, "
+                "is_study_interviewer, is_study_admin are still accepted and translated, with a "
+                "warning (the flags of one group become the role of the highest flag). "
+                "Any other value stops the server at startup."
             ),
             examples=[
                 dedent("""{
-                            "MyStudyName": {
-                                "medlog-oidc-group-interviewer": [
-                                "is_study_interviewer"
-                                ],
-                                "medlog-oidc-group-exporter": [
-                                "is_study_viewer"
-                                ],
-                                "medlog-oidc-group-admin": [
-                                "is_study_admin"
-                                ],
-                                "medlog-oidc-group-user-manager": [
-                                "is_study_admin"
-                                ]
+                            "my-study": {
+                                "medlog-oidc-group-interviewer": ["interviewer"],
+                                "medlog-oidc-group-exporter": ["exporter"],
+                                "medlog-oidc-group-admin": ["study_admin"]
                             }
                             }
                        """)
@@ -883,6 +888,29 @@ class Config(BaseSettings):
                 f"AUTH_OIDC_PROVIDERS config error. `PROVIDER_DISPLAY_NAME` must result in unique slugs accross all OIDC-provider entries. OIDC Provider Slugs:  {names}"
             )
         return AUTH_OIDC_PROVIDERS
+
+    def get_oidc_provider_mapping(self, provider: OpenIDConnectProvider) -> ProviderMapping:
+        """ROLE_MAPPING and STUDY_PERMISSION_MAPPING of `provider`, translated into roles.
+
+        Raises `OidcMappingError` for a value that names no role; `validate_oidc_mappings`
+        does that once at startup, so later calls do not fail.
+        """
+        return translate_provider_mapping(
+            provider_name=provider.PROVIDER_DISPLAY_NAME,
+            provider_slug=provider.get_provider_name_slug(),
+            role_mapping=provider.ROLE_MAPPING,
+            study_permission_mapping=provider.STUDY_PERMISSION_MAPPING,
+            admin_role_name=self.ADMIN_ROLE_NAME,
+            usermanager_role_name=self.USERMANAGER_ROLE_NAME,
+        )
+
+    @model_validator(mode="after")
+    def validate_oidc_mappings(self: Self):
+        """Refuse to start with a mapping value that names no role. A silently ignored value
+        would leave people without the access the configuration promises, or with more."""
+        for provider in self.AUTH_OIDC_PROVIDERS or []:
+            self.get_oidc_provider_mapping(provider)
+        return self
 
     # Both OIDC helpers below intentionally ignore `OpenIDConnectProvider.ENABLED`:
     # that flag currently only narrows the CORS origins (app.py), while the login route
