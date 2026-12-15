@@ -216,6 +216,22 @@ async def permanent_admin_ids(
     return admin_ids
 
 
+async def _revoking_leaves_no_admin(
+    grant_crud: AccessGrantCRUD, user_crud: UserCRUD, grant: AccessGrant, now: datetime.datetime
+) -> bool:
+    """Whether revoking the admin grant takes away the last administrator. Administrators
+    without end count first; an admin grant with an end only matters when there are none, and
+    then only as the last admin grant of any kind."""
+    if await permanent_admin_ids(grant_crud, user_crud, now, excluding_grant_id=grant.id):
+        return False
+    if grant.expires_at is None:
+        return True
+    other_admin_ids = await grant_crud.list_ids_of_active_users_holding(
+        RoleKey.ADMIN, GrantScope.INSTANCE, now, excluding_grant_id=grant.id
+    )
+    return not other_admin_ids
+
+
 def _last_admin_refusal(detail: str) -> errors.AccessDenied:
     return errors.last_admin(
         f"{detail} Sonst gäbe es keine aktive Administration mehr. Vorher muss eine andere "
@@ -292,10 +308,7 @@ async def create_manual_grant(
     if same_grant is not None and (
         same_grant.expires_at is None or as_naive_utc(same_grant.expires_at) > now
     ):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Dieses Recht ist bereits manuell vergeben.",
-        )
+        raise _already_granted()
     grant = AccessGrant(
         user_id=target.id,
         role=request.role,
@@ -321,7 +334,16 @@ async def create_manual_grant(
         request.reason,
         extra_details,
     )
-    return await grant_crud.create_with_audit_event(grant, event, replacing=same_grant)
+    return await grant_crud.create_with_audit_event(
+        grant, event, replacing=same_grant, exception_if_taken=_already_granted()
+    )
+
+
+def _already_granted() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail="Dieses Recht ist bereits manuell vergeben.",
+    )
 
 
 def _assert_revocable_source(grant: AccessGrant) -> None:
@@ -352,7 +374,10 @@ async def revoke_grant(
     if grant is None or not is_grant_visible(
         grant_visibility(context.access, context.user_id), grant
     ):
-        raise errors.object_not_found("grant", grant_id)
+        # the same answer for a missing grant and one the caller may not see
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Dieses Recht gibt es nicht (mehr)."
+        )
     _assert_revocable_source(grant)
     if str(grant.user_id) == str(context.user_id):
         # giving up one's own rights needs no capability
@@ -365,7 +390,7 @@ async def revoke_grant(
     if (
         grant.role == RoleKey.ADMIN
         and not target.deactivated
-        and not await permanent_admin_ids(grant_crud, user_crud, now, excluding_grant_id=grant.id)
+        and await _revoking_leaves_no_admin(grant_crud, user_crud, grant, now)
     ):
         raise _last_admin_refusal("Diese Rolle Administration kann nicht entzogen werden.")
     event = await _grant_audit_event(

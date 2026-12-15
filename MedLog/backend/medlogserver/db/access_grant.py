@@ -5,6 +5,7 @@ import datetime
 from typing import FrozenSet, List, Optional, Set, Tuple
 import uuid
 
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import func, or_, select
 
 from medlogserver.db._base_crud import DatabaseInteractionBase
@@ -144,16 +145,25 @@ class AccessGrantCRUD(DatabaseInteractionBase):
         grant: AccessGrant,
         event: AccessAuditEvent,
         replacing: Optional[AccessGrant] = None,
+        exception_if_taken: Optional[Exception] = None,
     ) -> AccessGrant:
         """Store the grant and its audit event in one transaction. `replacing` (an expired
-        grant with the same key) is removed in the same transaction."""
+        grant with the same key) is removed in the same transaction. When a concurrent request
+        stored the same grant first, the unique indexes refuse this one: `exception_if_taken`
+        is raised then."""
         if replacing is not None:
             await self.session.delete(replacing)
             # the unique indexes would refuse the new row before the delete is flushed
             await self.session.flush()
         self.session.add(grant)
         self.session.add(event)
-        await self.session.commit()
+        try:
+            await self.session.commit()
+        except IntegrityError:
+            await self.session.rollback()
+            if exception_if_taken is None:
+                raise
+            raise exception_if_taken
         await self.session.refresh(grant)
         return grant
 

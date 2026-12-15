@@ -10,6 +10,7 @@ from typing import (
 from pydantic import validate_email, validator, StringConstraints, model_validator
 from typing import Optional
 from sqlmodel.ext.asyncio.session import AsyncSession
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import select, delete, func, and_, or_
 from uuid import UUID
 import datetime
@@ -169,9 +170,11 @@ class UserCRUD(
         password: Optional[str],
         audit_event,
         exception_if_exists: Exception,
+        actor_is_the_new_user: bool = False,
     ) -> User:
         """Create an account, its password login if a password is given, and the audit event
-        of the creation in one transaction."""
+        of the creation in one transaction. With `actor_is_the_new_user` (self registration)
+        the new account is also recorded as the actor."""
         from medlogserver.model.user_auth import (
             AllowedAuthSchemeType,
             UserAuth,
@@ -196,8 +199,15 @@ class UserCRUD(
                 )
             )
         audit_event.target_user_id = user.id
+        if actor_is_the_new_user:
+            audit_event.actor_user_id = user.id
         self.session.add(audit_event)
-        await self.session.commit()
+        try:
+            await self.session.commit()
+        except IntegrityError:
+            # a concurrent request created the same user name after the check above
+            await self.session.rollback()
+            raise exception_if_exists
         await self.session.refresh(user)
         return user
 

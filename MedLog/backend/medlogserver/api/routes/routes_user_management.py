@@ -44,6 +44,7 @@ from medlogserver.access.accounts import (
     assert_can_change_account,
     assert_can_set_password,
     assert_not_deactivating_own_account,
+    assert_may_use_user_directory,
     assert_not_deactivating_the_last_admin,
     describe_live_grants,
     is_privileged_account,
@@ -186,8 +187,7 @@ async def list_user_directory(
     check: InHandlerCheck = Security(in_handler([Capability.USER_READ, Capability.ACCESS_MANAGE])),
     user_crud: UserCRUD = Depends(UserCRUD.get_crud),
 ) -> PaginatedResponse[UserDirectoryEntry]:
-    if not check.has_global(Capability.USER_READ):
-        check.require_any_study(Capability.ACCESS_MANAGE)
+    assert_may_use_user_directory(check)
     users = await user_crud.list_directory(q, offset=offset, limit=limit)
     return PaginatedResponse(
         total_count=await user_crud.count_directory(q),

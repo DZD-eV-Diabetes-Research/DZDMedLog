@@ -27,6 +27,7 @@ from medlogserver.config import Config
 from medlogserver.log import get_logger
 from medlogserver.model.auth_scheme_info import AuthSchemeInfo
 from medlogserver.db.user import UserCRUD
+from medlogserver.model.access_grant import AccessAuditEvent, AuditAction, AuditActorKind
 from medlogserver.model.user import User, UserCreate, UserRegisterAPI
 from medlogserver.db.user_auth import UserAuthCRUD
 from medlogserver.db.user_session import UserSessionCRUD
@@ -139,7 +140,6 @@ async def auth_basic_register(
     password_repeat: str,
     user_data: UserRegisterAPI = Depends(),
     user_crud: UserCRUD = Depends(UserCRUD.get_crud),
-    user_auth_crud: UserAuthCRUD = Depends(UserAuthCRUD.get_crud),
 ):
     if (
         not config.AUTH_BASIC_LOGIN_IS_ENABLED
@@ -154,15 +154,23 @@ async def auth_basic_register(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Passwords do not match.",
         )
-    user = await user_crud.create(
-        UserCreate(**user_data.model_dump(), is_email_verified=False)
-    )
-    await user_auth_crud.create(
-        UserAuthCreate(
-            user_id=user.id,
-            basic_password=password,
-            auth_source_type=AllowedAuthSchemeType.basic,
-        )
+    await user_crud.create_with_password(
+        UserCreate(**user_data.model_dump(), is_email_verified=False),
+        password,
+        AccessAuditEvent(
+            actor_kind=AuditActorKind.USER,
+            action=AuditAction.USER_CREATED,
+            details={
+                "user_name": user_data.user_name,
+                "with_password": True,
+                "self_registered": True,
+            },
+        ),
+        exception_if_exists=HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Den Benutzernamen „{user_data.user_name}“ gibt es bereits.",
+        ),
+        actor_is_the_new_user=True,
     )
 
 

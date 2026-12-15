@@ -20,7 +20,12 @@ from medlogserver.access.capabilities import Capability
 from medlogserver.access.context import load_grants_of_user
 from medlogserver.access.grants import permanent_admin_ids
 from medlogserver.access.guards import InHandlerCheck
-from medlogserver.access.resolver import GrantInput, GrantScope, is_grant_expired
+from medlogserver.access.resolver import (
+    EffectiveAccess,
+    GrantInput,
+    GrantScope,
+    is_grant_expired,
+)
 from medlogserver.db.access_grant import AccessGrantCRUD
 from medlogserver.db.user import UserCRUD
 from medlogserver.model._base_model import get_now_datetime_witout_timezone
@@ -105,3 +110,15 @@ async def describe_live_grants(
         for grant in await grant_crud.list_by_user(target.id)
         if grant.expires_at is None or grant.expires_at > now
     ]
+
+
+def may_use_user_directory(access: EffectiveAccess) -> bool:
+    """Full accounts need `user.read`. Whoever manages access to some study may still find
+    accounts by name, to give them a role there."""
+    return access.has_global(Capability.USER_READ) or access.has_any_study(Capability.ACCESS_MANAGE)
+
+
+def assert_may_use_user_directory(check: InHandlerCheck) -> None:
+    """The same rule as `may_use_user_directory`, as the check of the directory route."""
+    if not check.has_global(Capability.USER_READ):
+        check.require_any_study(Capability.ACCESS_MANAGE)

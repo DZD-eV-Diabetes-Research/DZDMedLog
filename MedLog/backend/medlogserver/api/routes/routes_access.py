@@ -9,6 +9,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, Query, Response, Security, status
 
+from medlogserver.access.accounts import may_use_user_directory
 from medlogserver.access.audit import assert_may_read_audit_log
 from medlogserver.access.capabilities import CAPABILITIES, Capability
 from medlogserver.access.context import AccessContext, get_access_context
@@ -87,12 +88,6 @@ def _study_access_read(study_access: StudyAccess) -> StudyAccessRead:
     )
 
 
-def can_use_user_directory(context: AccessContext) -> bool:
-    return context.access.has_global(Capability.USER_READ) or context.access.has_any_study(
-        Capability.ACCESS_MANAGE
-    )
-
-
 @fast_api_access_router.get(
     "/access/catalog",
     response_model=AccessCatalogRead,
@@ -161,7 +156,7 @@ async def get_my_access(
             study_id: _study_access_read(access.study(study_id))
             for study_id in access.visible_study_ids()
         },
-        can_use_user_directory=can_use_user_directory(context),
+        can_use_user_directory=may_use_user_directory(context.access),
     )
 
 

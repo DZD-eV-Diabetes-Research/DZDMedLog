@@ -209,6 +209,8 @@ def test_manual_drug_db_update_needs_system_manage(actor_label, monkeypatch):
 class _RecordingUserCRUD:
     def __init__(self):
         self.created = []
+        self.passwords = []
+        self.audit_events = []
 
     async def get_by_user_name_or_email(self, name, raise_exception_if_none=None):
         return SimpleNamespace(id=uuid.uuid4(), user_name=name, deactivated=False)
@@ -216,6 +218,17 @@ class _RecordingUserCRUD:
     async def create(self, user_create, raise_custom_exception_if_exists=None):
         self.created.append(user_create)
         return SimpleNamespace(id=uuid.uuid4(), **user_create.model_dump(exclude={"id"}))
+
+    async def create_with_password(
+        self, user_create, password, audit_event, exception_if_exists, actor_is_the_new_user=False
+    ):
+        user = await self.create(user_create)
+        audit_event.target_user_id = user.id
+        if actor_is_the_new_user:
+            audit_event.actor_user_id = user.id
+        self.passwords.append(password)
+        self.audit_events.append(audit_event)
+        return user
 
     async def get(self, user_id, show_deactivated=False, raise_exception_if_none=None):
         return User(id=user_id, user_name="target", roles=[])
@@ -319,7 +332,7 @@ def test_registration_refuses_mismatching_passwords(monkeypatch):
     assert user_crud.created == [] and user_auth_crud.created == []
 
 
-def test_registered_account_holds_no_roles(monkeypatch):
+def test_registered_account_holds_no_roles_and_its_creation_is_audited(monkeypatch):
     monkeypatch.setattr(routes_auth.config, "AUTH_BASIC_LOGIN_IS_ENABLED", True)
     monkeypatch.setattr(routes_auth.config, "AUTH_BASIC_USER_DB_REGISTER_ENABLED", True)
     user_crud = _RecordingUserCRUD()
@@ -328,6 +341,12 @@ def test_registered_account_holds_no_roles(monkeypatch):
     )
     assert response.status_code == 200, response.text
     assert [created.roles for created in user_crud.created] == [[]]
+    assert user_crud.passwords == ["same-password-1"]
+    [event] = user_crud.audit_events
+    assert (event.action, event.actor_kind) == ("user_created", "user")
+    assert event.actor_user_id == event.target_user_id is not None
+    assert event.details["self_registered"] is True
+    assert "same-password-1" not in str(event.details)
 
 
 @pytest.mark.parametrize("status_code", [401, 403])

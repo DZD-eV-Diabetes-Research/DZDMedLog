@@ -22,8 +22,11 @@ from access_test_helpers import (
     assert_status,
     call,
     create_actor,
+    give_old_study_flags,
+    give_old_user_manager_role,
     grant_role_directly,
     unique_name,
+    utc_now,
 )
 from utils import create_test_study, req
 
@@ -42,7 +45,16 @@ def world():
     study_b = create_test_study(study_name=unique_name("Access Me B")).study.id
     deactivated_study = create_test_study(study_name=unique_name("Access Me D")).study.id
     actors = {"admin": admin_actor()}
-    for label in ("interviewer", "study_admin", "exporter_all", "coordinator", "user_manager"):
+    for label in (
+        "interviewer",
+        "study_admin",
+        "exporter_all",
+        "coordinator",
+        "user_manager",
+        "old_user_manager",
+        "old_study_admin",
+        "study_admin_of_deactivated",
+    ):
         actors[label] = create_actor(label)
     grant_role_directly(actors["interviewer"], "interviewer", study_id=study_a)
     grant_role_directly(actors["interviewer"], "interviewer", study_id=deactivated_study)
@@ -57,6 +69,17 @@ def world():
     grant_role_directly(actors["exporter_all"], "exporter", scope="all_studies")
     grant_role_directly(actors["coordinator"], "study_coordinator", scope="instance")
     grant_role_directly(actors["user_manager"], "user_manager", scope="instance")
+    grant_role_directly(
+        actors["study_admin"],
+        "viewer",
+        study_id=study_b,
+        expires_at=(utc_now() + datetime.timedelta(days=2)).replace(microsecond=0),
+    )
+    grant_role_directly(
+        actors["study_admin_of_deactivated"], "study_admin", study_id=deactivated_study
+    )
+    give_old_user_manager_role(actors["old_user_manager"])
+    give_old_study_flags(actors["old_study_admin"], study_a, is_study_admin=True)
     req(f"api/study/{deactivated_study}", method="patch", b={"deactivated": True})
     yield World(study_a, study_b, deactivated_study, actors)
 
@@ -120,6 +143,55 @@ def test_my_access_reports_all_studies_and_instance_roles(world):
     assert ("study_coordinator", "instance", "manual") in _roles_of(study_a)
 
 
+def test_rights_from_the_old_storage_are_reported_as_legacy_without_grant_id(world):
+    user_manager = _my_access(world.actors["old_user_manager"])
+    [role] = user_manager["instance"]["roles"]
+    assert (role["role"], role["source"], role["grant_id"]) == ("user_manager", "legacy", None)
+    assert "user.manage" in user_manager["instance"]["capabilities"]
+
+    study_admin = _my_access(world.actors["old_study_admin"])["studies"][str(world.study_a)]
+    assert _roles_of(study_admin) == {("study_admin", "study", "legacy")}
+    assert study_admin["roles"][0]["grant_id"] is None
+    assert "access.manage" in study_admin["capabilities"]
+
+
+def test_expiring_grant_is_reported_with_its_end(world):
+    study_b = _my_access(world.actors["study_admin"])["studies"][str(world.study_b)]
+    [role] = study_b["roles"]
+    assert role["role"] == "viewer" and role["grant_id"]
+    ends = datetime.datetime.fromisoformat(role["expires_at"]).replace(tzinfo=None)
+    assert datetime.timedelta(days=1) < ends - utc_now() < datetime.timedelta(days=3)
+
+
+def test_study_admin_of_a_deactivated_study_keeps_managing_access_and_exporting(world):
+    actor = world.actors["study_admin_of_deactivated"]
+    for study in (
+        _my_access(actor)["studies"][str(world.deactivated_study)],
+        assert_status(call(actor, "get", f"api/study/{world.deactivated_study}/access/me"), 200),
+    ):
+        assert {"study.view", "access.manage", "export.run"} <= set(study["capabilities"])
+        assert {"data.write", "data.manage"} <= set(study["suppressed_by_deactivation"])
+        assert not {"data.write", "data.manage"} & set(study["capabilities"])
+
+
+def test_rights_on_an_open_study_are_reported_as_open_access(
+    world, close_opened_studies_afterwards
+):
+    open_study = create_test_study(study_name=unique_name("Access Me Open")).study.id
+    close_opened_studies_afterwards.append(open_study)
+    req(f"api/study/{open_study}", method="patch", b={"no_permissions": True})
+    interviewer = world.actors["interviewer"]
+    expected = {("interviewer", "study", "open_access"), ("exporter", "study", "open_access")}
+
+    listed = _my_access(interviewer)["studies"][str(open_study)]
+    single = assert_status(call(interviewer, "get", f"api/study/{open_study}/access/me"), 200)
+
+    for study in (listed, single):
+        assert study["no_permissions"] is True
+        assert _roles_of(study) == expected
+        assert all(role["grant_id"] is None for role in study["roles"])
+
+
 @pytest.mark.parametrize(
     "actor_label, can_use",
     [
@@ -128,6 +200,8 @@ def test_my_access_reports_all_studies_and_instance_roles(world):
         ("study_admin", True),
         ("coordinator", True),
         ("user_manager", True),
+        ("old_user_manager", True),
+        ("old_study_admin", True),
         ("admin", True),
     ],
 )

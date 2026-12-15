@@ -97,6 +97,25 @@ def _create_user(instance: Instance):
     )
 
 
+def _create_grant(instance: Instance):
+    client = instance.as_user("admin", raise_server_exceptions=False)
+    body = {"user_id": str(instance.users["target"].id), "role": "exporter", "scope": "all_studies"}
+    grants_before = instance.grant_ids()
+    return (
+        lambda: client.post("/api/access/grants", json=body),
+        lambda: instance.grant_ids() == grants_before,
+    )
+
+
+def _revoke_grant(instance: Instance):
+    grant_id = instance.grant("target", "exporter", scope="all_studies")
+    client = instance.as_user("admin", raise_server_exceptions=False)
+    return (
+        lambda: client.delete(f"/api/access/grants/{grant_id}"),
+        lambda: grant_id in instance.grant_ids(),
+    )
+
+
 def _set_password(instance: Instance):
     client = instance.as_user("admin", raise_server_exceptions=False)
     return (
@@ -195,6 +214,8 @@ def _change_write_fails(monkeypatch):
 @pytest.mark.parametrize(
     "action",
     [
+        _create_grant,
+        _revoke_grant,
         _create_user,
         _set_password,
         _deactivate,
@@ -208,7 +229,7 @@ def _change_write_fails(monkeypatch):
     ids=lambda action: action.__name__.lstrip("_"),
 )
 @pytest.mark.parametrize("failing_write", ["audit_event", "change"])
-def test_account_change_and_its_audit_event_are_stored_together(
+def test_change_and_its_audit_event_are_stored_together(
     isolated_db, monkeypatch, action, failing_write
 ):
     from medlogserver.api.routes import routes_user
@@ -250,3 +271,21 @@ def test_identity_provider_mode_does_not_block_deactivation(sqlite_database, mon
         "user_deactivated",
         "user_reactivated",
     ]
+
+
+def test_identity_provider_mode_does_not_block_the_open_access_toggle(sqlite_database, monkeypatch):
+    instance = Instance(monkeypatch, AccessManagementMode.IDP)
+    instance.add_study()
+    instance.add_user("study-admin")
+    instance.grant("study-admin", "study_admin", scope="study")
+    client = instance.as_user("study-admin")
+
+    for no_permissions in (True, False):
+        response = client.patch(
+            f"/api/study/{instance.study_id}", json={"no_permissions": no_permissions}
+        )
+        assert response.status_code == 200, response.text
+        assert instance.stored_study().no_permissions is no_permissions
+    events = instance.audit_events()
+    assert [event.action for event in events] == ["study_open_access_changed"] * 2
+    assert [event.details["no_permissions"] for event in events] == [True, False]

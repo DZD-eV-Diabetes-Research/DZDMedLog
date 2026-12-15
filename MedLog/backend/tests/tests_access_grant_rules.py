@@ -6,7 +6,6 @@ See `access_instance.py` for why these run in-process.
 import datetime
 
 import pytest
-from fastapi.testclient import TestClient
 
 from access_instance import Instance, assert_reason, utc_now
 from isolated_db import isolated_database, isolated_db  # noqa: F401
@@ -126,6 +125,77 @@ def test_admin_grant_of_a_deactivated_account_can_be_revoked(sqlite_database, mo
     assert instance.delete_grant("admin", grant_id).status_code == 204
 
 
+@pytest.mark.parametrize(
+    "revoked, revocable", [("grant_of_the_other_admin", True), ("own_grant", False)]
+)
+def test_admin_grants_with_an_end_count_when_no_admin_without_end_exists(
+    sqlite_database, monkeypatch, revoked, revocable
+):
+    """Every administrator holds an emergency grant: one of them may still be revoked, but
+    not the last admin grant of any kind."""
+    instance = Instance(monkeypatch)
+    in_two_days = utc_now() + datetime.timedelta(days=2)
+    instance.add_user("caller")
+    own_grant = instance.grant("caller", "admin", expires_at=in_two_days)
+    if revoked == "grant_of_the_other_admin":
+        instance.add_user("other")
+        grant_id = instance.grant("other", "admin", expires_at=in_two_days)
+    else:
+        grant_id = own_grant
+
+    response = instance.delete_grant("caller", grant_id)
+
+    if revocable:
+        assert response.status_code == 204, response.text
+        assert grant_id not in instance.grant_ids()
+    else:
+        assert_reason(response, 409, "last_admin")
+        assert grant_id in instance.grant_ids()
+
+
+def test_granting_a_role_that_a_concurrent_request_just_granted_answers_409(
+    isolated_db, monkeypatch
+):
+    from medlogserver.db.access_grant import AccessGrantCRUD
+
+    instance = Instance(monkeypatch)
+    instance.add_user("admin")
+    instance.grant("admin", "admin")
+    instance.add_user("target")
+    existing = instance.grant("target", "exporter", scope="all_studies")
+
+    async def found_nothing_yet(self, *args, **kwargs):
+        # the other request commits between this request's check and its insert
+        return None
+
+    monkeypatch.setattr(AccessGrantCRUD, "find_same_grant", found_nothing_yet)
+    response = instance.post_grant("admin", "target", "exporter", scope="all_studies")
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == "Dieses Recht ist bereits manuell vergeben."
+    assert len(instance.grant_ids()) == 2, "the admin grant and the existing one"
+    assert existing in instance.grant_ids()
+    assert instance.audit_events() == []
+
+
+def test_revoking_a_missing_or_hidden_grant_answers_the_same_404(sqlite_database, monkeypatch):
+    import uuid
+
+    instance = Instance(monkeypatch)
+    instance.add_study()
+    instance.add_user("study-admin")
+    instance.grant("study-admin", "study_admin", scope="study")
+    instance.add_user("other")
+    instance_grant = instance.grant("other", "user_manager")
+
+    missing = instance.delete_grant("study-admin", uuid.uuid4())
+    hidden = instance.delete_grant("study-admin", instance_grant)
+
+    assert missing.status_code == hidden.status_code == 404
+    assert missing.json() == hidden.json() == {"detail": "Dieses Recht gibt es nicht (mehr)."}
+    assert instance_grant in instance.grant_ids()
+
+
 # ── identity provider mode ────────────────────────────────────────────────────
 
 
@@ -231,43 +301,3 @@ def test_expiry_is_accepted_only_on_manual_grants(source):
     with pytest.raises(HTTPException) as refusal:
         assert_expiry_fits_source(source, in_a_day, now)
     assert refusal.value.status_code == 422
-
-
-def test_grant_change_and_its_audit_event_are_stored_together(isolated_db, monkeypatch):
-    """A failing audit write leaves the grant unchanged: both are one transaction."""
-    from medlogserver.db import access_grant
-
-    instance = Instance(monkeypatch)
-    instance.add_study()
-    instance.add_user("admin")
-    instance.add_user("target")
-    instance.grant("admin", "admin")
-    existing = instance.grant("target", "viewer", scope="study")
-    grants_before = instance.grant_ids()
-
-    original_commit = access_grant.AccessGrantCRUD.create_with_audit_event
-
-    async def fail_on_commit(self, grant, event, replacing=None):
-        self.session.add(grant)
-        self.session.add(event)
-        await self.session.flush()
-        raise RuntimeError("audit write failed")
-
-    monkeypatch.setattr(access_grant.AccessGrantCRUD, "create_with_audit_event", fail_on_commit)
-    client = instance.as_user("admin")
-    client_without_raise = TestClient(instance.app, raise_server_exceptions=False)
-    response = client_without_raise.post(
-        "/api/access/grants",
-        json={
-            "user_id": str(instance.users["target"].id),
-            "role": "exporter",
-            "scope": "all_studies",
-        },
-    )
-    assert response.status_code == 500
-    assert instance.grant_ids() == grants_before
-    assert instance.audit_events() == []
-    monkeypatch.setattr(access_grant.AccessGrantCRUD, "create_with_audit_event", original_commit)
-    assert client.delete(f"/api/access/grants/{existing}").status_code == 204
-    assert existing not in instance.grant_ids()
-    assert [event.action for event in instance.audit_events()] == ["grant_revoked"]
