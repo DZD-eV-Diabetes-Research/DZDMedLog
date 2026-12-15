@@ -255,6 +255,19 @@ class UserAuthCRUD(
         await self.session.refresh(user_auth)
         return user_auth
 
+    async def create_api_token_with_audit_event(
+        self, token_create: UserAuthCreate, audit_event
+    ) -> UserAuth:
+        """Store a new API token and its audit event in one transaction. The event gets the
+        id of the token in `details.token_id`."""
+        token = UserAuth.from_update_or_create_object(token_create)
+        audit_event.details = {**(audit_event.details or {}), "token_id": str(token.id)}
+        self.session.add(token)
+        self.session.add(audit_event)
+        await self.session.commit()
+        await self.session.refresh(token)
+        return token
+
     async def delete(
         self, id: str | uuid.UUID, raise_exception_if_not_exists=None
     ) -> None | Literal[True]:

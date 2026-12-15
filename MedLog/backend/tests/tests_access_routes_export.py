@@ -26,7 +26,9 @@ from access_test_helpers import (
     give_old_study_flags,
     give_old_user_manager_role,
     grant_role_directly,
+    list_audit_events,
     unique_name,
+    utc_now,
 )
 from utils import create_test_study, req
 
@@ -260,3 +262,44 @@ def test_caller_without_export_run_learns_nothing_about_export_jobs(world):
         assert_not_found(hidden_unknown, route)
         expected = f"Study with id {study.id} does not exist."
         assert hidden.json()["detail"] == hidden_unknown.json()["detail"] == expected
+
+
+def _events_since(started, study_id: uuid.UUID, action: str) -> list[dict]:
+    return [
+        event
+        for event in list_audit_events(study_id=study_id, action=action)
+        if event["at"] >= started
+    ]
+
+
+def test_export_creation_and_every_download_write_audit_entries(world):
+    started = utc_now()
+    study_a, study_b, study_d = (world.studies[label] for label in ("A", "B", "D"))
+    exporter, exporter2 = world.actors["exporter"], world.actors["exporter2"]
+
+    job_id = _create_export(exporter, study_a)
+    (created,) = _events_since(started, study_a.id, "export_created")
+    assert created["actor_user_id"] == exporter.user_id
+    assert created["details"] == {"export_job_id": job_id, "format": "csv"}
+
+    download_a = _export_paths(study_a)["download"][1]
+    for actor in (exporter, exporter, exporter2):
+        assert_status(call(actor, "get", download_a), 200, actor.label)
+    download_d = _export_paths(study_d)["download"][1]
+    assert_status(call(world.actors["exporter_of_d"], "get", download_d), 200)
+
+    assert_refused(
+        call(world.actors["viewer"], "get", download_a),
+        "missing_capability",
+        missing_capability="export.run",
+    )
+    assert_not_found(call(exporter, "get", _export_paths(study_a, study_b.job_id)["download"][1]))
+    assert_not_found(call(world.actors["nobody"], "get", download_a))
+
+    downloads_a = _events_since(started, study_a.id, "export_downloaded")
+    assert sorted(event["actor_user_id"] for event in downloads_a) == sorted(
+        [exporter.user_id, exporter.user_id, exporter2.user_id]
+    )
+    assert {event["details"]["export_job_id"] for event in downloads_a} == {study_a.job_id}
+    (download_of_d,) = _events_since(started, study_d.id, "export_downloaded")
+    assert download_of_d["actor_user_id"] == world.actors["exporter_of_d"].user_id

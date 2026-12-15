@@ -5,7 +5,7 @@ import datetime
 from typing import FrozenSet, List, Optional, Set, Tuple
 import uuid
 
-from sqlmodel import or_, select
+from sqlmodel import func, or_, select
 
 from medlogserver.db._base_crud import DatabaseInteractionBase
 from medlogserver.model.access_grant import AccessAuditEvent, AccessGrant
@@ -162,7 +162,47 @@ class AccessGrantCRUD(DatabaseInteractionBase):
         await self.session.commit()
 
 
+@dataclass(frozen=True)
+class AuditEventFilter:
+    """Which audit events to list. `user_id` matches the actor and the target."""
+
+    study_id: Optional[uuid.UUID] = None
+    user_id: Optional[uuid.UUID] = None
+    action: Optional[str] = None
+    since: Optional[datetime.datetime] = None
+
+    def apply_to(self, query):
+        if self.study_id is not None:
+            query = query.where(AccessAuditEvent.study_id == self.study_id)
+        if self.user_id is not None:
+            query = query.where(
+                or_(
+                    AccessAuditEvent.actor_user_id == self.user_id,
+                    AccessAuditEvent.target_user_id == self.user_id,
+                )
+            )
+        if self.action is not None:
+            query = query.where(AccessAuditEvent.action == self.action)
+        if self.since is not None:
+            query = query.where(AccessAuditEvent.at >= self.since)
+        return query
+
+
 class AccessAuditEventCRUD(DatabaseInteractionBase):
+    async def list_filtered(
+        self, event_filter: AuditEventFilter, offset: int = 0, limit: Optional[int] = None
+    ) -> List[AccessAuditEvent]:
+        """Matching events, newest first."""
+        query = event_filter.apply_to(select(AccessAuditEvent))
+        query = query.order_by(AccessAuditEvent.at.desc(), AccessAuditEvent.id).offset(offset)
+        if limit is not None:
+            query = query.limit(limit)
+        return list((await self.session.exec(query)).all())
+
+    async def count_filtered(self, event_filter: AuditEventFilter) -> int:
+        query = event_filter.apply_to(select(func.count()).select_from(AccessAuditEvent))
+        return (await self.session.exec(query)).one()
+
     def add_to_transaction(self, event: AccessAuditEvent) -> None:
         """Add the event to the open transaction of the request session without committing.
 

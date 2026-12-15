@@ -111,6 +111,11 @@ class AuditAction:
     TOKEN_CREATED = "token_created"
     TOKEN_REVOKED = "token_revoked"
     STUDY_KEY_CHANGED = "study_key_changed"
+    STUDY_OPEN_ACCESS_CHANGED = "study_open_access_changed"
+    STUDY_DEACTIVATED = "study_deactivated"
+    STUDY_REACTIVATED = "study_reactivated"
+    EXPORT_CREATED = "export_created"
+    EXPORT_DOWNLOADED = "export_downloaded"
 
 
 class AccessAuditEvent(MedLogBaseModel, BaseTable, table=True):

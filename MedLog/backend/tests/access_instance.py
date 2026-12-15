@@ -16,8 +16,14 @@ from fastapi.testclient import TestClient
 
 from medlogserver.access.errors import AccessDenied, access_denied_handler
 from medlogserver.access.mode import AccessManagementMode
-from medlogserver.api.auth.security import get_current_user
-from medlogserver.api.routes import routes_access, routes_user_management
+from medlogserver.api.auth.security import get_current_user, get_current_user_by_session
+from medlogserver.api.routes import (
+    routes_access,
+    routes_export,
+    routes_study,
+    routes_user,
+    routes_user_management,
+)
 
 
 def utc_now() -> datetime.datetime:
@@ -43,8 +49,15 @@ class Instance:
         )
         self.app = FastAPI()
         self.app.add_exception_handler(AccessDenied, access_denied_handler)
-        self.app.include_router(routes_access.fast_api_access_router, prefix="/api")
-        self.app.include_router(routes_user_management.fast_api_user_manage_router, prefix="/api")
+        # Same order as the real app: `/user/me/...` before `/user/{user_id}/...`.
+        for router in (
+            routes_user.fast_api_user_self_service_router,
+            routes_access.fast_api_access_router,
+            routes_user_management.fast_api_user_manage_router,
+            routes_study.fast_api_study_router,
+            routes_export.fast_api_export_router,
+        ):
+            self.app.include_router(router, prefix="/api")
         self.client = TestClient(self.app)
         self.client_without_raise = TestClient(self.app, raise_server_exceptions=False)
 
@@ -167,6 +180,26 @@ class Instance:
 
         return self._run(self._in_session(query))
 
+    def stored_study(self):
+        from sqlmodel import select
+
+        from medlogserver.model.study import Study
+
+        async def query(session):
+            return (await session.exec(select(Study).where(Study.id == self.study_id))).one()
+
+        return self._run(self._in_session(query))
+
+    def export_job_ids(self) -> set:
+        from sqlmodel import select
+
+        from medlogserver.model.worker_job import WorkerJob
+
+        async def query(session):
+            return set((await session.exec(select(WorkerJob.id))).all())
+
+        return self._run(self._in_session(query))
+
     def grant_ids(self) -> set:
         from sqlmodel import select
 
@@ -190,6 +223,7 @@ class Instance:
     def as_user(self, name: str, raise_server_exceptions: bool = True) -> TestClient:
         user = self.users[name]
         self.app.dependency_overrides[get_current_user] = lambda: user
+        self.app.dependency_overrides[get_current_user_by_session] = lambda: user
         return self.client if raise_server_exceptions else self.client_without_raise
 
     def post_grant(self, caller: str, target: str, role: str, scope="instance", **extra):

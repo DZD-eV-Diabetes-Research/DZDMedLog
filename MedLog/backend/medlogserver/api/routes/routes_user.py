@@ -43,7 +43,10 @@ from medlogserver.api.auth.security import (
     get_current_user,
     get_current_user_by_session,
 )
+from medlogserver.access.audit import own_account_audit_event
 from medlogserver.access.guards import login_only
+from medlogserver.db.access_grant import AccessAuditEventCRUD
+from medlogserver.model.access_grant import AuditAction
 from medlogserver.model.api_only.user_management import OwnProfileUpdate
 from medlogserver.model.api_only.api_token import (
     ApiTokenCreate,
@@ -221,7 +224,12 @@ async def create_my_api_token(
     user_auth_token.generate_api_token()
     plain_token = user_auth_token.get_api_token()
     # the token gets hashed when written into the DB, the plain token is gone after this response
-    user_auth = await user_auth_crud.create(user_auth_token)
+    user_auth = await user_auth_crud.create_api_token_with_audit_event(
+        user_auth_token,
+        own_account_audit_event(
+            current_user, AuditAction.TOKEN_CREATED, details={"name": token_create.name}
+        ),
+    )
     return ApiTokenCreated(
         **ApiTokenRead.from_user_auth(user_auth).model_dump(exclude={"expired"}),
         token=plain_token,
@@ -239,6 +247,7 @@ async def revoke_my_api_token(
     api_token_id: uuid.UUID,
     current_user: User = Security(get_current_user_by_session),
     user_auth_crud: UserAuthCRUD = Depends(UserAuthCRUD.get_crud),
+    audit_crud: AccessAuditEventCRUD = Depends(AccessAuditEventCRUD.get_crud),
 ):
     _raise_if_api_token_management_disabled()
     token = await user_auth_crud.get_api_token_of_user(current_user.id, api_token_id)
@@ -247,5 +256,10 @@ async def revoke_my_api_token(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="API token not found.",
         )
+    audit_crud.add_to_transaction(
+        own_account_audit_event(
+            current_user, AuditAction.TOKEN_REVOKED, details={"token_id": str(token.id)}
+        )
+    )
     await user_auth_crud.delete(token.id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

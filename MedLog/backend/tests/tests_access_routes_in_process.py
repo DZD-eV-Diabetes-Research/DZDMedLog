@@ -20,10 +20,12 @@ from medlogserver.access.errors import AccessDenied, access_denied_handler, role
 from medlogserver.access.resolver import GrantInput, StudyState, resolve
 from medlogserver.access.roles import GrantScope, GrantSource
 from medlogserver.api.auth import security
+from medlogserver.access.loaders import get_study_of_path
 from medlogserver.api.routes import (
     routes_auth,
     routes_drug,
     routes_drug_db_updater,
+    routes_export,
     routes_user_management,
 )
 from medlogserver.db.access_grant import AccessAuditEventCRUD, AccessGrantCRUD
@@ -33,7 +35,10 @@ from medlogserver.db.drug_data.drug_search.search_interface import (
 from medlogserver.db.user import UserCRUD
 from medlogserver.db.user_auth import UserAuthCRUD
 from medlogserver.db.user_session import UserSessionCRUD
+from medlogserver.db.worker_job import WorkerJobCRUD
+from medlogserver.model.study import Study
 from medlogserver.model.user import User
+from medlogserver.model.worker_job import WorkerJobState
 
 pytestmark = pytest.mark.no_live_server
 
@@ -262,6 +267,9 @@ class _RecordingAuditCRUD:
     def add_to_transaction(self, event):
         self.events.append(event)
 
+    async def append(self, event):
+        self.events.append(event)
+
 
 def _auth_client(user_crud, user_auth_crud, session_crud=None) -> TestClient:
     app = FastAPI()
@@ -374,3 +382,58 @@ def test_password_set_by_someone_else_is_not_logged(has_basic_login, monkeypatch
     assert all(password not in record.getMessage() for record in records)
     assert [event.action for event in audit_crud.events] == ["password_set"]
     assert password not in str(audit_crud.events[0].details)
+
+
+class _FailingAuditCRUD(_RecordingAuditCRUD):
+    async def append(self, event):
+        raise RuntimeError("audit write failed")
+
+
+class _OneExportJob:
+    def __init__(self, job):
+        self.job = job
+
+    async def get_export_job_if_belongs_to_study(
+        self, study_id, export_job_id, raise_exception_if_none=None
+    ):
+        return self.job
+
+
+def _export_job(state: WorkerJobState, result_path) -> SimpleNamespace:
+    finished = state == WorkerJobState.SUCCESS
+    return SimpleNamespace(
+        id=uuid.uuid4(),
+        get_state=lambda: state,
+        created_at=NOW,
+        run_started_at=NOW if finished else None,
+        task_params={"study_id": str(ACTIVE_STUDY), "format_": "csv"},
+        last_result=str(result_path),
+    )
+
+
+@pytest.mark.parametrize("case", ["queued", "finished", "audit_write_fails"])
+def test_export_download_is_never_served_without_its_audit_entry(case, tmp_path):
+    export_file = tmp_path / "export.csv"
+    export_file.write_text("proband,drug\nsecret-proband,x\n")
+    state = WorkerJobState.QUEUED if case == "queued" else WorkerJobState.SUCCESS
+    job = _export_job(state, export_file)
+    audit_crud = _FailingAuditCRUD() if case == "audit_write_fails" else _RecordingAuditCRUD()
+    overrides = {
+        WorkerJobCRUD.get_crud: lambda: _OneExportJob(job),
+        AccessAuditEventCRUD.get_crud: lambda: audit_crud,
+        get_study_of_path: lambda: Study(
+            id=ACTIVE_STUDY, display_name="Exportstudie", key="exportstudie"
+        ),
+    }
+    client = _client(routes_export.fast_api_export_router, CONTEXTS["exporter"](), overrides)
+    response = client.get(f"/api/study/{ACTIVE_STUDY}/export/{job.id}/download")
+    if case == "queued":
+        assert response.status_code == 425
+        assert audit_crud.events == []
+    elif case == "finished":
+        assert response.status_code == 200, response.text
+        assert "secret-proband" in response.text
+        assert [event.action for event in audit_crud.events] == ["export_downloaded"]
+    else:
+        assert response.status_code == 500
+        assert "secret-proband" not in response.text

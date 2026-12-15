@@ -281,6 +281,18 @@ def _study_setting_events(
                 new_key=study_update.key,
             )
         )
+    if _changes(study_update, stored_study, "no_permissions"):
+        events.append(
+            event(AuditAction.STUDY_OPEN_ACCESS_CHANGED, no_permissions=study_update.no_permissions)
+        )
+    if _changes(study_update, stored_study, "deactivated"):
+        events.append(
+            event(
+                AuditAction.STUDY_DEACTIVATED
+                if study_update.deactivated
+                else AuditAction.STUDY_REACTIVATED
+            )
+        )
     return events
 
 

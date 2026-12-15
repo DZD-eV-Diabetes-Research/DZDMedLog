@@ -1,11 +1,15 @@
 """The access API: what exists, who may do what, and why."""
 
+import csv
 import datetime
-from typing import Iterable, List, Optional
+import io
+import json
+from typing import Iterable, List, Literal, Optional
 import uuid
 
 from fastapi import APIRouter, Depends, Query, Response, Security, status
 
+from medlogserver.access.audit import assert_may_read_audit_log
 from medlogserver.access.capabilities import CAPABILITIES, Capability
 from medlogserver.access.context import AccessContext, get_access_context
 from medlogserver.access.errors import role_labels_providing
@@ -24,13 +28,19 @@ from medlogserver.access.guards import (
     login_only,
 )
 from medlogserver.access.mode import get_access_management_mode
-from medlogserver.access.resolver import OPEN_ACCESS_ROLES, RoleAssignment, StudyAccess
+from medlogserver.access.resolver import (
+    OPEN_ACCESS_ROLES,
+    RoleAssignment,
+    StudyAccess,
+    as_naive_utc,
+)
 from medlogserver.access.roles import BUILTIN_ROLES, ROLES, GrantScope, GrantSource
-from medlogserver.db.access_grant import AccessGrantCRUD
+from medlogserver.api.paginator import PaginatedResponse
+from medlogserver.db.access_grant import AccessAuditEventCRUD, AccessGrantCRUD, AuditEventFilter
 from medlogserver.db.study import StudyCRUD
 from medlogserver.db.user import UserCRUD
 from medlogserver.model._base_model import get_now_datetime_witout_timezone
-from medlogserver.model.access_grant import AccessGrant
+from medlogserver.model.access_grant import AccessAuditEvent, AccessGrant
 from medlogserver.model.api_only.access import (
     AccessCatalogRead,
     AccessGrantCreate,
@@ -350,3 +360,85 @@ async def list_study_access(
             for role_key in OPEN_ACCESS_ROLES
         )
     return entries
+
+
+AUDIT_CSV_COLUMNS = [
+    "id",
+    "at",
+    "actor_user_id",
+    "actor_token_id",
+    "actor_kind",
+    "action",
+    "target_user_id",
+    "study_id",
+    "role",
+    "scope",
+    "source",
+    "reason",
+    "details",
+]
+# Spreadsheet programs run a cell that starts with one of these as a formula.
+_FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_cell(value) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, dict):
+        return json.dumps(value, ensure_ascii=False, sort_keys=True)
+    text = value.isoformat() if isinstance(value, datetime.datetime) else str(value)
+    return f"'{text}" if text.startswith(_FORMULA_START) else text
+
+
+def _audit_events_as_csv(events: List[AccessAuditEvent]) -> str:
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(AUDIT_CSV_COLUMNS)
+    for event in events:
+        writer.writerow([_csv_cell(getattr(event, column)) for column in AUDIT_CSV_COLUMNS])
+    return output.getvalue()
+
+
+@fast_api_access_router.get(
+    "/access/audit",
+    response_model=PaginatedResponse[AccessAuditEvent],
+    description=(
+        "The audit log of rights and account changes, exports and study settings, newest first. "
+        "`user_id` matches the acting and the affected account; `since` is inclusive. "
+        "`format=csv` downloads every matching event (limit and offset do not apply). "
+        "Needs `audit.read`, or `access.manage` on the study given as `study_id`."
+    ),
+    responses={200: {"content": {"text/csv": {}}}},
+)
+async def list_audit_events(
+    study_id: Optional[uuid.UUID] = Query(default=None),
+    user_id: Optional[uuid.UUID] = Query(default=None),
+    action: Optional[str] = Query(default=None, max_length=64, pattern=r"^[a-z_]+$"),
+    since: Optional[datetime.datetime] = Query(default=None),
+    format: Literal["json", "csv"] = Query(default="json"),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=1000),
+    check: InHandlerCheck = Security(in_handler([Capability.AUDIT_READ, Capability.ACCESS_MANAGE])),
+    audit_crud: AccessAuditEventCRUD = Depends(AccessAuditEventCRUD.get_crud),
+):
+    assert_may_read_audit_log(check, study_id)
+    event_filter = AuditEventFilter(
+        study_id=study_id,
+        user_id=user_id,
+        action=action,
+        since=as_naive_utc(since),
+    )
+    if format == "csv":
+        events = await audit_crud.list_filtered(event_filter)
+        return Response(
+            content=_audit_events_as_csv(events),
+            media_type="text/csv",
+            headers={"Content-Disposition": 'attachment; filename="medlog_audit.csv"'},
+        )
+    events = await audit_crud.list_filtered(event_filter, offset=offset, limit=limit)
+    return PaginatedResponse(
+        total_count=await audit_crud.count_filtered(event_filter),
+        offset=offset,
+        count=len(events),
+        items=events,
+    )

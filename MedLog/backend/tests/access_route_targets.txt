@@ -112,7 +112,4 @@ GET /api/access/grants                                                          
 POST /api/access/grants                                                                 -> in_handler access.manage,access.grant_global
 DELETE /api/access/grants/{grant_id}                                                    -> in_handler access.manage,access.grant_global
 GET /api/user/directory                                                                 -> in_handler user.read,access.manage
-
-# Routes of the access API that do not exist yet. They are listed so that every
-# capability has a planned use.
-planned GET /api/access/audit                                                           -> in_handler audit.read,access.manage
+GET /api/access/audit                                                                   -> in_handler audit.read,access.manage

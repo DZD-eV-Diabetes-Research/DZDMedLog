@@ -124,6 +124,45 @@ def _revoke_token(instance: Instance):
     )
 
 
+def _patch_study(field: str):
+    def action(instance: Instance):
+        study_id = instance.add_study()
+        client = instance.as_user("admin", raise_server_exceptions=False)
+        return (
+            lambda: client.patch(f"/api/study/{study_id}", json={field: True}),
+            lambda: getattr(instance.stored_study(), field) is False,
+        )
+
+    action.__name__ = f"_patch_study_{field}"
+    return action
+
+
+def _create_export(instance: Instance):
+    study_id = instance.add_study()
+    client = instance.as_user("admin", raise_server_exceptions=False)
+    return (
+        lambda: client.post(f"/api/study/{study_id}/export"),
+        lambda: instance.export_job_ids() == set(),
+    )
+
+
+def _create_own_token(instance: Instance):
+    client = instance.as_user("target", raise_server_exceptions=False)
+    return (
+        lambda: client.post("/api/user/me/api-token", json={"name": "Skript"}),
+        lambda: instance.api_token_ids("target") == set(),
+    )
+
+
+def _revoke_own_token(instance: Instance):
+    token_id = instance.add_api_token("target")
+    client = instance.as_user("target", raise_server_exceptions=False)
+    return (
+        lambda: client.delete(f"/api/user/me/api-token/{token_id}"),
+        lambda: token_id in instance.api_token_ids("target"),
+    )
+
+
 @contextlib.contextmanager
 def _audit_write_fails():
     """Every flush that would store an audit event raises, as a full disk or a lost
@@ -160,6 +199,11 @@ def _change_write_fails(monkeypatch):
         _set_password,
         _deactivate,
         _revoke_token,
+        _patch_study("deactivated"),
+        _patch_study("no_permissions"),
+        _create_export,
+        _create_own_token,
+        _revoke_own_token,
     ],
     ids=lambda action: action.__name__.lstrip("_"),
 )
@@ -167,6 +211,9 @@ def _change_write_fails(monkeypatch):
 def test_account_change_and_its_audit_event_are_stored_together(
     isolated_db, monkeypatch, action, failing_write
 ):
+    from medlogserver.api.routes import routes_user
+
+    monkeypatch.setattr(routes_user.config, "API_TOKEN_MANAGEMENT_ENABLED", True)
     instance = _seeded_instance(monkeypatch)
     send, is_unchanged = action(instance)
     failure = (

@@ -19,6 +19,7 @@ from fastapi.responses import FileResponse
 import enum
 from fastapi import Depends, APIRouter
 from medlogserver.worker.tasks import Tasks
+from medlogserver.access.audit import audit_event_by_user
 from medlogserver.access.capabilities import Capability
 from medlogserver.access.guards import RequireStudy, StudyGuard, login_only
 from medlogserver.access.loaders import get_study_of_path, load_export_job_in_study
@@ -26,6 +27,8 @@ from medlogserver.model.study import Study
 
 from medlogserver.model.worker_job import WorkerJobCreate, WorkerJob, WorkerJobState
 from medlogserver.db.worker_job import WorkerJobCRUD
+from medlogserver.db.access_grant import AccessAuditEventCRUD
+from medlogserver.model.access_grant import AuditAction
 
 from medlogserver.config import Config
 from medlogserver.utils import sanitize_string, http_exception_to_resp_desc
@@ -139,6 +142,7 @@ async def create_export(
     format: Annotated[Literal["csv", "json"], Query()] = "csv",
     guard: StudyGuard = Security(RequireStudy(Capability.EXPORT_RUN)),
     worker_job_crud: WorkerJobCRUD = Depends(WorkerJobCRUD.get_crud),
+    audit_crud: AccessAuditEventCRUD = Depends(AccessAuditEventCRUD.get_crud),
 ) -> ExportJob:
     job_id = uuid.uuid4()
     system_job = WorkerJobCreate(
@@ -150,6 +154,14 @@ async def create_export(
             "format_": format,
         },
         tags=["export", str(study_id)],
+    )
+    audit_crud.add_to_transaction(
+        audit_event_by_user(
+            guard.context,
+            AuditAction.EXPORT_CREATED,
+            study_id=study_id,
+            details={"export_job_id": str(job_id), "format": format},
+        )
     )
     system_job = await worker_job_crud.create(system_job)
     return ExportJob.from_worker_job(system_job)
@@ -178,7 +190,8 @@ async def get_export(
     response_class=FileResponse,
     description=(
         "Download the export file. The job must be in state `SUCCESS`. Answers `404` for a "
-        "job of another study and for worker jobs that are no export."
+        "job of another study and for worker jobs that are no export. Every download is "
+        "recorded in the audit log."
     ),
     responses={
         **http_exception_to_resp_desc(exception_export_job_not_finished),
@@ -191,6 +204,7 @@ async def download_export(
     # Loads deactivated studies too: their exports stay downloadable (issue #353).
     study: Study = Depends(get_study_of_path),
     worker_job_crud: WorkerJobCRUD = Depends(WorkerJobCRUD.get_crud),
+    audit_crud: AccessAuditEventCRUD = Depends(AccessAuditEventCRUD.get_crud),
 ) -> FileResponse:
     worker_job = await load_export_job_in_study(worker_job_crud, study_id, export_job_id)
     export_job = ExportJob.from_worker_job(worker_job)
@@ -201,6 +215,15 @@ async def download_export(
         )
     media_type = (
         "text/csv" if worker_job.task_params["format_"] == "csv" else "application/json"
+    )
+    # Every download leaves a trace: the file is only served once its event is stored.
+    await audit_crud.append(
+        audit_event_by_user(
+            guard.context,
+            AuditAction.EXPORT_DOWNLOADED,
+            study_id=study_id,
+            details={"export_job_id": str(export_job_id), "study_key": study.key},
+        )
     )
     filename = f"""medlog_export_{sanitize_string(study.display_name, replace_space_with="-")}_{worker_job.run_started_at.strftime("%S-%M-%H_%d-%m-%Y")}.{worker_job.task_params["format_"]}"""
     # headers = {"Content-Disposition": f'''attachment; filename="{filename}"'''}
