@@ -4,9 +4,10 @@ import datetime
 from typing import Dict, List, Optional
 import uuid
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
 from medlogserver.model._base_model import MedLogBaseApiModel
+from medlogserver.model.user import User
 
 
 class CapabilityRead(MedLogBaseApiModel):
@@ -93,3 +94,87 @@ class MyAccessRead(MedLogBaseApiModel):
         description="Every study the caller can see (`study.view`)."
     )
     can_use_user_directory: bool
+
+
+class UserDirectoryEntry(MedLogBaseApiModel):
+    """An account as the user directory shows it: no e-mail, no rights."""
+
+    id: uuid.UUID
+    user_name: str
+    display_name: Optional[str] = None
+    deactivated: bool
+
+    @classmethod
+    def from_user(cls, user: User) -> "UserDirectoryEntry":
+        return cls(
+            id=user.id,
+            user_name=user.user_name,
+            display_name=user.display_name,
+            deactivated=user.deactivated,
+        )
+
+
+class AccessGrantCreate(MedLogBaseApiModel):
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: uuid.UUID
+    role: str = Field(examples=["exporter"])
+    scope: str = Field(description="`study`, `all_studies` or `instance`.", examples=["study"])
+    study_id: Optional[uuid.UUID] = Field(
+        default=None, description="Set exactly when the scope is `study`."
+    )
+    expires_at: Optional[datetime.datetime] = Field(
+        default=None,
+        description="Optional end of the grant (UTC). Required for an emergency grant when "
+        "the identity provider manages rights.",
+    )
+    reason: Optional[str] = Field(
+        default=None,
+        max_length=1024,
+        description="Why the grant is given. Required for an emergency grant.",
+    )
+
+
+class AccessGrantRead(MedLogBaseApiModel):
+    id: uuid.UUID
+    user_id: uuid.UUID
+    user: UserDirectoryEntry
+    role: str
+    role_label: str
+    scope: str
+    study_id: Optional[uuid.UUID] = None
+    study_name: Optional[str] = None
+    source: str
+    expires_at: Optional[datetime.datetime] = None
+    is_expired: bool
+    granted_by_user_id: Optional[uuid.UUID] = None
+    granted_at: datetime.datetime
+    reason: Optional[str] = None
+    revocable_by_me: bool = Field(
+        description="Whether the caller may revoke this grant. The last active administrator "
+        "is checked only when revoking."
+    )
+    not_revocable_reason: Optional[str] = Field(
+        default=None,
+        description="Why not: `managed_by_idp`, `managed_by_config` or `missing_capability`.",
+    )
+
+
+class StudyAccessEntryRead(MedLogBaseApiModel):
+    """One row of the access list of a study: who has access, through which role and source."""
+
+    user: Optional[UserDirectoryEntry] = Field(
+        description="`null` for the rows of an open study: every logged in user."
+    )
+    holder_label: str = Field(
+        description="German, user facing: the display name of the user, or "
+        '"Alle angemeldeten Benutzer (offene Studie)".'
+    )
+    role: str
+    role_label: str
+    scope: str
+    source: str
+    grant_id: Optional[uuid.UUID] = None
+    expires_at: Optional[datetime.datetime] = None
+    revocable_by_me: bool
+    not_revocable_reason: Optional[str] = None

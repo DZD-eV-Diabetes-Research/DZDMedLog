@@ -13,7 +13,7 @@ import datetime
 import os
 import uuid
 from dataclasses import dataclass
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import requests
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -90,14 +90,18 @@ def set_user_columns_directly(actor: Actor, **values: Any) -> None:
     asyncio.run(_update_user_columns(actor.user_id, values))
 
 
-async def _insert_grant(values: Dict[str, Any]) -> None:
+async def _insert_grant(values: Dict[str, Any]) -> uuid.UUID:
     from medlogserver.model.access_grant import AccessGrant
 
     engine = create_async_engine(os.environ["SQL_DATABASE_URL"], poolclass=NullPool)
     try:
         async with AsyncSession(engine) as session:
-            session.add(AccessGrant(**values))
+            grant = AccessGrant(**values)
+            # read before the commit, which expires the object
+            grant_id = grant.id
+            session.add(grant)
             await session.commit()
+            return grant_id
     finally:
         await engine.dispose()
 
@@ -108,19 +112,47 @@ def grant_role_directly(
     scope: str = "study",
     study_id: Optional[uuid.UUID] = None,
     expires_at: Optional[datetime.datetime] = None,
-) -> None:
-    asyncio.run(
+    source: str = "manual",
+) -> uuid.UUID:
+    """Store a grant without the API (any source, any expiry). Returns the grant id."""
+    return asyncio.run(
         _insert_grant(
             dict(
                 user_id=actor.user_id,
                 role=role,
                 scope=scope,
                 study_id=study_id,
-                source="manual",
+                source=source,
                 expires_at=expires_at,
             )
         )
     )
+
+
+async def _select_audit_events(filters: Dict[str, Any]) -> List[Dict[str, Any]]:
+    from sqlmodel import select
+
+    from medlogserver.model.access_grant import AccessAuditEvent
+
+    engine = create_async_engine(os.environ["SQL_DATABASE_URL"], poolclass=NullPool)
+    try:
+        async with AsyncSession(engine) as session:
+            query = select(AccessAuditEvent).order_by(AccessAuditEvent.at)
+            for column, value in filters.items():
+                query = query.where(getattr(AccessAuditEvent, column) == value)
+            return [event.model_dump() for event in (await session.exec(query)).all()]
+    finally:
+        await engine.dispose()
+
+
+def list_audit_events(**filters: Any) -> List[Dict[str, Any]]:
+    """Audit events read straight from the database, oldest first, filtered by column."""
+    return asyncio.run(_select_audit_events(filters))
+
+
+def utc_now() -> datetime.datetime:
+    """Naive UTC, the way MedLog stores datetimes."""
+    return datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
 
 
 def give_old_study_flags(actor: Actor, study_id: uuid.UUID, **flags: bool) -> None:
@@ -129,11 +161,12 @@ def give_old_study_flags(actor: Actor, study_id: uuid.UUID, **flags: bool) -> No
 
 
 def give_old_user_manager_role(actor: Actor) -> None:
-    req(
-        f"api/user/{actor.user_id}",
-        method="patch",
-        b={"roles": [medlogserver_config.USERMANAGER_ROLE_NAME]},
-    )
+    """The user manager role in the old role storage (`user.roles`); no API sets it any more."""
+    set_user_columns_directly(actor, roles=[medlogserver_config.USERMANAGER_ROLE_NAME])
+
+
+def give_old_admin_role(actor: Actor) -> None:
+    set_user_columns_directly(actor, roles=[medlogserver_config.ADMIN_ROLE_NAME])
 
 
 def call(

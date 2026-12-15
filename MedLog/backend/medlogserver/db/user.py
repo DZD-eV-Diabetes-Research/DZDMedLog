@@ -63,6 +63,50 @@ class UserCRUD(
         results = await self.session.exec(statement=query)
         return results.all()
 
+    def _directory_query(self, query, search_text: Optional[str]):
+        if search_text:
+            # the search text is literal: "_" and "%" in user names are not wildcards
+            escaped = (
+                search_text.strip()
+                .lower()
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_")
+            )
+            pattern = f"%{escaped}%"
+            query = query.where(
+                or_(
+                    func.lower(User.user_name).like(pattern, escape="\\"),
+                    func.lower(User.display_name).like(pattern, escape="\\"),
+                )
+            )
+        return query
+
+    async def list_directory(
+        self, search_text: Optional[str], offset: int, limit: int
+    ) -> List[User]:
+        """Accounts for the user directory, active and deactivated, by user name. The search
+        matches user name and display name, ignoring case."""
+        query = self._directory_query(select(User), search_text)
+        query = query.order_by(User.user_name).offset(offset).limit(limit)
+        return list((await self.session.exec(query)).all())
+
+    async def count_directory(self, search_text: Optional[str]) -> int:
+        query = self._directory_query(select(func.count()).select_from(User), search_text)
+        return (await self.session.exec(query)).one()
+
+    async def list_ids_of_active_users_with_role_string(self, role_string: str) -> set:
+        """Active users that hold `role_string` in the old role storage (`user.roles`).
+        Filtered in Python: the JSON column has no portable "contains" across databases."""
+        query = select(User.id, User.roles).where(
+            User.deactivated == False  # noqa: E712
+        )
+        return {
+            UUID(str(user_id))
+            for user_id, roles in (await self.session.exec(query)).all()
+            if roles and role_string in roles
+        }
+
     @overload
     async def get(
         self,

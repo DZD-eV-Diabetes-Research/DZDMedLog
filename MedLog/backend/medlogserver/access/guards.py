@@ -296,22 +296,65 @@ def _in_handler_parameter_names(endpoint: Callable) -> List[str]:
 
 
 def handler_calls_in_handler_check(endpoint: Callable) -> bool:
-    """True if the handler calls a method of its `InHandlerCheck` parameter.
+    """True if the handler calls a method of its `InHandlerCheck` parameter, directly or
+    through functions of the `medlogserver.access` package it hands the checker to.
 
-    Static check over the source of the handler, used by the route registry test.
+    Static check over the source, used by the route registry test.
     """
     names = _in_handler_parameter_names(endpoint)
-    if not names:
+    return bool(names) and _function_calls_check(endpoint, frozenset(names))
+
+
+# How deep the static check follows the checker into access rule functions.
+_MAXIMUM_DELEGATION_DEPTH = 4
+
+
+def _access_function_called(caller: Callable, call: ast.Call) -> Optional[Callable]:
+    """The function of the `medlogserver.access` package that `call` calls, if any."""
+    if not isinstance(call.func, ast.Name):
+        return None
+    callee = getattr(caller, "__globals__", {}).get(call.func.id)
+    if not inspect.isfunction(callee):
+        return None
+    callee = inspect.unwrap(callee)
+    if not callee.__module__.startswith("medlogserver.access"):
+        return None
+    return callee
+
+
+def _parameters_receiving(callee: Callable, call: ast.Call, names: FrozenSet[str]) -> List[str]:
+    """Parameter names of `callee` that receive one of the variables `names` in `call`."""
+    parameter_names = list(inspect.signature(callee).parameters)
+    receiving = []
+    for position, argument in enumerate(call.args):
+        if isinstance(argument, ast.Name) and argument.id in names:
+            if position < len(parameter_names):
+                receiving.append(parameter_names[position])
+    for keyword in call.keywords:
+        if isinstance(keyword.value, ast.Name) and keyword.value.id in names and keyword.arg:
+            receiving.append(keyword.arg)
+    return receiving
+
+
+def _function_calls_check(function: Callable, names: FrozenSet[str], depth: int = 0) -> bool:
+    if depth > _MAXIMUM_DELEGATION_DEPTH:
         return False
-    tree = ast.parse(textwrap.dedent(inspect.getsource(endpoint)))
+    tree = ast.parse(textwrap.dedent(inspect.getsource(function)))
     for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
         if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
+            isinstance(node.func, ast.Attribute)
             and isinstance(node.func.value, ast.Name)
             and node.func.value.id in names
             and node.func.attr in _CHECK_METHODS
         ):
+            return True
+        callee = _access_function_called(function, node)
+        if callee is None:
+            continue
+        receiving = _parameters_receiving(callee, node, names)
+        if receiving and _function_calls_check(callee, frozenset(receiving), depth + 1):
             return True
     return False
 

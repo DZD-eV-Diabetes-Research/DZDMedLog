@@ -996,6 +996,87 @@
         }
       }
     },
+    "/api/user/directory": {
+      "get": {
+        "tags": [
+          "User Admin"
+        ],
+        "summary": "List User Directory",
+        "description": "Find accounts to give them access: user name, display name and whether the account is deactivated, no e-mail and no rights. `q` searches user name and display name. Needs `user.read`, or `access.manage` on at least one study.",
+        "operationId": "list_user_directory_api_user_directory_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Search text.",
+              "title": "Q"
+            },
+            "description": "Search text."
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedResponse_UserDirectoryEntry_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/user/{user_id}": {
       "get": {
         "tags": [
@@ -1384,6 +1465,282 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/StudyAccessRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/access/grants": {
+      "get": {
+        "tags": [
+          "Access"
+        ],
+        "summary": "List Grants",
+        "description": "Stored grants the caller may see: with `user.read` all of them; with `access.manage` the grants on those studies and the grants on all studies; everyone their own. Expired grants only with `include_expired`.",
+        "operationId": "list_grants_api_access_grants_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          },
+          {
+            "name": "study_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Study Id"
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/GrantScope"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scope"
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          },
+          {
+            "name": "include_expired",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Expired"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AccessGrantRead"
+                  },
+                  "title": "Response List Grants Api Access Grants Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Access"
+        ],
+        "summary": "Create Grant",
+        "description": "Grant a role. A role on one study needs `access.manage` on that study; roles on all studies or on the instance need `access.grant_global`. Nobody grants rights to themselves. When the identity provider manages rights, only administrators grant, as an emergency grant with reason and expiry.",
+        "operationId": "create_grant_api_access_grants_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccessGrantCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessGrantRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/access/grants/{grant_id}": {
+      "delete": {
+        "tags": [
+          "Access"
+        ],
+        "summary": "Delete Grant",
+        "description": "Revoke a grant. Needs the right that grants it; own grants can always be given up, except by the last administrator. Grants of the identity provider or the configuration are not revoked here (409).",
+        "operationId": "delete_grant_api_access_grants__grant_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "grant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Grant Id"
+            }
+          },
+          {
+            "name": "reason",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 1024
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Reason"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/study/{study_id}/access": {
+      "get": {
+        "tags": [
+          "Access"
+        ],
+        "summary": "List Study Access",
+        "description": "Everyone with access to the study: grants on the study, on all studies and instance roles that reach every study, and for an open study the rows for every logged in user. Each row says whether the caller may revoke it. Needs `access.manage`.",
+        "operationId": "list_study_access_api_study__study_id__access_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "study_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Study Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StudyAccessEntryRead"
+                  },
+                  "title": "Response List Study Access Api Study  Study Id  Access Get"
                 }
               }
             }
@@ -5903,6 +6260,208 @@
         ],
         "title": "AccessCatalogRead"
       },
+      "AccessGrantCreate": {
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "User Id"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role",
+            "examples": [
+              "exporter"
+            ]
+          },
+          "scope": {
+            "type": "string",
+            "title": "Scope",
+            "description": "`study`, `all_studies` or `instance`.",
+            "examples": [
+              "study"
+            ]
+          },
+          "study_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Study Id",
+            "description": "Set exactly when the scope is `study`."
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At",
+            "description": "Optional end of the grant (UTC). Required for an emergency grant when the identity provider manages rights."
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1024
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Why the grant is given. Required for an emergency grant."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "user_id",
+          "role",
+          "scope"
+        ],
+        "title": "AccessGrantCreate"
+      },
+      "AccessGrantRead": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "User Id"
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserDirectoryEntry"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "role_label": {
+            "type": "string",
+            "title": "Role Label"
+          },
+          "scope": {
+            "type": "string",
+            "title": "Scope"
+          },
+          "study_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Study Id"
+          },
+          "study_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Study Name"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "is_expired": {
+            "type": "boolean",
+            "title": "Is Expired"
+          },
+          "granted_by_user_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Granted By User Id"
+          },
+          "granted_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Granted At"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "revocable_by_me": {
+            "type": "boolean",
+            "title": "Revocable By Me",
+            "description": "Whether the caller may revoke this grant. The last active administrator is checked only when revoking."
+          },
+          "not_revocable_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Not Revocable Reason",
+            "description": "Why not: `managed_by_idp`, `managed_by_config` or `missing_capability`."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "user_id",
+          "user",
+          "role",
+          "role_label",
+          "scope",
+          "source",
+          "is_expired",
+          "granted_at",
+          "revocable_by_me"
+        ],
+        "title": "AccessGrantRead"
+      },
       "AdministeredByDoctorAnswers": {
         "type": "string",
         "enum": [
@@ -8139,6 +8698,15 @@
         ],
         "title": "GlobalAccessRead"
       },
+      "GrantScope": {
+        "type": "string",
+        "enum": [
+          "instance",
+          "study",
+          "all_studies"
+        ],
+        "title": "GrantScope"
+      },
       "HTTPErrorResponeRepresentation": {
         "properties": {
           "detail": {
@@ -9922,6 +10490,63 @@
         ],
         "title": "PaginatedResponse[StudyPermissionRead]"
       },
+      "PaginatedResponse_UserDirectoryEntry_": {
+        "properties": {
+          "total_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Count",
+            "description": "Total number of items in the database.",
+            "examples": [
+              300
+            ]
+          },
+          "offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offset",
+            "description": "Starting position index of the returned items in the dataset.",
+            "default": 0,
+            "examples": [
+              299
+            ]
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count",
+            "description": "Number of items returned in the response",
+            "examples": [
+              1
+            ]
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/UserDirectoryEntry"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "List of items returned in the response following given criteria"
+          }
+        },
+        "type": "object",
+        "required": [
+          "count",
+          "items"
+        ],
+        "title": "PaginatedResponse[UserDirectoryEntry]"
+      },
       "PaginatedResponse_User_": {
         "properties": {
           "total_count": {
@@ -10372,6 +10997,93 @@
         },
         "type": "object",
         "title": "Study"
+      },
+      "StudyAccessEntryRead": {
+        "properties": {
+          "user": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserDirectoryEntry"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`null` for the rows of an open study: every logged in user."
+          },
+          "holder_label": {
+            "type": "string",
+            "title": "Holder Label",
+            "description": "German, user facing: the display name of the user, or \"Alle angemeldeten Benutzer (offene Studie)\"."
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "role_label": {
+            "type": "string",
+            "title": "Role Label"
+          },
+          "scope": {
+            "type": "string",
+            "title": "Scope"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "grant_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grant Id"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "revocable_by_me": {
+            "type": "boolean",
+            "title": "Revocable By Me"
+          },
+          "not_revocable_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Not Revocable Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user",
+          "holder_label",
+          "role",
+          "role_label",
+          "scope",
+          "source",
+          "revocable_by_me"
+        ],
+        "title": "StudyAccessEntryRead",
+        "description": "One row of the access list of a study: who has access, through which role and source."
       },
       "StudyAccessRead": {
         "properties": {
@@ -11063,6 +11775,42 @@
           "user_name"
         ],
         "title": "UserCreate"
+      },
+      "UserDirectoryEntry": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "user_name": {
+            "type": "string",
+            "title": "User Name"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "deactivated": {
+            "type": "boolean",
+            "title": "Deactivated"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "user_name",
+          "deactivated"
+        ],
+        "title": "UserDirectoryEntry",
+        "description": "An account as the user directory shows it: no e-mail, no rights."
       },
       "UserRoleApiRead": {
         "properties": {

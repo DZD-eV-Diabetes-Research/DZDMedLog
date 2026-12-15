@@ -156,3 +156,25 @@ def privileged_target(detail: str) -> AccessDenied:
         reason=DenialReason.PRIVILEGED_TARGET,
         roles_providing_it=role_labels_providing(Capability.ACCESS_GRANT_GLOBAL),
     )
+
+
+def managed_by_identity_provider(detail: str) -> AccessDenied:
+    """The right belongs to the identity provider, MedLog does not change it."""
+    return AccessDenied(
+        detail=detail, reason=DenialReason.MANAGED_BY_IDP, status_code=status.HTTP_409_CONFLICT
+    )
+
+
+def managed_by_configuration(detail: str) -> AccessDenied:
+    return AccessDenied(
+        detail=detail,
+        reason=DenialReason.MANAGED_BY_CONFIG,
+        status_code=status.HTTP_409_CONFLICT,
+    )
+
+
+def last_admin(detail: str) -> AccessDenied:
+    """The action would leave the instance without an active administrator."""
+    return AccessDenied(
+        detail=detail, reason=DenialReason.LAST_ADMIN, status_code=status.HTTP_409_CONFLICT
+    )

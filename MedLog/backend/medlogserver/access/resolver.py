@@ -193,7 +193,7 @@ def _as_uuid(value) -> uuid.UUID:
     return value if isinstance(value, uuid.UUID) else uuid.UUID(str(value))
 
 
-def _naive_utc(value: Optional[datetime.datetime]) -> Optional[datetime.datetime]:
+def as_naive_utc(value: Optional[datetime.datetime]) -> Optional[datetime.datetime]:
     """MedLog stores naive UTC datetimes. Accept aware ones too."""
     if value is None or value.tzinfo is None:
         return value
@@ -201,8 +201,8 @@ def _naive_utc(value: Optional[datetime.datetime]) -> Optional[datetime.datetime
 
 
 def is_grant_expired(grant: GrantInput, now: datetime.datetime) -> bool:
-    expires_at = _naive_utc(grant.expires_at)
-    return expires_at is not None and expires_at <= _naive_utc(now)
+    expires_at = as_naive_utc(grant.expires_at)
+    return expires_at is not None and expires_at <= as_naive_utc(now)
 
 
 def _usable_grants(

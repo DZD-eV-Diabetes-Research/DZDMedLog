@@ -196,3 +196,29 @@ def test_study_rules_sit_only_on_routes_with_the_study_in_the_path(app_routes, t
     }
     wrong = sorted(key for key in declared | from_targets if "{study_id}" not in key)
     assert not wrong, f"RequireStudy on a path without {{study_id}}: {wrong}"
+
+
+def test_no_api_route_is_hidden_behind_an_earlier_route_with_a_path_parameter():
+    """FastAPI matches routes in registration order: `/user/{user_id}` registered before
+    `/user/directory` would take "directory" as a user id and answer 422."""
+    import re
+
+    from medlogserver.access.guards import _iter_api_routes
+    from medlogserver.app import fast_api_app_container
+
+    ordered = [
+        (path, method)
+        for path, route, _ in _iter_api_routes(fast_api_app_container.app.routes)
+        if path.startswith("/api")
+        for method in route.methods
+    ]
+    problems = []
+    for position, (earlier_path, method) in enumerate(ordered):
+        if "{" not in earlier_path:
+            continue
+        pattern = re.compile(re.sub(r"\\\{[^}]+\\\}", "[^/]+", re.escape(earlier_path)))
+        for later_path, later_method in ordered[position + 1 :]:
+            literal = re.sub(r"\{[^}]+\}", "parameter-value", later_path)
+            if later_method == method and later_path != earlier_path and pattern.fullmatch(literal):
+                problems.append(f"{method} {later_path} is hidden behind {earlier_path}")
+    assert not problems, "\n".join(problems)

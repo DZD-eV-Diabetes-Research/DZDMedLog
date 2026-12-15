@@ -98,6 +98,20 @@ class AuditActorKind:
     SYSTEM = "system"
 
 
+class AuditAction:
+    """What an audit event records. Stored as a plain string."""
+
+    GRANT_CREATED = "grant_created"
+    GRANT_REVOKED = "grant_revoked"
+    GRANT_EXPIRED = "grant_expired"
+    USER_CREATED = "user_created"
+    USER_DEACTIVATED = "user_deactivated"
+    USER_REACTIVATED = "user_reactivated"
+    PASSWORD_SET = "password_set"
+    TOKEN_CREATED = "token_created"
+    TOKEN_REVOKED = "token_revoked"
+
+
 class AccessAuditEvent(MedLogBaseModel, BaseTable, table=True):
     __tablename__ = "access_audit_event"
 

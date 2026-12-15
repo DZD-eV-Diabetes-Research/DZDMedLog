@@ -1,4 +1,4 @@
-from typing import Annotated, Sequence, List, Type
+from typing import Annotated, Sequence, List, Optional, Type
 from datetime import datetime, timedelta, timezone
 import uuid
 
@@ -48,6 +48,7 @@ from medlogserver.access.accounts import (
 from medlogserver.access.capabilities import Capability
 from medlogserver.access.guards import InHandlerCheck, RequireGlobal, in_handler, login_only
 from medlogserver.db.access_grant import AccessGrantCRUD
+from medlogserver.model.api_only.access import UserDirectoryEntry
 from medlogserver.model.api_only.api_token import ApiTokenRead
 
 
@@ -146,6 +147,34 @@ async def list_users(
         offset=pagination.offset,
         count=len(users),
         items=users,
+    )
+
+
+# Registered before /user/{user_id}, which would otherwise take "directory" as a user id.
+@fast_api_user_manage_router.get(
+    "/user/directory",
+    response_model=PaginatedResponse[UserDirectoryEntry],
+    description=(
+        "Find accounts to give them access: user name, display name and whether the account "
+        "is deactivated, no e-mail and no rights. `q` searches user name and display name. "
+        "Needs `user.read`, or `access.manage` on at least one study."
+    ),
+)
+async def list_user_directory(
+    q: Optional[str] = Query(default=None, max_length=128, description="Search text."),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=500),
+    check: InHandlerCheck = Security(in_handler([Capability.USER_READ, Capability.ACCESS_MANAGE])),
+    user_crud: UserCRUD = Depends(UserCRUD.get_crud),
+) -> PaginatedResponse[UserDirectoryEntry]:
+    if not check.has_global(Capability.USER_READ):
+        check.require_any_study(Capability.ACCESS_MANAGE)
+    users = await user_crud.list_directory(q, offset=offset, limit=limit)
+    return PaginatedResponse(
+        total_count=await user_crud.count_directory(q),
+        offset=offset,
+        count=len(users),
+        items=[UserDirectoryEntry.from_user(user) for user in users],
     )
 
 

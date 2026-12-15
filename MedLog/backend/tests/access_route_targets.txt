@@ -106,13 +106,13 @@ GET /api/debug/worker/job                                                       
 GET /api/access/catalog                                                                 -> login_only
 GET /api/user/me/access                                                                 -> login_only
 GET /api/study/{study_id}/access/me                                                     -> RequireStudy study.view
+GET /api/study/{study_id}/access                                                        -> RequireStudy access.manage
+GET /api/access/grants                                                                  -> in_handler user.read,access.manage
+POST /api/access/grants                                                                 -> in_handler access.manage,access.grant_global
+DELETE /api/access/grants/{grant_id}                                                    -> in_handler access.manage,access.grant_global
+GET /api/user/directory                                                                 -> in_handler user.read,access.manage
 
 # Routes of the access API that do not exist yet. They are listed so that every
 # capability has a planned use.
-planned GET /api/study/{study_id}/access                                                -> RequireStudy access.manage
-planned GET /api/access/grants                                                          -> in_handler user.read,access.manage
-planned POST /api/access/grants                                                         -> in_handler access.manage,access.grant_global
-planned DELETE /api/access/grants/{grant_id}                                            -> in_handler access.manage,access.grant_global
-planned GET /api/user/directory                                                         -> in_handler user.read,access.manage
 planned GET /api/access/audit                                                           -> in_handler audit.read,access.manage
 planned PUT /api/user/{user_id}/deactivated                                             -> in_handler user.manage,access.grant_global

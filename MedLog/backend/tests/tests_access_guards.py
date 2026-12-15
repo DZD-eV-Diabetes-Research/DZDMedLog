@@ -297,6 +297,40 @@ def test_registry_detects_an_in_handler_route_that_forgets_the_check():
     assert not handler_calls_in_handler_check(endpoints["GET /api/user"])
 
 
+def _rule_that_checks(check: InHandlerCheck) -> None:
+    check.require_global(Capability.USER_READ)
+
+
+def _rule_that_only_reads(check: InHandlerCheck) -> None:
+    print(check.context)
+
+
+def _rule_that_delegates(check: InHandlerCheck) -> None:
+    _rule_that_checks(check=check)
+
+
+# The static check follows the checker only into the access package.
+for _rule in (_rule_that_checks, _rule_that_only_reads, _rule_that_delegates):
+    _rule.__module__ = "medlogserver.access.example_rules"
+
+
+async def _handler_delegating_to_a_checking_rule(
+    check: InHandlerCheck = Security(in_handler([Capability.USER_READ])),
+):
+    _rule_that_delegates(check)
+
+
+async def _handler_delegating_to_a_rule_that_does_not_check(
+    check: InHandlerCheck = Security(in_handler([Capability.USER_READ])),
+):
+    _rule_that_only_reads(check)
+
+
+def test_registry_follows_the_check_into_access_rule_functions():
+    assert handler_calls_in_handler_check(_handler_delegating_to_a_checking_rule)
+    assert not handler_calls_in_handler_check(_handler_delegating_to_a_rule_that_does_not_check)
+
+
 def test_in_handler_route_must_declare_what_it_checks():
     app = _app()
     app.dependency_overrides[get_access_context] = lambda: _context(
