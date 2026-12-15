@@ -45,6 +45,7 @@ from medlogserver.api.auth.utils import (
     wipe_expired_user_session_or_user_auth,
     OAuthContainer,
 )
+from medlogserver.api.auth.oidc_mappings import sync_grants_after_token_refresh
 
 log = get_logger()
 config = Config()
@@ -99,6 +100,14 @@ async def get_current_user_auth(
         if not user_session:
             raise not_authenticated_exception
         user_auth = await user_auth_crud.get(user_session.user_auth_id)
+    if _is_oidc_login_older_than_max_session_age(user_auth):
+        await wipe_expired_user_session_or_user_auth(
+            user_auth=user_auth,
+            user_auth_crud=user_auth_crud,
+            user_session=user_session,
+            user_session_crud=user_session_crud,
+        )
+        raise not_authenticated_exception
     if (
         user_session is not None and user_session.is_expired()
     ) or user_auth.is_expired():
@@ -114,11 +123,12 @@ async def get_current_user_auth(
             raise not_authenticated_exception
         elif user_auth.auth_source_type == AllowedAuthSchemeType.oidc:
             if user_session is None:
-                # Expired OIDC auth reached via API token — no browser session to refresh through
+                # Expired OIDC auth reached via API token: no browser session to refresh through
                 raise not_authenticated_exception
+            oauth_client = oauth_clients[user_auth.oidc_provider_slug]
             try:
-                user_auth = await oidc_refresh_access_token(
-                    oauth_client=oauth_clients[user_auth.oidc_provider_slug],
+                refresh = await oidc_refresh_access_token(
+                    oauth_client=oauth_client,
                     user_auth_crud=user_auth_crud,
                     user_auth=user_auth,
                     user_session_crud=user_session_crud,
@@ -133,7 +143,22 @@ async def get_current_user_auth(
                     user_session_crud=user_session_crud,
                 )
                 raise e
+            user_auth = refresh.user_auth
+            await sync_grants_after_token_refresh(
+                oauth_client, refresh, user_auth_crud.session
+            )
     return user_auth
+
+
+def _is_oidc_login_older_than_max_session_age(user_auth: UserAuth) -> bool:
+    """`AUTH_OIDC_MAX_SESSION_AGE_HOURS`, counted from the OIDC login itself. A refresh keeps
+    the login record, so its creation time is the login time. Password records and managed
+    API tokens are not logins of this kind."""
+    max_age_hours = config.AUTH_OIDC_MAX_SESSION_AGE_HOURS
+    if max_age_hours is None or user_auth.auth_source_type != AllowedAuthSchemeType.oidc:
+        return False
+    now = datetime.datetime.now(tz=datetime.UTC).replace(tzinfo=None)
+    return user_auth.created_at < now - datetime.timedelta(hours=max_age_hours)
 
 
 async def get_logged_in_state(

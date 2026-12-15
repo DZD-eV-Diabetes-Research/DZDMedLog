@@ -1,4 +1,4 @@
-from typing import Dict, Optional, Any
+from typing import Any, Dict, List, Optional
 from authlib.integrations.starlette_client.apps import StarletteOAuth2App
 import httpx
 
@@ -15,7 +15,8 @@ from authlib.oauth2.rfc6749 import OAuth2Token
 from authlib.integrations.starlette_client import OAuth
 from authlib.integrations.starlette_client.apps import StarletteOAuth2App
 from authlib.integrations.starlette_client.integration import StarletteIntegration
-from medlogserver.model.user_info_oidc import UserInfoOidc
+from medlogserver.model.user_info_oidc import UserInfoOidc, groups_from_claim
+from medlogserver.utils import get_value_from_first_dict_with_key
 from medlogserver.model.user_auth import (
     UserAuth,
     UserAuthCreate,
@@ -81,6 +82,37 @@ def register_and_create_oauth_clients():
     return oauth_clients_
 
 
+@dataclass
+class OidcRefreshResult:
+    user_auth: UserAuth
+    # The token response of the provider, before it was merged into the stored token.
+    response: dict
+    # The checked claims of the response's ID token. None when the response has none.
+    id_token_claims: Optional[dict]
+
+
+def _login_identity(stored_token: dict) -> dict:
+    """`sub` and `iss` of the login this stored token belongs to."""
+    userinfo = stored_token.get("userinfo")
+    if not isinstance(userinfo, dict):
+        return {}
+    return {key: userinfo[key] for key in ("sub", "iss") if key in userinfo}
+
+
+async def _checked_id_token_claims(
+    oauth_client: OAuthContainer, response: dict, login_identity: dict
+) -> Optional[dict]:
+    """The claims of the ID token in a refresh response, after checking signature, issuer,
+    audience and expiry (authlib) and that it names the same subject as the login."""
+    if "id_token" not in response:
+        return None
+    # A refresh response carries no nonce, the login's nonce was checked at login.
+    claims = await oauth_client.client.parse_id_token(response, nonce=None)
+    if "sub" in login_identity and claims.get("sub") != login_identity["sub"]:
+        raise ValueError("the ID token names another subject than the login")
+    return dict(claims)
+
+
 async def oidc_refresh_access_token(
     oauth_client: OAuthContainer,
     user_auth_crud: UserAuthCRUD,
@@ -88,10 +120,11 @@ async def oidc_refresh_access_token(
     user_session_crud: UserSessionCRUD,
     user_session: UserSession,
     raise_custom_expection_if_fails: Exception = None,
-) -> UserAuth:
+) -> OidcRefreshResult:
     log.debug("REFRESH OIDC TOKEN")
     # sanity check
     assert user_session.user_auth_id == user_auth.id
+    provider_slug = oauth_client.config.get_provider_name_slug()
     try:
         old_token = user_auth.get_decrypted_oidc_token()
     except OidcTokenDecryptionError as e:
@@ -107,19 +140,40 @@ async def oidc_refresh_access_token(
         if raise_custom_expection_if_fails:
             raise raise_custom_expection_if_fails
         raise ValueError("No refresh_token available")
+    login_identity = _login_identity(old_token)
     try:
         # fetch_access_token loads the token_endpoint from server metadata internally.
-        # Do NOT pass token_endpoint as a positional arg — the first param is redirect_uri.
+        # Do NOT pass token_endpoint as a positional arg, the first param is redirect_uri.
+        # scope=None keeps authlib from sending the configured scopes again: a provider that
+        # granted fewer scopes at login (e.g. no `groups` scope) refuses a refresh asking for
+        # more. Without a scope the refresh keeps the scopes of the login (RFC 6749, 6).
         new_access_token = await oauth_client.client.fetch_access_token(
             grant_type="refresh_token",
             refresh_token=refresh_token,
+            scope=None,
         )
-        user_auth.update_oidc_token(new_access_token)
     except Exception as e:
-        log.error(f"OIDC token refresh failed for provider '{oauth_client.config.get_provider_name_slug()}': {e}", exc_info=True)
+        log.error(f"OIDC token refresh failed for provider '{provider_slug}': {e}", exc_info=True)
         if raise_custom_expection_if_fails:
             raise raise_custom_expection_if_fails
         raise e
+    try:
+        id_token_claims = await _checked_id_token_claims(
+            oauth_client, new_access_token, login_identity
+        )
+    except Exception as error:
+        # An ID token that does not check out is no proof of the login: end the session
+        # like a failed refresh.
+        log.warning(
+            f"OIDC token refresh for provider '{provider_slug}' returned an ID token that "
+            f"failed the check ({type(error).__name__}: {error}). The session ends."
+        )
+        if raise_custom_expection_if_fails:
+            raise raise_custom_expection_if_fails
+        raise error
+    # The stored userinfo of the login (groups, name, mail) is outdated after a refresh and
+    # must never be read as current. Keep only what identifies the login.
+    user_auth.update_oidc_token(dict(new_access_token) | {"userinfo": login_identity})
     user_session.expires_at_epoch_time = new_access_token.get("expires_at")
     user_session = await user_session_crud.update(user_session)
     user_auth_update = UserAuthUpdate(
@@ -127,8 +181,44 @@ async def oidc_refresh_access_token(
         expires_at_epoch_time=new_access_token.get("expires_at"),
     )
     user_auth = await user_auth_crud.update(user_auth_update, user_auth.id)
-    return user_auth
+    return OidcRefreshResult(
+        user_auth=user_auth, response=dict(new_access_token), id_token_claims=id_token_claims
+    )
 
+
+def _groups_in_claims(claims: dict, oidc_config: Config.OpenIDConnectProvider):
+    """The groups claim from token or userinfo claims; some providers nest custom claims in
+    an inner `userinfo` object."""
+    claim_name = oidc_config.USER_GROUPS_ATTRIBUTE
+    nested = claims.get("userinfo")
+    sources = [claims, nested] if isinstance(nested, dict) else [claims]
+    return groups_from_claim(
+        get_value_from_first_dict_with_key(sources, claim_name, None),
+        claim_name=claim_name,
+        provider_slug=oidc_config.get_provider_name_slug(),
+    )
+
+
+async def read_groups_after_refresh(
+    oauth_client: OAuthContainer, refresh: OidcRefreshResult
+) -> Optional[List[str]]:
+    """The user's groups as the provider reports them now: from the ID token of the refresh,
+    else from the userinfo endpoint with the new access token. Never from the stored login.
+    None when neither has a usable groups claim, or the userinfo endpoint fails."""
+    if refresh.id_token_claims is not None:
+        groups = _groups_in_claims(refresh.id_token_claims, oauth_client.config)
+        if groups is not None:
+            return groups
+    try:
+        userinfo = await oauth_client.client.userinfo(token=refresh.response)
+    except Exception as error:
+        log.warning(
+            f"OIDC provider '{oauth_client.config.get_provider_name_slug()}': the userinfo "
+            f"endpoint failed after a token refresh ({type(error).__name__}). Rights from this "
+            f"provider stay as they are until the next refresh."
+        )
+        return None
+    return _groups_in_claims(dict(userinfo), oauth_client.config)
 
 
 async def _get_api_token_user_auth(
@@ -180,7 +270,14 @@ async def wipe_expired_user_session_or_user_auth(
     user_session: Optional[UserSession] = None,
     user_session_crud: Optional[UserSessionCRUD] = None,
 ):
-    log.warning("TODO: Session wiping is not implemeted yet")
+    """End a session that may not go on: its session row goes, and an OIDC login record
+    with it (it belongs to this one session). A password record is never deleted."""
+    if user_session is not None and user_session_crud is not None:
+        await user_session_crud.delete(user_session.id)
+    if user_auth is not None and user_auth.auth_source_type == AllowedAuthSchemeType.oidc:
+        if user_session_crud is not None:
+            await user_session_crud.delete_all_of_user_auth(user_auth.id)
+        await user_auth_crud.delete(user_auth.id)
 
 
 def get_access_token_expires_at_value_from_token(token: dict) -> int:

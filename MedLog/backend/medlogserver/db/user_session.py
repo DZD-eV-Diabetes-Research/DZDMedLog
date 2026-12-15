@@ -41,3 +41,10 @@ class UserSessionCRUD(
         if user_session is None and raise_exception_if_none:
             raise raise_exception_if_none
         return user_session
+
+    async def delete_all_of_user_auth(self, user_auth_id: uuid.UUID) -> None:
+        """Remove the sessions of one login record, so the record itself can be deleted."""
+        await self.session.exec(
+            statement=delete(UserSession).where(UserSession.user_auth_id == user_auth_id)
+        )
+        await self.session.commit()

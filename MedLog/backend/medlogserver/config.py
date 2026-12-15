@@ -752,6 +752,18 @@ class Config(BaseSettings):
                 "are skipped."
             ),
         )
+        RESYNC_GROUPS_ON_REFRESH: bool = Field(
+            default=True,
+            description=(
+                "Apply ROLE_MAPPING and STUDY_PERMISSION_MAPPING again whenever MedLog renews "
+                "the access token of a browser session at this provider, not only at login. "
+                "The groups are read from the ID token of the renewal, or from the userinfo "
+                "endpoint when it has none. A user removed from a group in the identity "
+                "provider then loses the rights of that group within one access token "
+                "lifetime instead of at the next login. A renewal without a usable groups "
+                "claim changes nothing. Set to false to sync the groups at login only."
+            ),
+        )
         PREFIX_USERNAME_WITH_PROVIDER_SLUG: bool = Field(
             default=False,
             description=(
@@ -808,6 +820,18 @@ class Config(BaseSettings):
             "If no OIDC providers are configured, this value is auto-generated (tokens are never stored in that case)."
         ),
         default=None,
+    )
+    AUTH_OIDC_MAX_SESSION_AGE_HOURS: Optional[int] = Field(
+        default=None,
+        gt=0,
+        description=(
+            "Browser sessions and login tokens from an OpenID Connect login end this many hours "
+            "after that login, even while the provider keeps renewing the access token. The "
+            "user then has to log in again. Unset (the default): such a session lasts as long "
+            "as the provider renews it. Password logins and managed API tokens are not "
+            "affected (for the latter see API_TOKEN_MANAGEMENT_OIDC_LOGIN_MAX_AGE_DAYS)."
+        ),
+        examples=[8, 24],
     )
     AUTH_OIDC_PROVIDERS: Optional[List[OpenIDConnectProvider]] = Field(
         description=(
