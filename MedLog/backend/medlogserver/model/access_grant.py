@@ -116,6 +116,10 @@ class AuditAction:
     STUDY_REACTIVATED = "study_reactivated"
     EXPORT_CREATED = "export_created"
     EXPORT_DOWNLOADED = "export_downloaded"
+    # The grants of one OpenID Connect provider brought in line with the user's groups.
+    OIDC_SYNC = "oidc_sync"
+    # A grant of a provider that is no longer configured became `legacy`.
+    GRANT_SOURCE_CHANGED = "grant_source_changed"
     # Written by the migration from the old rights (its revision keeps its own copy).
     MIGRATED = "migrated"
     MIGRATION_DROPPED = "migration_dropped"

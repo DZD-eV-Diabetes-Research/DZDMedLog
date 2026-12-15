@@ -2,16 +2,21 @@
 
 from dataclasses import dataclass
 import datetime
-from typing import FrozenSet, List, Optional, Set, Tuple
+from typing import TYPE_CHECKING, Callable, Dict, FrozenSet, List, Optional, Set, Tuple
 import uuid
 
+from sqlalchemy.dialects.postgresql import insert as postgresql_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import func, or_, select
+from sqlmodel import delete, func, or_, select
 
 from medlogserver.db._base_crud import DatabaseInteractionBase
 from medlogserver.model.access_grant import AccessAuditEvent, AccessGrant, AuditAction
 from medlogserver.model.study import Study
 from medlogserver.model.user import User
+
+if TYPE_CHECKING:
+    from medlogserver.access.oidc_sync import GrantKey
 
 SCOPE_INSTANCE = "instance"
 SCOPE_STUDY = "study"
@@ -37,6 +42,100 @@ class AccessGrantCRUD(DatabaseInteractionBase):
         """Every stored grant of the user, expired ones included (the resolver skips them)."""
         query = select(AccessGrant).where(AccessGrant.user_id == user_id)
         return list((await self.session.exec(query)).all())
+
+    async def list_of_user_with_sources(
+        self, user_id: uuid.UUID, sources: List[str]
+    ) -> List[AccessGrant]:
+        query = select(AccessGrant).where(
+            AccessGrant.user_id == user_id, AccessGrant.source.in_(sources)
+        )
+        return list((await self.session.exec(query)).all())
+
+    async def apply_oidc_sync(
+        self,
+        user_id: uuid.UUID,
+        source: str,
+        keys_to_create: List["GrantKey"],
+        grant_ids_to_delete: List[uuid.UUID],
+        events_for_applied_changes: Callable[
+            [Set[Tuple[str, str, Optional[uuid.UUID]]], Set[uuid.UUID]],
+            List[AccessAuditEvent],
+        ],
+    ) -> None:
+        """Delete and create grants of one provider for one user, and store the audit events,
+        in one transaction.
+
+        Parallel requests of the same user may sync at the same time (several requests after
+        a token refresh). A grant another request deleted first is simply gone; one it created
+        first is skipped (`ON CONFLICT DO NOTHING`, which SQLite and PostgreSQL both support)
+        instead of failing the request on the unique index. The audit events are built from
+        what this call really changed (`events_for_applied_changes` gets the created
+        (role, scope, study id) keys and the deleted ids), so each change is recorded once.
+        """
+        deleted_ids: Set[uuid.UUID] = set()
+        created_keys: Set[Tuple[str, str, Optional[uuid.UUID]]] = set()
+        if grant_ids_to_delete:
+            result = await self.session.execute(
+                delete(AccessGrant)
+                .where(AccessGrant.id.in_(grant_ids_to_delete))
+                .returning(AccessGrant.id)
+            )
+            deleted_ids = set(result.scalars().all())
+        if keys_to_create:
+            insert = (
+                postgresql_insert
+                if self.session.bind.dialect.name == "postgresql"
+                else sqlite_insert
+            )
+            rows = [
+                AccessGrant(
+                    user_id=user_id,
+                    role=key.role,
+                    scope=key.scope,
+                    study_id=key.study_id,
+                    source=source,
+                ).model_dump()
+                for key in keys_to_create
+            ]
+            result = await self.session.execute(
+                insert(AccessGrant)
+                .values(rows)
+                .on_conflict_do_nothing()
+                .returning(AccessGrant.role, AccessGrant.scope, AccessGrant.study_id)
+            )
+            created_keys = {(row.role, row.scope, row.study_id) for row in result.all()}
+        for event in events_for_applied_changes(created_keys, deleted_ids):
+            self.session.add(event)
+        await self.session.commit()
+
+    async def list_oidc_grants_of_other_providers_with_holders(
+        self, known_sources: List[str]
+    ) -> List[Tuple[AccessGrant, User]]:
+        """Grants with an `oidc:` source that is not in `known_sources`, with their holder."""
+        query = (
+            select(AccessGrant, User)
+            .join(User, User.id == AccessGrant.user_id)
+            .where(AccessGrant.source.startswith("oidc:"), AccessGrant.source.not_in(known_sources))
+        )
+        return list((await self.session.exec(query)).all())
+
+    async def change_sources_with_audit_events(
+        self, changes: List[Tuple[AccessGrant, str, AccessAuditEvent]]
+    ) -> None:
+        """Give each grant its new source, and store one audit event each, in one transaction.
+        A grant whose new source would duplicate an existing grant is deleted instead: the
+        existing one already gives the same."""
+        for grant, new_source, event in changes:
+            duplicate = await self.find_same_grant(
+                grant.user_id, grant.role, grant.scope, grant.study_id, new_source
+            )
+            if duplicate is not None:
+                await self.session.delete(grant)
+            else:
+                grant.source = new_source
+                self.session.add(grant)
+            self.session.add(event)
+        await self.session.commit()
 
     async def get(self, grant_id: uuid.UUID) -> Optional[AccessGrant]:
         return await self.session.get(AccessGrant, grant_id)
@@ -268,6 +367,31 @@ class AccessAuditEventCRUD(DatabaseInteractionBase):
             AccessAuditEvent.target_user_id, AccessAuditEvent.study_id, AccessAuditEvent.role
         ).where(AccessAuditEvent.action == AuditAction.MIGRATED)
         return {tuple(row) for row in (await self.session.exec(query)).all()}
+
+    async def map_providers_of_legacy_grants(
+        self, user_id: uuid.UUID
+    ) -> Dict[Tuple[str, str, Optional[uuid.UUID]], FrozenSet[str]]:
+        """(role, scope, study id) -> providers that could have given it, for the `legacy`
+        grants of this user: recorded in `details.oidc_providers` by the migration (`migrated`)
+        and by the startup step for grants of providers no longer configured
+        (`grant_source_changed`). The latest record wins."""
+        query = (
+            select(AccessAuditEvent)
+            .where(
+                AccessAuditEvent.action.in_(
+                    [AuditAction.MIGRATED, AuditAction.GRANT_SOURCE_CHANGED]
+                ),
+                AccessAuditEvent.source == "legacy",
+                AccessAuditEvent.target_user_id == user_id,
+            )
+            .order_by(AccessAuditEvent.at)
+        )
+        providers_by_key = {}
+        for event in (await self.session.exec(query)).all():
+            providers = (event.details or {}).get("oidc_providers")
+            if providers is not None:
+                providers_by_key[(event.role, event.scope, event.study_id)] = frozenset(providers)
+        return providers_by_key
 
     async def count_filtered(self, event_filter: AuditEventFilter) -> int:
         query = event_filter.apply_to(select(func.count()).select_from(AccessAuditEvent))

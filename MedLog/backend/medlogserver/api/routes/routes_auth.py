@@ -32,8 +32,11 @@ from medlogserver.model.user import User, UserCreate, UserRegisterAPI
 from medlogserver.db.user_auth import UserAuthCRUD
 from medlogserver.db.user_session import UserSessionCRUD
 from medlogserver.db.study import StudyCRUD
-from medlogserver.db.study_permission import StudyPermissonCRUD
-from medlogserver.api.auth.oidc_mappings import apply_oidc_group_mappings
+from medlogserver.db.access_grant import AccessAuditEventCRUD, AccessGrantCRUD
+from medlogserver.api.auth.oidc_mappings import (
+    sync_grants_from_oidc_groups,
+    update_profile_from_oidc_userinfo,
+)
 from medlogserver.model.user_auth import (
     UserAuth,
     UserAuthCreate,
@@ -363,7 +366,8 @@ async def auth_oidc_callback(
     user_session_crud: UserSessionCRUD = Depends(UserSessionCRUD.get_crud),
     user_auth_crud: UserAuthCRUD = Depends(UserAuthCRUD.get_crud),
     study_crud: StudyCRUD = Depends(StudyCRUD.get_crud),
-    study_permission_crud: StudyPermissonCRUD = Depends(StudyPermissonCRUD.get_crud),
+    grant_crud: AccessGrantCRUD = Depends(AccessGrantCRUD.get_crud),
+    audit_crud: AccessAuditEventCRUD = Depends(AccessAuditEventCRUD.get_crud),
 ):
     # Retrieve the original path from session
     target_path: str = request.session.pop("target_path", "/")
@@ -382,6 +386,20 @@ async def auth_oidc_callback(
     userinfo = await get_userinfo_from_token_or_endpoint(
         token, oauth_client, oauth_config
     )
+    if userinfo.preferred_username == config.ADMIN_USER_NAME:
+        # The local administrator account is linked by name only: an account of the same name
+        # at the identity provider would log into it.
+        log.warning(
+            f"Refused OIDC login through '{provider_slug}' with the name of the local "
+            f"administrator account '{config.ADMIN_USER_NAME}'."
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "Dieser Benutzername ist für das lokale Administrationskonto reserviert. Eine "
+                "Anmeldung über den Identity Provider ist mit diesem Namen nicht möglich."
+            ),
+        )
     user = await user_crud.get_by_user_name(
         user_name=userinfo.preferred_username, show_deactivated=True
     )
@@ -399,16 +417,34 @@ async def auth_oidc_callback(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=f"Can not validate user data: {e}",
             )
-        user: User = await user_crud.create(user_create)
+        user: User = await user_crud.create_with_password(
+            user_create,
+            None,
+            AccessAuditEvent(
+                actor_kind=AuditActorKind.OIDC_SYNC,
+                action=AuditAction.USER_CREATED,
+                details={
+                    "user_name": user_create.user_name,
+                    "with_password": False,
+                    "provider": oauth_config.get_provider_name_slug(),
+                },
+            ),
+            exception_if_exists=HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Das Konto wird gerade angelegt. Bitte erneut anmelden.",
+            ),
+        )
     elif user is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED)
-    user = await apply_oidc_group_mappings(
-        user=user,
-        userinfo=userinfo,
-        provider_config=oauth_config,
-        user_crud=user_crud,
-        study_permission_crud=study_permission_crud,
+    user = await update_profile_from_oidc_userinfo(user, userinfo, user_crud)
+    await sync_grants_from_oidc_groups(
+        user,
+        userinfo,
+        oauth_config,
+        grant_crud=grant_crud,
+        audit_crud=audit_crud,
         study_crud=study_crud,
+        trigger="login",
     )
     # Managed api tokens of OIDC users pause when this gets too old
     # (API_TOKEN_MANAGEMENT_OIDC_LOGIN_MAX_AGE_DAYS)

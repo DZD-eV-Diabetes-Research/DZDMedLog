@@ -914,7 +914,7 @@ class Config(BaseSettings):
 
     # Both OIDC helpers below intentionally ignore `OpenIDConnectProvider.ENABLED`:
     # that flag currently only narrows the CORS origins (app.py), while the login route
-    # and apply_oidc_group_mappings() act on every *configured* provider. The flags
+    # and the OIDC grant sync act on every *configured* provider. The flags
     # answer "will OIDC overwrite this?", so they must follow the mappings that are
     # actually applied.
     def oidc_role_mapping_is_configured(self) -> bool:

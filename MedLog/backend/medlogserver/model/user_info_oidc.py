@@ -27,7 +27,9 @@ class UserInfoOidc(BaseModel):
     email_verified: bool = False
     _preferred_username: Optional[str] = None
     _name: Optional[str] = None
-    groups: Optional[List[str]] = Field(default_factory=list)
+    # None: the provider sent no usable groups claim. Not the same as an empty list, which
+    # says the user is in no group (and takes away the rights the groups gave).
+    groups: Optional[List[str]] = None
 
     @property
     def preferred_username(self):
@@ -66,7 +68,26 @@ class UserInfoOidc(BaseModel):
         userinfo._name = get_value_from_first_dict_with_key(
             raw_userinfo, oidc_config.USER_DISPLAY_NAME_ATTRIBUTE, None
         )
-        userinfo.groups = get_value_from_first_dict_with_key(
-            raw_userinfo, oidc_config.USER_GROUPS_ATTRIBUTE, list()
+        userinfo.groups = groups_from_claim(
+            get_value_from_first_dict_with_key(
+                raw_userinfo, oidc_config.USER_GROUPS_ATTRIBUTE, None
+            ),
+            claim_name=oidc_config.USER_GROUPS_ATTRIBUTE,
+            provider_slug=userinfo.provider_slug,
         )
         return userinfo
+
+
+def groups_from_claim(value, claim_name: str, provider_slug: str) -> Optional[List[str]]:
+    """The groups claim as a list of group names, or None when it is missing or not a list of
+    strings. A single string would otherwise be read character by character or matched as a
+    substring, so anything but a list of strings counts as missing."""
+    if value is None:
+        return None
+    if isinstance(value, list) and all(isinstance(group, str) for group in value):
+        return value
+    log.warning(
+        f"OIDC provider '{provider_slug}' sent the groups claim '{claim_name}' as "
+        f"{type(value).__name__}, expected a list of strings. It is treated as missing."
+    )
+    return None

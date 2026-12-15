@@ -25,3 +25,8 @@ OIDC_TEST_STUDY_ADMIN_GROUP = "oidc-group-study-admins"
 # A study name referenced in STUDY_PERMISSION_MAPPING that is intentionally never
 # created in the DB — used to test the "unknown study" warning path.
 OIDC_TEST_NONEXISTENT_STUDY_NAME = "OidcNonexistentTestStudy"
+# Mapped by study key with a role key (the current form); created by the first OIDC login
+# (AUTO_CREATE_STUDY_FROM_MAPPING) with this key.
+OIDC_TEST_KEYED_STUDY_KEY = "oidc-keyed-test-study"
+OIDC_TEST_EXPORTER_GROUP = "oidc-group-exporters"
+OIDC_TEST_ALL_STUDIES_GROUP = "oidc-group-all-studies-viewers"

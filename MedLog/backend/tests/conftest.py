@@ -45,6 +45,9 @@ from statics import (
     OIDC_TEST_PROVIDER_DISPLAY_NAME,
     OIDC_TEST_PROVIDER_SLUG,
     OIDC_TEST_STUDY_NAME,
+    OIDC_TEST_KEYED_STUDY_KEY,
+    OIDC_TEST_EXPORTER_GROUP,
+    OIDC_TEST_ALL_STUDIES_GROUP,
     OIDC_TEST_ROLE_GROUP,
     OIDC_TEST_INTERVIEWER_GROUP,
     OIDC_TEST_STUDY_ADMIN_GROUP,
@@ -227,7 +230,10 @@ def _start_oidc_mock():
         "USER_DISPLAY_NAME_ATTRIBUTE": "given_name",
         "USER_MAIL_ATTRIBUTE": "email",
         "USER_GROUPS_ATTRIBUTE": "groups",
-        "ROLE_MAPPING": {OIDC_TEST_ROLE_GROUP: ["medlog-admin"]},
+        "ROLE_MAPPING": {
+            OIDC_TEST_ROLE_GROUP: ["medlog-admin"],
+            OIDC_TEST_ALL_STUDIES_GROUP: ["viewer"],
+        },
         "AUTO_CREATE_STUDY_FROM_MAPPING": True,
         "STUDY_PERMISSION_MAPPING": {
             OIDC_TEST_STUDY_NAME: {
@@ -237,6 +243,7 @@ def _start_oidc_mock():
             OIDC_TEST_NONEXISTENT_STUDY_NAME: {
                 OIDC_TEST_INTERVIEWER_GROUP: ["is_study_interviewer"],
             },
+            OIDC_TEST_KEYED_STUDY_KEY: {OIDC_TEST_EXPORTER_GROUP: ["exporter"]},
         },
     }
     os.environ["AUTH_OIDC_TOKEN_STORAGE_SECRET"] = "oidc-test-storage-secret-42"

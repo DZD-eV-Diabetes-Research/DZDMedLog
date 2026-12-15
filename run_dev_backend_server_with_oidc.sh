@@ -53,12 +53,12 @@ export AUTH_OIDC_PROVIDERS=$(cat <<'EOF'
     "USER_MAIL_ATTRIBUTE": "email",
     "USER_GROUPS_ATTRIBUTE": "groups",
     "ROLE_MAPPING": {
-      "medlog-admins": ["medlog-admin"],
-      "admins": ["medlog-admin"]
+      "medlog-admins": ["admin"],
+      "admins": ["admin"]
     },
     "STUDY_PERMISSION_MAPPING": {
       "study1": {
-        "interviewer-study1": ["is_study_interviewer"]
+        "interviewer-study1": ["interviewer"]
       }
     }
   },
@@ -73,7 +73,7 @@ export AUTH_OIDC_PROVIDERS=$(cat <<'EOF'
     "USER_GROUPS_ATTRIBUTE": "groups",
     "STUDY_PERMISSION_MAPPING": {
       "study1": {
-        "interviewer-study1": ["is_study_interviewer"]
+        "interviewer-study1": ["interviewer"]
       }
     }
   }

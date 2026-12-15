@@ -128,6 +128,22 @@ async def create_admin_if_not_exists():
                 await user_auth_crud.create(admin_user_auth)
 
 
+async def release_grants_of_removed_oidc_providers():
+    from medlogserver.access.oidc_sync import release_grants_of_removed_providers
+    from medlogserver.db.access_grant import AccessGrantCRUD
+    from medlogserver.db.study import StudyCRUD
+
+    async with get_async_session_context() as session:
+        await release_grants_of_removed_providers(
+            AccessGrantCRUD(session),
+            StudyCRUD(session),
+            [
+                config.get_oidc_provider_mapping(provider)
+                for provider in config.AUTH_OIDC_PROVIDERS or []
+            ],
+        )
+
+
 async def ensure_drug_importer_not_switched():
     # Switching the drug importer on a database that already holds data of another
     # importer is not supported. The definition tables (and the code system ids, which
@@ -297,6 +313,7 @@ async def init_db():
         await conn.commit()
 
         await create_admin_if_not_exists()
+        await release_grants_of_removed_oidc_providers()
         await ensure_drug_importer_not_switched()
         await sync_drug_field_definitions()
         await create_inital_drug_data_loader_job()

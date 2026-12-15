@@ -66,6 +66,11 @@ class StudyCRUD(
         )
         return list((await self.session.exec(query)).all())
 
+    async def list_ids_keys_and_names(self) -> List[Tuple[UUID, str, Optional[str]]]:
+        """(id, key, display_name) of every study, deactivated ones included."""
+        query = select(Study.id, Study.key, Study.display_name)
+        return list((await self.session.exec(query)).all())
+
     async def get(
         self,
         study_id: str | UUID,

@@ -81,12 +81,15 @@ STUDY_KEY_FALLBACK = "study"
 # A study key as accepted from API clients: lower case letters, digits and single hyphens
 # between them. Not normalized: a key is referenced by configuration, so the client sees
 # exactly what is stored.
+STUDY_KEY_PATTERN = r"^[a-z0-9]+(-[a-z0-9]+)*$"
 StudyKey = Annotated[
     str,
-    StringConstraints(
-        pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$", min_length=1, max_length=STUDY_KEY_MAX_LENGTH
-    ),
+    StringConstraints(pattern=STUDY_KEY_PATTERN, min_length=1, max_length=STUDY_KEY_MAX_LENGTH),
 ]
+
+
+def study_key_is_valid(value: str) -> bool:
+    return len(value) <= STUDY_KEY_MAX_LENGTH and re.fullmatch(STUDY_KEY_PATTERN, value) is not None
 
 STUDY_KEY_DESCRIPTION = (
     "Stable technical identifier of the study, referenced by configuration such as the "

@@ -169,8 +169,9 @@ When using any of the `run_dev_backend_server_with_oidc*.sh` scripts, a mock OID
 
 | Username | OIDC groups | MedLog role / permissions |
 |---|---|---|
-| `admin` | `medlog-admins` | Full admin |
+| `oidcadmin` | `medlog-admins` | Full admin |
 | `admin2` | `medlog-admins` | Full admin |
+| `admin` | _(none)_ | Refused: the name belongs to the local admin account |
 | `user1` | `interviewer-study1` | Interviewer for `study1` |
 | `user2` | _(none)_ | Plain user (no study access by default) |
 | `user3` | _(none)_ | Plain user |

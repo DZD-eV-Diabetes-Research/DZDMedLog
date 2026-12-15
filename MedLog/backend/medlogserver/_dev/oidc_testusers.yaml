@@ -1,21 +1,30 @@
 users:
-  - sub: admin
+  - sub: oidcadmin
     userinfo:
-      name: admin
-      email: admin@test.com
+      name: oidcadmin
+      email: oidcadmin@test.com
       given_name: Admin Maier
       groups:
         - medlog-admins
         - others
         - icecream-lovers
   - sub: admin2
-    name: admin2
-    email: admin2@test.com
-    given_name: Admin Two
-    groups:
-      - others
-      - icecream-lovers
-      - medlog-admins
+    userinfo:
+      name: admin2
+      email: admin2@test.com
+      given_name: Admin Two
+      groups:
+        - others
+        - icecream-lovers
+        - medlog-admins
+  # Same name as the local administrator account: MedLog refuses this login.
+  - sub: admin
+    userinfo:
+      name: admin
+      email: admin@test.com
+      given_name: Not The Local Admin
+      groups:
+        - others
   - sub: user1
     userinfo:
       name: user1
