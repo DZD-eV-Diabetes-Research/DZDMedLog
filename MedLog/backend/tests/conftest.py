@@ -226,6 +226,7 @@ def _start_oidc_mock():
         "CONFIGURATION_ENDPOINT": f"{mock_url}/.well-known/openid-configuration",
         "CLIENT_ID": "test-client-id",
         "CLIENT_SECRET": "test-client-secret",
+        # Old setting names on purpose: the live suite also proves they are still read.
         "USER_NAME_ATTRIBUTE": "name",
         "USER_DISPLAY_NAME_ATTRIBUTE": "given_name",
         "USER_MAIL_ATTRIBUTE": "email",

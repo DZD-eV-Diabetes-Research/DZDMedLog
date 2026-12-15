@@ -67,8 +67,8 @@ The fields below are always updated from the current OIDC claims.
 
 | Field | Source claim |
 |---|---|
-| Display name | configured via `USER_DISPLAY_NAME_ATTRIBUTE` (default: `display_name`) |
-| E-mail address | configured via `USER_MAIL_ATTRIBUTE` (default: `email`) |
+| Display name | configured via `USER_DISPLAY_NAME_CLAIM` (default: `display_name`) |
+| E-mail address | configured via `USER_MAIL_CLAIM` (default: `email`) |
 | E-mail verified | standard `email_verified` claim |
 
 ### Global roles (`ROLE_MAPPING`)
@@ -122,7 +122,7 @@ When roles and study permissions come from OIDC group mappings, editing them in 
 
 Two independent signals carry that information:
 
-* `GET /api/config/branding` returns `disable_ui_permission_management`. It reflects the `DISABLE_UI_PERMISSION_MANAGEMENT` setting, which is tri-state: left unset (the default) it is derived automatically and becomes `true` as soon as any configured OIDC provider has a non-empty `ROLE_MAPPING`. Setting it explicitly to `true` or `false` always wins over that derivation.
+* `GET /api/config/branding` returns `disable_ui_permission_management`. It is `true` exactly when `ACCESS_MANAGEMENT_MODE` is `idp`, where the identity provider manages all rights. In the default `mixed` mode (any OIDC mapping configured) rights from the identity provider and rights given in MedLog stand side by side, so the controls stay visible. The old setting `DISABLE_UI_PERMISSION_MANAGEMENT` still works: `true` means `idp`.
 * Every study returned by the API carries `oidc_managed_permissions` (the permission flags `STUDY_PERMISSION_MAPPING` manages for it, across all providers) and the convenience flag `is_oidc_permission_managed`. An empty list means no mapping references that study.
 
 The split is deliberate: the global flag comes from `ROLE_MAPPING` (global roles), the per-study fields from `STUDY_PERMISSION_MAPPING`. A client hides a study's permission controls when *either* signal applies.

@@ -51,7 +51,7 @@ class UserInfoOidc(BaseModel):
             raw_userinfo = [raw_userinfo]
         sub = get_value_from_first_dict_with_key(raw_userinfo, "sub", None)
         email = get_value_from_first_dict_with_key(
-            raw_userinfo, oidc_config.USER_MAIL_ATTRIBUTE, None
+            raw_userinfo, oidc_config.USER_MAIL_CLAIM, None
         )
         email_verified = bool(
             get_value_from_first_dict_with_key(raw_userinfo, "email_verified", False)
@@ -63,16 +63,16 @@ class UserInfoOidc(BaseModel):
             email_verified=email_verified,
         )
         userinfo._preferred_username = get_value_from_first_dict_with_key(
-            raw_userinfo, oidc_config.USER_NAME_ATTRIBUTE, None
+            raw_userinfo, oidc_config.USER_NAME_CLAIM, None
         )
         userinfo._name = get_value_from_first_dict_with_key(
-            raw_userinfo, oidc_config.USER_DISPLAY_NAME_ATTRIBUTE, None
+            raw_userinfo, oidc_config.USER_DISPLAY_NAME_CLAIM, None
         )
         userinfo.groups = groups_from_claim(
             get_value_from_first_dict_with_key(
-                raw_userinfo, oidc_config.USER_GROUPS_ATTRIBUTE, None
+                raw_userinfo, oidc_config.USER_GROUPS_CLAIM, None
             ),
-            claim_name=oidc_config.USER_GROUPS_ATTRIBUTE,
+            claim_name=oidc_config.USER_GROUPS_CLAIM,
             provider_slug=userinfo.provider_slug,
         )
         return userinfo

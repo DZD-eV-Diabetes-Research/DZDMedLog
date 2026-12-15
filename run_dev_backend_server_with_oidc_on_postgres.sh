@@ -75,10 +75,10 @@ export AUTH_OIDC_PROVIDERS=$(cat <<'EOF'
     "CONFIGURATION_ENDPOINT": "http://localhost:8884/.well-known/openid-configuration",
     "CLIENT_ID": "devdummyid1345",
     "CLIENT_SECRET": "devdummysecrect1345",
-    "USER_NAME_ATTRIBUTE": "name",
-    "USER_DISPLAY_NAME_ATTRIBUTE": "given_name",
-    "USER_MAIL_ATTRIBUTE": "email",
-    "USER_GROUPS_ATTRIBUTE": "groups",
+    "USER_NAME_CLAIM": "name",
+    "USER_DISPLAY_NAME_CLAIM": "given_name",
+    "USER_MAIL_CLAIM": "email",
+    "USER_GROUPS_CLAIM": "groups",
     "ROLE_MAPPING": {
       "medlog-admins": ["admin"],
       "admins": ["admin"]
@@ -94,10 +94,10 @@ export AUTH_OIDC_PROVIDERS=$(cat <<'EOF'
     "CONFIGURATION_ENDPOINT": "http://localhost:8884/.well-known/openid-configuration",
     "CLIENT_ID": "devdummyid1345",
     "CLIENT_SECRET": "devdummysecrect1345",
-    "USER_NAME_ATTRIBUTE": "name",
-    "USER_DISPLAY_NAME_ATTRIBUTE": "given_name",
-    "USER_MAIL_ATTRIBUTE": "email",
-    "USER_GROUPS_ATTRIBUTE": "groups",
+    "USER_NAME_CLAIM": "name",
+    "USER_DISPLAY_NAME_CLAIM": "given_name",
+    "USER_MAIL_CLAIM": "email",
+    "USER_GROUPS_CLAIM": "groups",
     "STUDY_PERMISSION_MAPPING": {
       "study1": {
         "interviewer-study1": ["interviewer"]

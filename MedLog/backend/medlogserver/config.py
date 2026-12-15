@@ -71,6 +71,15 @@ VALID_STUDY_PERMISSION_FLAGS: Tuple[str, ...] = (
 )
 
 
+# Old names of the OIDC claim settings, still read with a deprecation warning.
+OLD_OIDC_CLAIM_SETTING_NAMES = {
+    "USER_NAME_ATTRIBUTE": "USER_NAME_CLAIM",
+    "USER_DISPLAY_NAME_ATTRIBUTE": "USER_DISPLAY_NAME_CLAIM",
+    "USER_MAIL_ATTRIBUTE": "USER_MAIL_CLAIM",
+    "USER_GROUPS_ATTRIBUTE": "USER_GROUPS_CLAIM",
+}
+
+
 class Config(BaseSettings):
     APP_NAME: str = Field(
         default="DZDMedLog",
@@ -331,11 +340,13 @@ class Config(BaseSettings):
         oidc_mapping_warnings = [
             warning
             for provider in (self.AUTH_OIDC_PROVIDERS or [])
-            for warning in self.get_oidc_provider_mapping(provider).warnings
+            for warning in provider._deprecation_warnings
+            + self.get_oidc_provider_mapping(provider).warnings
         ]
         return (
             list(self._config_deprecation_warnings)
             + self._access_management_mode_deprecation_warnings()
+            + self._role_name_deprecation_warnings()
             + oidc_mapping_warnings
         )
 
@@ -472,21 +483,21 @@ class Config(BaseSettings):
     ADMIN_ROLE_NAME: str = Field(
         default="medlog-admin",
         description=(
-            "Name of the application-level administrator role. "
-            "Users with this role have full access to all studies, user management, and system settings. "
-            "Change this if your organisation uses a different naming convention, "
-            "and update any OIDC ROLE_MAPPING accordingly."
+            "Deprecated. Name of the OIDC group that gives the `admin` role at every login, in "
+            "every ACCESS_MANAGEMENT_MODE, and the old role name that the upgrade translated "
+            "into the `admin` role. Prefer an explicit ROLE_MAPPING entry such as "
+            '`{"my-admins": ["admin"]}`. Setting it explicitly gives a deprecation warning.'
         ),
         examples=["medlog-admin", "app-admin"],
     )
     USERMANAGER_ROLE_NAME: str = Field(
         default="medlog-user-manager",
         description=(
-            "Name of the user-manager role. "
-            "Users with this role can create, edit, and deactivate user accounts "
-            "but cannot change system settings. "
-            "Change this if your organisation uses a different naming convention, "
-            "and update any OIDC ROLE_MAPPING accordingly."
+            "Deprecated. Name of the OIDC group that gives the `user_manager` role at every "
+            "login, in every ACCESS_MANAGEMENT_MODE, and the old role name that the upgrade "
+            "translated into the `user_manager` role. Prefer an explicit ROLE_MAPPING entry such "
+            'as `{"my-user-managers": ["user_manager"]}`. Setting it explicitly gives a '
+            "deprecation warning."
         ),
         examples=["medlog-user-manager", "user-admin"],
     )
@@ -673,7 +684,11 @@ class Config(BaseSettings):
     class OpenIDConnectProvider(BaseSettings):
         ENABLED: bool = Field(
             default=False,
-            description="Set to True to activate this OIDC provider. If False, the provider is ignored at startup.",
+            description=(
+                "Has no effect: every provider in AUTH_OIDC_PROVIDERS is active, its login "
+                "button shown and its groups synced, whatever this value. Kept so existing "
+                "configurations keep starting. Remove a provider from the list to switch it off."
+            ),
         )
         PROVIDER_DISPLAY_NAME: str = Field(
             description=(
@@ -726,37 +741,77 @@ class Config(BaseSettings):
         def get_scopes_as_string(self):
             return " ".join(self.SCOPES)
 
-        USER_NAME_ATTRIBUTE: str = Field(
+        USER_NAME_CLAIM: str = Field(
             description=(
                 "Claim in the OIDC ID token that contains the unique, stable username used as "
-                "the MedLog account identifier. This value must be unique per user and must not change over time."
+                "the MedLog account identifier. This value must be unique per user and must not "
+                "change over time. Formerly USER_NAME_ATTRIBUTE, which is still read with a "
+                "warning."
             ),
             default="preferred_username",
             examples=["preferred_username", "sub", "upn"],
         )
-        USER_DISPLAY_NAME_ATTRIBUTE: str = Field(
+        USER_DISPLAY_NAME_CLAIM: str = Field(
             description=(
                 "Claim in the OIDC ID token used as the user's display name in the MedLog UI. "
-                "Note: the default 'display_name' is not a standard OIDC claim — "
-                "common alternatives are 'name' or 'given_name'."
+                "Note: the default 'display_name' is not a standard OIDC claim; common "
+                "alternatives are 'name' or 'given_name'. Formerly USER_DISPLAY_NAME_ATTRIBUTE, "
+                "which is still read with a warning."
             ),
             default="display_name",
             examples=["display_name", "name", "given_name"],
         )
-        USER_MAIL_ATTRIBUTE: str = Field(
-            description="Claim in the OIDC ID token that contains the user's email address.",
+        USER_MAIL_CLAIM: str = Field(
+            description=(
+                "Claim in the OIDC ID token that contains the user's email address. Formerly "
+                "USER_MAIL_ATTRIBUTE, which is still read with a warning."
+            ),
             default="email",
             examples=["email"],
         )
-        USER_GROUPS_ATTRIBUTE: str = Field(
+        USER_GROUPS_CLAIM: str = Field(
             description=(
-                "Claim in the OIDC ID token that contains the list of groups the user belongs to. "
-                "Used for ROLE_MAPPING and STUDY_PERMISSION_MAPPING. "
-                "The attribute name varies by provider — common values are 'groups' or 'roles'."
+                "Claim in the OIDC ID token or userinfo that contains the list of groups the "
+                "user belongs to. Used for ROLE_MAPPING and STUDY_PERMISSION_MAPPING. The name "
+                "varies by provider, common values are 'groups' or 'roles'. Anything but a list "
+                "of strings counts as a missing claim. Formerly USER_GROUPS_ATTRIBUTE, which is "
+                "still read with a warning."
             ),
             default="groups",
             examples=["groups", "roles", "cognito:groups"],
         )
+
+        _deprecation_warnings: List[str] = PrivateAttr(default_factory=list)
+
+        @model_validator(mode="wrap")
+        @classmethod
+        def accept_old_claim_setting_names(cls, data, handler):
+            """The `*_ATTRIBUTE` names of the claim settings are still read. The value moves
+            to the `*_CLAIM` name, with a warning; two different values stop the start, since
+            the name claim decides which account a login lands in."""
+            warnings = []
+            if isinstance(data, dict):
+                data = dict(data)
+                provider_name = data.get("PROVIDER_DISPLAY_NAME", "?")
+                for old_name, new_name in OLD_OIDC_CLAIM_SETTING_NAMES.items():
+                    if old_name not in data:
+                        continue
+                    old_value = data.pop(old_name)
+                    if new_name in data and data[new_name] != old_value:
+                        raise ValueError(
+                            f"AUTH_OIDC_PROVIDERS: provider '{provider_name}' sets both "
+                            f"{old_name} ('{old_value}') and {new_name} ('{data[new_name]}'). "
+                            f"{old_name} is the deprecated name of {new_name}: keep only "
+                            f"{new_name}."
+                        )
+                    data[new_name] = old_value
+                    warnings.append(
+                        f"AUTH_OIDC_PROVIDERS: provider '{provider_name}': {old_name} is "
+                        f"deprecated, rename it to {new_name}."
+                    )
+            provider = handler(data)
+            provider._deprecation_warnings = warnings
+            return provider
 
         AUTO_CREATE_AUTHORIZED_USER: bool = Field(
             default=True,
@@ -888,7 +943,10 @@ class Config(BaseSettings):
         for index, provider in enumerate(providers):
             if not isinstance(provider, dict):
                 continue
-            for field_name in Config.OpenIDConnectProvider.model_fields:
+            for field_name in [
+                *Config.OpenIDConnectProvider.model_fields,
+                *OLD_OIDC_CLAIM_SETTING_NAMES,
+            ]:
                 if field_name in provider:
                     continue
                 secret_file = secret_files.get(
@@ -1003,6 +1061,20 @@ class Config(BaseSettings):
             "DISABLE_UI_PERMISSION_MANAGEMENT is deprecated. Replace it with "
             f"ACCESS_MANAGEMENT_MODE={self.resolve_access_management_mode()}, which keeps the "
             "current behaviour."
+        ]
+
+    def _role_name_deprecation_warnings(self) -> List[str]:
+        """Only an explicitly set name warns: the defaults keep naming the implicit groups."""
+        return [
+            f"{setting} is deprecated. It still names the OIDC group that gives the "
+            f"{role} role at every login, and the old role name the upgrade translated. Map "
+            f'that group in ROLE_MAPPING instead, e.g. {{"{getattr(self, setting)}": '
+            f'["{role}"]}}.'
+            for setting, role in (
+                ("ADMIN_ROLE_NAME", "admin"),
+                ("USERMANAGER_ROLE_NAME", "user_manager"),
+            )
+            if setting in self.model_fields_set
         ]
 
     @model_validator(mode="after")

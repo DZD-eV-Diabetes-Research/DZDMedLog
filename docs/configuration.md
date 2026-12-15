@@ -433,9 +433,57 @@ BRANDING_SUPPORT_EMAIL_ADDRESS: support@example.com
 
 ---
 
+## `ACCESS_MANAGEMENT_MODE`
+
+Where rights are managed. `ui`: only in MedLog; a ROLE_MAPPING or STUDY_PERMISSION_MAPPING of an OIDC provider is then a startup error. `mixed`: rights from the identity provider's groups and rights given in MedLog side by side. `idp`: the identity provider manages rights; MedLog refuses manual grants except a time limited emergency grant by an administrator (see ACCESS_BREAK_GLASS_MAX_DAYS). Unset: `mixed` when any OIDC provider has a mapping, else `ui`. The groups named by ADMIN_ROLE_NAME and USERMANAGER_ROLE_NAME give their role in every mode.
+
+| Property | Value |
+|---|---|
+| Type | Enum |
+| Required | No |
+| Default | `null` |
+| Allowed values | `ui` · `mixed` · `idp` |
+| Environment variable | `ACCESS_MANAGEMENT_MODE` |
+
+**Examples:**
+
+*Example 1:*
+
+```yaml
+ACCESS_MANAGEMENT_MODE: mixed
+```
+
+*Example 2:*
+
+```yaml
+ACCESS_MANAGEMENT_MODE: idp
+```
+
+---
+
+## `ACCESS_BREAK_GLASS_MAX_DAYS`
+
+In ACCESS_MANAGEMENT_MODE `idp`: the longest an emergency grant of an administrator (through the API or the `medlogserver access grant` command) may run, in days.
+
+| Property | Value |
+|---|---|
+| Type | int |
+| Required | No |
+| Default | `7` |
+| Constraints | Ge(ge=1), Le(le=30) |
+| Environment variable | `ACCESS_BREAK_GLASS_MAX_DAYS` |
+
+**Examples:**
+
+```yaml
+ACCESS_BREAK_GLASS_MAX_DAYS: 7
+```
+
+---
+
 ## `DISABLE_UI_PERMISSION_MANAGEMENT`
 
-Hide the role and permission management controls in the web client. Useful when roles and study permissions are managed via OIDC group mappings, where in-app changes are overwritten on the user's next login. Leave unset (default) to derive the value automatically: it is then true as soon as any configured OIDC provider has a non-empty ROLE_MAPPING. Set it explicitly to true or false to override that. This only affects what the web client offers; the API keeps accepting role and permission changes.
+Deprecated, use ACCESS_MANAGEMENT_MODE. `true` means `idp`; `false` means `mixed` when any OIDC provider has a mapping, else `ui`. Ignored when ACCESS_MANAGEMENT_MODE is set.
 
 | Property | Value |
 |---|---|
@@ -581,7 +629,7 @@ ADMIN_USER_EMAIL: admin@example.com
 
 ## `ADMIN_ROLE_NAME`
 
-Name of the application-level administrator role. Users with this role have full access to all studies, user management, and system settings. Change this if your organisation uses a different naming convention, and update any OIDC ROLE_MAPPING accordingly.
+Deprecated. Name of the OIDC group that gives the `admin` role at every login, in every ACCESS_MANAGEMENT_MODE, and the old role name that the upgrade translated into the `admin` role. Prefer an explicit ROLE_MAPPING entry such as `{"my-admins": ["admin"]}`. Setting it explicitly gives a deprecation warning.
 
 | Property | Value |
 |---|---|
@@ -608,7 +656,7 @@ ADMIN_ROLE_NAME: app-admin
 
 ## `USERMANAGER_ROLE_NAME`
 
-Name of the user-manager role. Users with this role can create, edit, and deactivate user accounts but cannot change system settings. Change this if your organisation uses a different naming convention, and update any OIDC ROLE_MAPPING accordingly.
+Deprecated. Name of the OIDC group that gives the `user_manager` role at every login, in every ACCESS_MANAGEMENT_MODE, and the old role name that the upgrade translated into the `user_manager` role. Prefer an explicit ROLE_MAPPING entry such as `{"my-user-managers": ["user_manager"]}`. Setting it explicitly gives a deprecation warning.
 
 | Property | Value |
 |---|---|
@@ -964,6 +1012,34 @@ Secret string used to encrypt OIDC access and refresh tokens before storing them
 
 ---
 
+## `AUTH_OIDC_MAX_SESSION_AGE_HOURS`
+
+Browser sessions and login tokens from an OpenID Connect login end this many hours after that login, even while the provider keeps renewing the access token. The user then has to log in again. Unset (the default): such a session lasts as long as the provider renews it. Password logins and managed API tokens are not affected (for the latter see API_TOKEN_MANAGEMENT_OIDC_LOGIN_MAX_AGE_DAYS).
+
+| Property | Value |
+|---|---|
+| Type | int |
+| Required | No |
+| Default | `null` |
+| Constraints | Gt(gt=0) |
+| Environment variable | `AUTH_OIDC_MAX_SESSION_AGE_HOURS` |
+
+**Examples:**
+
+*Example 1:*
+
+```yaml
+AUTH_OIDC_MAX_SESSION_AGE_HOURS: 8
+```
+
+*Example 2:*
+
+```yaml
+AUTH_OIDC_MAX_SESSION_AGE_HOURS: 24
+```
+
+---
+
 ## `AUTH_OIDC_PROVIDERS`
 
 List of OpenID Connect (OIDC) provider configurations for federated authentication. Each entry represents one external identity provider (e.g. Keycloak, Azure AD). Leave empty to use only local username/password login.
@@ -982,7 +1058,7 @@ List of OpenID Connect (OIDC) provider configurations for federated authenticati
 
 ### `AUTH_OIDC_PROVIDERS[*].ENABLED`
 
-Set to True to activate this OIDC provider. If False, the provider is ignored at startup.
+Has no effect: every provider in AUTH_OIDC_PROVIDERS is active, its login button shown and its groups synced, whatever this value. Kept so existing configurations keep starting. Remove a provider from the list to switch it off.
 
 | Property | Value |
 |---|---|
@@ -1126,120 +1202,120 @@ SCOPES:
 
 ---
 
-### `AUTH_OIDC_PROVIDERS[*].USER_NAME_ATTRIBUTE`
+### `AUTH_OIDC_PROVIDERS[*].USER_NAME_CLAIM`
 
-Claim in the OIDC ID token that contains the unique, stable username used as the MedLog account identifier. This value must be unique per user and must not change over time.
+Claim in the OIDC ID token that contains the unique, stable username used as the MedLog account identifier. This value must be unique per user and must not change over time. Formerly USER_NAME_ATTRIBUTE, which is still read with a warning.
 
 | Property | Value |
 |---|---|
 | Type | str |
 | Required | No |
 | Default | `"preferred_username"` |
-| Environment variable | `AUTH_OIDC_PROVIDERS[*]__USER_NAME_ATTRIBUTE` |
+| Environment variable | `AUTH_OIDC_PROVIDERS[*]__USER_NAME_CLAIM` |
 
 **Examples:**
 
 *Example 1:*
 
 ```yaml
-USER_NAME_ATTRIBUTE: preferred_username
+USER_NAME_CLAIM: preferred_username
 ```
 
 *Example 2:*
 
 ```yaml
-USER_NAME_ATTRIBUTE: sub
+USER_NAME_CLAIM: sub
 ```
 
 *Example 3:*
 
 ```yaml
-USER_NAME_ATTRIBUTE: upn
+USER_NAME_CLAIM: upn
 ```
 
 ---
 
-### `AUTH_OIDC_PROVIDERS[*].USER_DISPLAY_NAME_ATTRIBUTE`
+### `AUTH_OIDC_PROVIDERS[*].USER_DISPLAY_NAME_CLAIM`
 
-Claim in the OIDC ID token used as the user's display name in the MedLog UI. Note: the default 'display_name' is not a standard OIDC claim — common alternatives are 'name' or 'given_name'.
+Claim in the OIDC ID token used as the user's display name in the MedLog UI. Note: the default 'display_name' is not a standard OIDC claim; common alternatives are 'name' or 'given_name'. Formerly USER_DISPLAY_NAME_ATTRIBUTE, which is still read with a warning.
 
 | Property | Value |
 |---|---|
 | Type | str |
 | Required | No |
 | Default | `"display_name"` |
-| Environment variable | `AUTH_OIDC_PROVIDERS[*]__USER_DISPLAY_NAME_ATTRIBUTE` |
+| Environment variable | `AUTH_OIDC_PROVIDERS[*]__USER_DISPLAY_NAME_CLAIM` |
 
 **Examples:**
 
 *Example 1:*
 
 ```yaml
-USER_DISPLAY_NAME_ATTRIBUTE: display_name
+USER_DISPLAY_NAME_CLAIM: display_name
 ```
 
 *Example 2:*
 
 ```yaml
-USER_DISPLAY_NAME_ATTRIBUTE: name
+USER_DISPLAY_NAME_CLAIM: name
 ```
 
 *Example 3:*
 
 ```yaml
-USER_DISPLAY_NAME_ATTRIBUTE: given_name
+USER_DISPLAY_NAME_CLAIM: given_name
 ```
 
 ---
 
-### `AUTH_OIDC_PROVIDERS[*].USER_MAIL_ATTRIBUTE`
+### `AUTH_OIDC_PROVIDERS[*].USER_MAIL_CLAIM`
 
-Claim in the OIDC ID token that contains the user's email address.
+Claim in the OIDC ID token that contains the user's email address. Formerly USER_MAIL_ATTRIBUTE, which is still read with a warning.
 
 | Property | Value |
 |---|---|
 | Type | str |
 | Required | No |
 | Default | `"email"` |
-| Environment variable | `AUTH_OIDC_PROVIDERS[*]__USER_MAIL_ATTRIBUTE` |
+| Environment variable | `AUTH_OIDC_PROVIDERS[*]__USER_MAIL_CLAIM` |
 
 **Examples:**
 
 ```yaml
-USER_MAIL_ATTRIBUTE: email
+USER_MAIL_CLAIM: email
 ```
 
 ---
 
-### `AUTH_OIDC_PROVIDERS[*].USER_GROUPS_ATTRIBUTE`
+### `AUTH_OIDC_PROVIDERS[*].USER_GROUPS_CLAIM`
 
-Claim in the OIDC ID token that contains the list of groups the user belongs to. Used for ROLE_MAPPING and STUDY_PERMISSION_MAPPING. The attribute name varies by provider — common values are 'groups' or 'roles'.
+Claim in the OIDC ID token or userinfo that contains the list of groups the user belongs to. Used for ROLE_MAPPING and STUDY_PERMISSION_MAPPING. The name varies by provider, common values are 'groups' or 'roles'. Anything but a list of strings counts as a missing claim. Formerly USER_GROUPS_ATTRIBUTE, which is still read with a warning.
 
 | Property | Value |
 |---|---|
 | Type | str |
 | Required | No |
 | Default | `"groups"` |
-| Environment variable | `AUTH_OIDC_PROVIDERS[*]__USER_GROUPS_ATTRIBUTE` |
+| Environment variable | `AUTH_OIDC_PROVIDERS[*]__USER_GROUPS_CLAIM` |
 
 **Examples:**
 
 *Example 1:*
 
 ```yaml
-USER_GROUPS_ATTRIBUTE: groups
+USER_GROUPS_CLAIM: groups
 ```
 
 *Example 2:*
 
 ```yaml
-USER_GROUPS_ATTRIBUTE: roles
+USER_GROUPS_CLAIM: roles
 ```
 
 *Example 3:*
 
 ```yaml
-USER_GROUPS_ATTRIBUTE: cognito:groups
+USER_GROUPS_CLAIM: cognito:groups
 ```
 
 ---
@@ -1270,6 +1346,19 @@ If a study referenced in STUDY_PERMISSION_MAPPING does not exist in the database
 
 ---
 
+### `AUTH_OIDC_PROVIDERS[*].RESYNC_GROUPS_ON_REFRESH`
+
+Apply ROLE_MAPPING and STUDY_PERMISSION_MAPPING again whenever MedLog renews the access token of a browser session at this provider, not only at login. The groups are read from the ID token of the renewal, or from the userinfo endpoint when it has none. A user removed from a group in the identity provider then loses the rights of that group within one access token lifetime instead of at the next login. A renewal without a usable groups claim changes nothing. Set to false to sync the groups at login only.
+
+| Property | Value |
+|---|---|
+| Type | bool |
+| Required | No |
+| Default | `true` |
+| Environment variable | `AUTH_OIDC_PROVIDERS[*]__RESYNC_GROUPS_ON_REFRESH` |
+
+---
+
 ### `AUTH_OIDC_PROVIDERS[*].PREFIX_USERNAME_WITH_PROVIDER_SLUG`
 
 If True, the provider's URL-safe slug is prepended to usernames from this provider (e.g. 'keycloak__john.doe'). Prevents username collisions when multiple OIDC providers are configured and users from different providers could share the same username.
@@ -1285,7 +1374,7 @@ If True, the provider's URL-safe slug is prepended to usernames from this provid
 
 ### `AUTH_OIDC_PROVIDERS[*].ROLE_MAPPING`
 
-Maps OIDC group names to MedLog application roles. Each key is an OIDC group name; the value is a list of MedLog role names to assign. Available built-in roles are defined by ADMIN_ROLE_NAME and USERMANAGER_ROLE_NAME.
+Maps OIDC groups to MedLog roles. Each key is an OIDC group name; the value is a list of role keys: the instance roles admin, user_manager, study_coordinator, or the study roles viewer, interviewer, exporter, study_admin, which then apply to all studies, including studies created later. The old role names configured in ADMIN_ROLE_NAME and USERMANAGER_ROLE_NAME are still accepted and translated, with a warning at startup. Any other value stops the server at startup. Roles from this mapping are given and taken away at every login of the user (and when the session is renewed), MedLog never changes roles given by hand.
 
 | Property | Value |
 |---|---|
@@ -1298,16 +1387,16 @@ Maps OIDC group names to MedLog application roles. Each key is an OIDC group nam
 ```yaml
 ROLE_MAPPING:
   oidc_appadmins:
-  - medlog-admin
-  oidc_usermgrs:
-  - medlog-user-manager
+  - admin
+  oidc_exporters:
+  - exporter
 ```
 
 ---
 
 ### `AUTH_OIDC_PROVIDERS[*].STUDY_PERMISSION_MAPPING`
 
-Maps OIDC group membership to per-study permissions. Top-level key is the study name; each inner key is an OIDC group name; the value is a list of permissions to grant. Valid permissions: is_study_interviewer, is_study_viewer, is_study_admin.
+Maps OIDC groups to roles on single studies. The top-level key is the study key (shown in the study settings); each inner key is an OIDC group name; the value is a list of study role keys: viewer, interviewer, exporter, study_admin. A study display name as top-level key and the old flags is_study_viewer, is_study_interviewer, is_study_admin are still accepted and translated, with a warning (the flags of one group become the role of the highest flag). Any other value stops the server at startup.
 
 | Property | Value |
 |---|---|
@@ -1318,15 +1407,10 @@ Maps OIDC group membership to per-study permissions. Top-level key is the study 
 **Examples:**
 
 ```yaml
-STUDY_PERMISSION_MAPPING: "{\n                            \"MyStudyName\": {\n   \
-  \                             \"medlog-oidc-group-interviewer\": [\n           \
-  \                     \"is_study_interviewer\"\n                               \
-  \ ],\n                                \"medlog-oidc-group-exporter\": [\n      \
-  \                          \"is_study_viewer\"\n                               \
-  \ ],\n                                \"medlog-oidc-group-admin\": [\n         \
-  \                       \"is_study_admin\"\n                                ],\n\
-  \                                \"medlog-oidc-group-user-manager\": [\n       \
-  \                         \"is_study_admin\"\n                                ]\n\
+STUDY_PERMISSION_MAPPING: "{\n                            \"my-study\": {\n      \
+  \                          \"medlog-oidc-group-interviewer\": [\"interviewer\"],\n\
+  \                                \"medlog-oidc-group-exporter\": [\"exporter\"],\n\
+  \                                \"medlog-oidc-group-admin\": [\"study_admin\"]\n\
   \                            }\n                            }\n"
 ```
 

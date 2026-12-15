@@ -189,7 +189,7 @@ async def oidc_refresh_access_token(
 def _groups_in_claims(claims: dict, oidc_config: Config.OpenIDConnectProvider):
     """The groups claim from token or userinfo claims; some providers nest custom claims in
     an inner `userinfo` object."""
-    claim_name = oidc_config.USER_GROUPS_ATTRIBUTE
+    claim_name = oidc_config.USER_GROUPS_CLAIM
     nested = claims.get("userinfo")
     sources = [claims, nested] if isinstance(nested, dict) else [claims]
     return groups_from_claim(
