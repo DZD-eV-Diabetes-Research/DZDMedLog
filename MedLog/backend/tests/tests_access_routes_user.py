@@ -25,8 +25,10 @@ from access_test_helpers import (
     call,
     create_actor,
     give_old_study_flags,
+    give_old_admin_role,
     give_old_user_manager_role,
     grant_role_directly,
+    list_audit_events,
     login_status,
     set_user_columns_directly,
     unique_name,
@@ -85,7 +87,7 @@ def _create_target(world: World, kind: str) -> Actor:
     elif kind == EXPORTER:
         grant_role_directly(target, "exporter", study_id=world.study_id)
     elif kind == SECOND_ADMIN:
-        req(f"api/user/{target.user_id}", method="patch", b={"roles": [ADMIN_ROLE_NAME]})
+        give_old_admin_role(target)
     elif kind == SECOND_USER_MANAGER:
         give_old_user_manager_role(target)
     elif kind == COORDINATOR:
@@ -153,6 +155,9 @@ def test_user_routes_answer_404_for_an_unknown_user(world, actor_label):
     assert_not_found(call(actor, "get", f"api/user/{unknown}/api-token"), "tokens")
     assert_not_found(call(actor, "patch", f"api/user/{unknown}", body={"display_name": "Xx"}))
     assert_not_found(_put_password_form(actor, unknown, "irrelevant-pw-1"), "password")
+    assert_not_found(
+        call(actor, "put", f"api/user/{unknown}/deactivated", body={"deactivated": True})
+    )
     assert_not_found(call(actor, "delete", f"api/user/{unknown}/api-token/{uuid.uuid4()}"))
 
 
@@ -168,6 +173,9 @@ def test_user_edit_routes_need_user_manage(world, actor_label):
         "create": call(actor, "post", "api/user", body={"user_name": new_name}),
         "patch": call(actor, "patch", f"api/user/{target.user_id}", body={"display_name": "Xx"}),
         "password": _put_password_form(actor, target.user_id, "other-pw-4711"),
+        "deactivate": call(
+            actor, "put", f"api/user/{target.user_id}/deactivated", body={"deactivated": True}
+        ),
         "revoke": call(actor, "delete", f"api/user/{target.user_id}/api-token/{token_id}"),
     }
     for route, response in responses.items():
@@ -180,90 +188,76 @@ def test_user_edit_routes_need_user_manage(world, actor_label):
     assert_status(call(target, "get", "api/user/me"), 200)
 
 
-def test_user_manager_can_not_create_an_account_with_roles_or_a_chosen_id(world):
-    chosen_id = str(uuid.uuid4())
-    new_name = unique_name("access-new-account")
-    body = {
-        "user_name": new_name,
-        "id": chosen_id,
-        "roles": [ADMIN_ROLE_NAME, USERMANAGER_ROLE_NAME],
-        "deactivated": True,
-    }
-    created = assert_status(call(world.actors["user_manager"], "post", "api/user", body=body), 200)
-    assert created["id"] != chosen_id
-    assert_not_found(call(world.actors["admin"], "get", f"api/user/{chosen_id}"))
-    stored = req(f"api/user/{created['id']}")
-    assert stored["roles"] == []
-    assert stored["deactivated"] is False
-    _put_password_form(world.actors["admin"], created["id"], PASSWORD)
-    token = req(
-        "api/auth/basic/login/token", "post", f={"username": new_name, "password": PASSWORD}
-    )
-    new_account = Actor(label="new", user_id=created["id"], token=token["access_token"])
-    assert_refused(call(new_account, "get", "api/user"), "missing_capability", "user.read")
-    assert_refused(
-        call(new_account, "get", "api/debug/worker/job"), "missing_capability", "system.manage"
-    )
-
-
-def test_user_manager_can_not_change_roles_through_user_patch(world):
-    user_manager = create_actor("user-manager-self")
-    give_old_user_manager_role(user_manager)
-    refusal = assert_refused(
-        call(
-            user_manager,
-            "patch",
-            f"api/user/{user_manager.user_id}",
-            body={"roles": [ADMIN_ROLE_NAME]},
-        ),
-        "privileged_target",
-    )
-    assert refusal["roles_providing_it"] == role_labels_providing(Capability.ACCESS_GRANT_GLOBAL)
-    target = _create_target(world, PLAIN)
-    assert_refused(
-        call(
-            user_manager, "patch", f"api/user/{target.user_id}", body={"roles": [ADMIN_ROLE_NAME]}
-        ),
-        "missing_capability",
-        "access.grant_global",
-    )
-    assert _stored_user(target)["roles"] == []
-    assert req(f"api/user/{user_manager.user_id}")["roles"] == [USERMANAGER_ROLE_NAME]
-    assert_refused(
-        call(target, "get", "api/debug/worker/job"), "missing_capability", "system.manage"
-    )
-
-
+@pytest.mark.parametrize(
+    "field, value",
+    [("roles", [ADMIN_ROLE_NAME]), ("deactivated", True), ("id", "chosen")],
+)
 @pytest.mark.parametrize("actor_label", ["user_manager", "admin"])
-def test_user_patch_does_not_change_the_account_id(world, actor_label):
-    target = _create_target(world, PLAIN)
-    new_id = str(uuid.uuid4())
-    response = call(
-        world.actors[actor_label], "patch", f"api/user/{target.user_id}", body={"id": new_id}
-    )
-    assert assert_status(response, 200)["id"] == str(target.user_id)
-    assert_status(call(world.actors["admin"], "get", f"api/user/{target.user_id}"), 200)
-    assert_not_found(call(world.actors["admin"], "get", f"api/user/{new_id}"))
+def test_user_bodies_refuse_rights_and_account_id_fields(world, actor_label, field, value):
+    actor = world.actors[actor_label]
+    value = str(uuid.uuid4()) if value == "chosen" else value
 
+    def refused_field(response) -> None:
+        body = assert_status(response, 422, field)
+        assert any(
+            error["loc"] == ["body", field] and error["type"] == "extra_forbidden"
+            for error in body["detail"]
+        ), body
 
-def test_admin_can_still_assign_legacy_roles_until_the_grants_api_exists(world):
+    new_name = unique_name("access-refused-account")
+    refused_field(call(actor, "post", "api/user", body={"user_name": new_name, field: value}))
+    assert new_name not in {
+        user["user_name"] for user in req("api/user", q={"limit": 100000})["items"]
+    }
+    if field == "id":
+        assert_not_found(call(world.actors["admin"], "get", f"api/user/{value}"))
+
     target = _create_target(world, PLAIN)
-    response = call(
-        world.actors["admin"],
-        "patch",
-        f"api/user/{target.user_id}",
-        body={"roles": [USERMANAGER_ROLE_NAME]},
-    )
-    assert_status(response, 200)
-    assert_status(call(target, "get", "api/user"), 200)
+    patch = {"display_name": "Refused Change", field: value}
+    refused_field(call(actor, "patch", f"api/user/{target.user_id}", body=patch))
+    own = create_actor("own-profile")
+    refused_field(call(own, "patch", "api/user/me", body=patch))
+    for account in (target, own):
+        stored = _stored_user(account)
+        assert stored["display_name"] != "Refused Change"
+        assert (stored["roles"], stored["deactivated"]) == ([], False)
+        assert_refused(call(account, "get", "api/user"), "missing_capability", "user.read")
+        assert_refused(
+            call(account, "get", "api/debug/worker/job"), "missing_capability", "system.manage"
+        )
+
+    # the same bodies without the refused field are accepted
+    assert_status(call(actor, "post", "api/user", body={"user_name": new_name}), 200)
+    patch.pop(field)
+    assert_status(call(actor, "patch", f"api/user/{target.user_id}", body=patch), 200)
+    assert_status(call(own, "patch", "api/user/me", body=patch), 200)
 
 
 @pytest.mark.parametrize("kind", PRIVILEGED_KINDS + ["user_manager_itself"])
 def test_user_manager_can_not_edit_privileged_accounts(world, kind):
     user_manager, target = _user_manager_and_privileged_target(world, kind, "editor")
-    for body in ({"display_name": "Changed Name"}, {"deactivated": True}):
-        response = call(user_manager, "patch", f"api/user/{target.user_id}", body=body)
-        assert_refused(response, "privileged_target", context=f"{kind} {body}")
+    assert_refused(
+        call(
+            user_manager,
+            "patch",
+            f"api/user/{target.user_id}",
+            body={"display_name": "Changed Name"},
+        ),
+        "privileged_target",
+        context=kind,
+    )
+    refusal = assert_refused(
+        call(
+            user_manager,
+            "put",
+            f"api/user/{target.user_id}/deactivated",
+            body={"deactivated": True},
+        ),
+        "privileged_target",
+        context=kind,
+    )
+    assert refusal["roles_providing_it"] == role_labels_providing(Capability.ACCESS_GRANT_GLOBAL)
+    assert list_audit_events(target_user_id=target.user_id, action="user_deactivated") == []
     stored = _stored_user(target)
     assert stored["display_name"] != "Changed Name"
     assert stored["deactivated"] is False
@@ -290,14 +284,24 @@ def _user_manager_and_privileged_target(world: World, kind: str, purpose: str):
 @pytest.mark.parametrize("kind", [SECOND_ADMIN, EXPORTER_ALL])
 def test_user_manager_can_not_reactivate_or_edit_deactivated_privileged_accounts(world, kind):
     target = _create_target(world, kind)
-    deactivate = call(
-        world.actors["admin"], "patch", f"api/user/{target.user_id}", body={"deactivated": True}
+    deactivated_path = f"api/user/{target.user_id}/deactivated"
+    assert_status(
+        call(world.actors["admin"], "put", deactivated_path, body={"deactivated": True}), 200
     )
-    assert_status(deactivate, 200)
     user_manager = world.actors["user_manager"]
-    for body in ({"deactivated": False}, {"display_name": "Changed Name"}):
-        response = call(user_manager, "patch", f"api/user/{target.user_id}", body=body)
-        assert_refused(response, "privileged_target", context=f"{kind} {body}")
+    assert_refused(
+        call(user_manager, "put", deactivated_path, body={"deactivated": False}),
+        "privileged_target",
+    )
+    assert_refused(
+        call(
+            user_manager,
+            "patch",
+            f"api/user/{target.user_id}",
+            body={"display_name": "Changed Name"},
+        ),
+        "privileged_target",
+    )
     stored = _stored_user(target)
     assert stored["deactivated"] is True
     assert stored["display_name"] != "Changed Name"
@@ -311,21 +315,18 @@ def test_user_manager_edits_accounts_without_global_grants(world, kind):
         user_manager, "patch", f"api/user/{target.user_id}", body={"display_name": "By UM"}
     )
     assert assert_status(response, 200)["display_name"] == "By UM"
-    assert_status(
-        call(user_manager, "patch", f"api/user/{target.user_id}", body={"deactivated": True}), 200
-    )
-    assert login_status(target.user_name, PASSWORD) == 401
-    assert_status(
-        call(user_manager, "patch", f"api/user/{target.user_id}", body={"deactivated": False}), 200
-    )
 
 
 def test_nobody_deactivates_their_own_account(world):
     second_admin = _create_target(world, SECOND_ADMIN)
     response = call(
-        second_admin, "patch", f"api/user/{second_admin.user_id}", body={"deactivated": True}
+        second_admin,
+        "put",
+        f"api/user/{second_admin.user_id}/deactivated",
+        body={"deactivated": True},
     )
     assert_refused(response, "self_action")
+    assert list_audit_events(target_user_id=second_admin.user_id, action="user_deactivated") == []
     assert login_status(second_admin.user_name, PASSWORD) == 200
     response = call(
         second_admin, "patch", f"api/user/{second_admin.user_id}", body={"display_name": "Own Name"}
@@ -399,23 +400,6 @@ def test_login_only_routes_admit_users_without_grants(world):
         assert call(ANONYMOUS, "get", path).status_code == 401, path
     assert_status(call(world.actors["nobody"], "patch", "api/user/me", body={}), 200)
     assert call(ANONYMOUS, "patch", "api/user/me", body={}).status_code == 401
-
-
-def test_own_profile_update_does_not_change_roles_deactivation_or_id(world):
-    account = create_actor("own-profile")
-    body = {
-        "display_name": "Own Profile",
-        "roles": [ADMIN_ROLE_NAME],
-        "deactivated": True,
-        "id": str(uuid.uuid4()),
-    }
-    updated = assert_status(call(account, "patch", "api/user/me", body=body), 200)
-    assert updated["display_name"] == "Own Profile"
-    assert updated["id"] == str(account.user_id)
-    stored = req(f"api/user/{account.user_id}")
-    assert stored["roles"] == []
-    assert stored["deactivated"] is False
-    assert_refused(call(account, "get", "api/user"), "missing_capability", "user.read")
 
 
 def test_wrong_old_password_is_refused_and_the_login_stays_valid(world):

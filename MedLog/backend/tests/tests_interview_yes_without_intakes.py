@@ -317,7 +317,7 @@ def test_other_interviewer_delete_error_names_creator():
     assert res["reason"] == "ownership", res
 
     # A deactivated creator is still named.
-    req(f"/api/user/{owner_id}", method="patch", b={"deactivated": True})
+    req(f"/api/user/{owner_id}/deactivated", method="put", b={"deactivated": True})
     res = req(
         interview_path,
         method="delete",

@@ -11,6 +11,7 @@ from fastapi import (
     Query,
     Body,
     Form,
+    Request,
     Response,
 )
 from fastapi.security import OAuth2PasswordRequestForm
@@ -43,11 +44,22 @@ from medlogserver.access.accounts import (
     assert_can_change_account,
     assert_can_set_password,
     assert_not_deactivating_own_account,
+    assert_not_deactivating_the_last_admin,
+    describe_live_grants,
     is_privileged_account,
 )
+from medlogserver.access.audit import account_audit_event, audit_event_by_user
 from medlogserver.access.capabilities import Capability
+from medlogserver.access.context import AccessContext
 from medlogserver.access.guards import InHandlerCheck, RequireGlobal, in_handler, login_only
-from medlogserver.db.access_grant import AccessGrantCRUD
+from medlogserver.db.access_grant import AccessAuditEventCRUD, AccessGrantCRUD
+from medlogserver.model._base_model import get_now_datetime_witout_timezone
+from medlogserver.model.access_grant import AuditAction
+from medlogserver.model.api_only.user_management import (
+    AccountActivation,
+    UserCreateRequest,
+    UserProfileUpdate,
+)
 from medlogserver.model.api_only.access import UserDirectoryEntry
 from medlogserver.model.api_only.api_token import ApiTokenRead
 
@@ -80,50 +92,57 @@ def _user_not_found() -> HTTPException:
     response_model=User,
     name="Create local user",
     description=(
-        "Creates a new user in the local user database. `id`, `roles` and `deactivated` in the "
-        "body are ignored: the new account is active and holds no rights. "
+        "Creates a new account in the local user database, with a password login if `password` "
+        "is given. The new account is active and holds no rights: rights are given through "
+        "`/api/access/grants`. An existing user name answers 409. "
         "Needs `user.manage` (user management, admin)."
     ),
-    dependencies=[Security(RequireGlobal(Capability.USER_MANAGE))],
 )
 async def create_user(
-    user_create: Annotated[
-        UserCreate, Body(description="A json body with the user details")
-    ],
-    user_password: Annotated[
-        str,
-        Query(
-            description="The password for the created user. If non is defined the user will be created but not able to login until an admin user defines a password.",
-        ),
-    ] = None,
+    request: Request,
+    user_create: Annotated[UserCreateRequest, Body(description="The new account")],
+    context: AccessContext = Security(RequireGlobal(Capability.USER_MANAGE)),
     user_crud: UserCRUD = Depends(UserCRUD.get_crud),
-    user_auth_crud: UserAuthCRUD = Depends(UserAuthCRUD.get_crud),
 ) -> User:
-    # A new account starts without rights: rights are given through the role routes, where
-    # they are checked. The id is always chosen by the server.
-    user_create = UserCreate.model_validate(
-        user_create.model_dump(exclude={"id", "roles", "deactivated"})
+    _refuse_password_in_the_query(request)
+    event = audit_event_by_user(
+        context,
+        AuditAction.USER_CREATED,
+        details={
+            "user_name": user_create.user_name,
+            "with_password": user_create.password is not None,
+        },
     )
-    user_create: User = await user_crud.create(
-        user_create,
-        raise_custom_exception_if_exists=HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User allready exists",
-            headers={"WWW-Authenticate": "Bearer"},
+    return await user_crud.create_with_password(
+        user_create.to_user_create(),
+        user_create.password,
+        event,
+        exception_if_exists=HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Den Benutzernamen „{user_create.user_name}“ gibt es bereits.",
         ),
     )
-    if user_password:
-        user_auth: UserAuth = await user_auth_crud.create(
-            UserAuthCreate(
-                user_id=user_create.id,
-                auth_source_type=AllowedAuthSchemeType.basic,
-                basic_password=user_password,
-            )
+
+
+def _refuse_password_in_the_query(request: Request) -> None:
+    """Older clients sent the password as query parameter `user_password`. Ignoring it would
+    create an account without the expected login, and a URL ends up in access logs."""
+    if "user_password" in request.query_params:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=[
+                {
+                    "loc": ["query", "user_password"],
+                    "msg": "Das Passwort gehört in den Body, Feld `password`.",
+                    "type": "moved_to_body",
+                }
+            ],
         )
-    return user_create
 
 
-UserQueryParams: Type[QueryParamsInterface] = create_query_params_class(User)
+UserQueryParams: Type[QueryParamsInterface] = create_query_params_class(
+    User, default_order_by_attr="user_name"
+)
 
 
 @fast_api_user_manage_router.get(
@@ -139,7 +158,7 @@ async def list_users(
     user_crud: UserCRUD = Depends(UserCRUD.get_crud),
     pagination: QueryParamsInterface = Depends(UserQueryParams),
 ) -> PaginatedResponse[User]:
-    users = await user_crud.list(show_deactivated=incl_deactivated)
+    users = await user_crud.list(show_deactivated=incl_deactivated, pagination=pagination)
     return PaginatedResponse(
         total_count=await user_crud.count(
             show_deactivated=incl_deactivated,
@@ -197,16 +216,13 @@ async def get_user(
     "/user/{user_id}",
     response_model=User,
     description=(
-        "Change the account data of a user. `id` in the body is ignored. Changing `roles` needs "
-        "`access.grant_global` (admin). Nobody deactivates their own account. "
-        f"{NEEDS_USER_MANAGE_API_INFO}"
+        "Change the profile of an account. Rights are changed through `/api/access/grants`, "
+        f"(de)activation through `PUT /api/user/{{user_id}}/deactivated`. {NEEDS_USER_MANAGE_API_INFO}"
     ),
 )
 async def update_user(
     user_id: uuid.UUID,
-    patched_user: Annotated[
-        UserUpdateByAdmin, Body(description="The user object with changed data")
-    ],
+    patched_user: Annotated[UserProfileUpdate, Body(description="The changed profile fields")],
     check: InHandlerCheck = Security(
         in_handler([Capability.USER_MANAGE, Capability.ACCESS_GRANT_GLOBAL])
     ),
@@ -218,14 +234,51 @@ async def update_user(
         user_id, show_deactivated=True, raise_exception_if_none=_user_not_found()
     )
     assert_can_change_account(check, await is_privileged_account(grant_crud, target))
-    changes = patched_user.model_dump(exclude_unset=True, exclude={"id"})
-    if changes.get("deactivated") is True:
+    return await user_crud.update(user_update=patched_user.to_user_update(), user_id=user_id)
+
+
+@fast_api_user_manage_router.put(
+    "/user/{user_id}/deactivated",
+    response_model=User,
+    description=(
+        "Deactivate or reactivate an account. A deactivated account can not log in, its "
+        "rights pause and apply again on reactivation. Nobody deactivates their own account, "
+        "and the last administrator can not be deactivated (409). Possible in every access "
+        f"management mode. {NEEDS_USER_MANAGE_API_INFO}"
+    ),
+)
+async def set_user_deactivated(
+    user_id: uuid.UUID,
+    activation: AccountActivation,
+    check: InHandlerCheck = Security(
+        in_handler([Capability.USER_MANAGE, Capability.ACCESS_GRANT_GLOBAL])
+    ),
+    user_crud: UserCRUD = Depends(UserCRUD.get_crud),
+    grant_crud: AccessGrantCRUD = Depends(AccessGrantCRUD.get_crud),
+    audit_crud: AccessAuditEventCRUD = Depends(AccessAuditEventCRUD.get_crud),
+) -> User:
+    check.require_global(Capability.USER_MANAGE)
+    target = await user_crud.get(
+        user_id, show_deactivated=True, raise_exception_if_none=_user_not_found()
+    )
+    assert_can_change_account(check, await is_privileged_account(grant_crud, target))
+    if activation.deactivated == target.deactivated:
+        return target
+    now = get_now_datetime_witout_timezone()
+    if activation.deactivated:
         assert_not_deactivating_own_account(check.context.user_id, target.id)
-    if "roles" in changes and set(changes["roles"]) != set(target.roles or []):
-        # Until rights are granted through grants only, `roles` hands out instance rights.
-        check.require_global(Capability.ACCESS_GRANT_GLOBAL)
+        await assert_not_deactivating_the_last_admin(grant_crud, user_crud, target, now)
+        event = account_audit_event(check.context, AuditAction.USER_DEACTIVATED, target)
+    else:
+        event = account_audit_event(
+            check.context,
+            AuditAction.USER_REACTIVATED,
+            target,
+            details={"grants_live_again": await describe_live_grants(grant_crud, target, now)},
+        )
+    audit_crud.add_to_transaction(event)
     return await user_crud.update(
-        user_update=UserUpdateByAdmin.model_validate(changes), user_id=user_id
+        user_update=UserUpdateByAdmin(deactivated=activation.deactivated), user_id=user_id
     )
 
 
@@ -250,6 +303,7 @@ async def set_user_password(
     user_auth_crud: UserAuthCRUD = Depends(UserAuthCRUD.get_crud),
     user_crud: UserCRUD = Depends(UserCRUD.get_crud),
     grant_crud: AccessGrantCRUD = Depends(AccessGrantCRUD.get_crud),
+    audit_crud: AccessAuditEventCRUD = Depends(AccessAuditEventCRUD.get_crud),
 ) -> User:
     check.require_global(Capability.USER_MANAGE)
     if new_password != new_password_repeated:
@@ -260,7 +314,9 @@ async def set_user_password(
     user = await user_crud.get(user_id=user_id, raise_exception_if_none=_user_not_found())
     assert_can_set_password(check, user, await is_privileged_account(grant_crud, user))
     user_auth_pw = await user_auth_crud.get_basic_auth_source_by_user_id(user_id)
-
+    audit_crud.add_to_transaction(
+        account_audit_event(check.context, AuditAction.PASSWORD_SET, user)
+    )
     if user_auth_pw is None:
         log.debug(f"First time set password for user '{user.user_name}'")
         # lets create a userAuth with the new password
@@ -337,6 +393,7 @@ async def revoke_api_token_of_user(
     user_crud: UserCRUD = Depends(UserCRUD.get_crud),
     user_auth_crud: UserAuthCRUD = Depends(UserAuthCRUD.get_crud),
     grant_crud: AccessGrantCRUD = Depends(AccessGrantCRUD.get_crud),
+    audit_crud: AccessAuditEventCRUD = Depends(AccessAuditEventCRUD.get_crud),
 ):
     check.require_global(Capability.USER_MANAGE)
     target = await user_crud.get(
@@ -349,5 +406,13 @@ async def revoke_api_token_of_user(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="API token not found.",
         )
+    audit_crud.add_to_transaction(
+        account_audit_event(
+            check.context,
+            AuditAction.TOKEN_REVOKED,
+            target,
+            details={"token_id": str(token.id)},
+        )
+    )
     await user_auth_crud.delete(token.id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

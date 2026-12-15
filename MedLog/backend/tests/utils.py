@@ -402,29 +402,15 @@ if TYPE_CHECKING:
 
 
 def create_test_user(user_name: str, password: str, email: str) -> "User":
-    from medlogserver.model.user import UserCreate, User
-    from medlogserver.api.routes.routes_user_management import create_user
+    """An active account with a password login and no rights (as the suite admin)."""
+    from medlogserver.model.user import User
 
-    user_create = UserCreate(user_name=user_name, email=email)
     user_raw = req(
         "api/user",
         method="post",
-        b=dictyfy(user_create),
+        b={"user_name": user_name, "email": email, "password": password},
     )
-    user = User.model_validate(user_raw)
-    # set user password
-    req(
-        f"/api/user/{user.id}/password",
-        method="put",
-        f={"new_password": password, "new_password_repeated": password},
-    )
-    # enable user
-    req(
-        f"/api/user/{user.id}",
-        method="patch",
-        b={"deactivated": False},
-    )
-    return user
+    return User.model_validate(user_raw)
 
 
 if TYPE_CHECKING:

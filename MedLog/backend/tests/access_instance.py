@@ -107,6 +107,66 @@ class Instance:
 
         return self._run(self._in_session(insert))
 
+    def add_password(self, name: str, password: str) -> None:
+        from medlogserver.db.user_auth import UserAuthCRUD
+        from medlogserver.model.user_auth import AllowedAuthSchemeType, UserAuthCreate
+
+        async def insert(session):
+            await UserAuthCRUD(session).create(
+                UserAuthCreate(
+                    user_id=self.users[name].id,
+                    auth_source_type=AllowedAuthSchemeType.basic,
+                    basic_password=password,
+                )
+            )
+
+        self._run(self._in_session(insert))
+
+    def add_api_token(self, name: str) -> uuid.UUID:
+        from medlogserver.db.user_auth import UserAuthCRUD
+        from medlogserver.model.user_auth import AllowedAuthSchemeType, UserAuthCreate
+
+        async def insert(session):
+            token = UserAuthCreate(
+                user_id=self.users[name].id,
+                auth_source_type=AllowedAuthSchemeType.api_token,
+                api_token_name="rules test",
+            )
+            token.generate_api_token()
+            return (await UserAuthCRUD(session).create(token)).id
+
+        return self._run(self._in_session(insert))
+
+    def password_is_valid(self, name: str, password: str) -> bool:
+        from medlogserver.db.user_auth import UserAuthCRUD
+
+        async def check(session):
+            login = await UserAuthCRUD(session).get_basic_auth_source_by_user_id(
+                self.users[name].id
+            )
+            return login is not None and login.verify_password(password)
+
+        return self._run(self._in_session(check))
+
+    def api_token_ids(self, name: str) -> set:
+        from medlogserver.db.user_auth import UserAuthCRUD
+
+        async def query(session):
+            tokens = await UserAuthCRUD(session).list_api_tokens_by_user_id(self.users[name].id)
+            return {token.id for token in tokens}
+
+        return self._run(self._in_session(query))
+
+    def stored_user(self, name: str):
+        from sqlmodel import select
+
+        from medlogserver.model.user import User
+
+        async def query(session):
+            return (await session.exec(select(User).where(User.user_name == name))).one_or_none()
+
+        return self._run(self._in_session(query))
+
     def grant_ids(self) -> set:
         from sqlmodel import select
 
@@ -142,3 +202,8 @@ class Instance:
 
     def delete_grant(self, caller: str, grant_id: uuid.UUID):
         return self.as_user(caller).delete(f"/api/access/grants/{grant_id}")
+
+    def put_deactivated(self, caller: str, target: str, deactivated: bool, **client_options):
+        return self.as_user(caller, **client_options).put(
+            f"/api/user/{self.users[target].id}/deactivated", json={"deactivated": deactivated}
+        )

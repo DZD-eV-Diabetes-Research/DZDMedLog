@@ -26,7 +26,7 @@ from medlogserver.api.routes import (
     routes_drug_db_updater,
     routes_user_management,
 )
-from medlogserver.db.access_grant import AccessGrantCRUD
+from medlogserver.db.access_grant import AccessAuditEventCRUD, AccessGrantCRUD
 from medlogserver.db.drug_data.drug_search.search_interface import (
     SearchEngineNotConfiguredException,
 )
@@ -255,6 +255,14 @@ class _NoGrantsCRUD:
         return []
 
 
+class _RecordingAuditCRUD:
+    def __init__(self):
+        self.events = []
+
+    def add_to_transaction(self, event):
+        self.events.append(event)
+
+
 def _auth_client(user_crud, user_auth_crud, session_crud=None) -> TestClient:
     app = FastAPI()
     app.include_router(routes_auth.fast_api_auth_base_router, prefix="/api")
@@ -344,10 +352,12 @@ def test_password_set_by_someone_else_is_not_logged(has_basic_login, monkeypatch
     route_logger.addHandler(handler)
     monkeypatch.setattr(routes_user_management, "log", route_logger)
     user_auth_crud = _RecordingUserAuthCRUD(has_basic_login=has_basic_login)
+    audit_crud = _RecordingAuditCRUD()
     overrides = {
         UserCRUD.get_crud: lambda: _RecordingUserCRUD(),
         UserAuthCRUD.get_crud: lambda: user_auth_crud,
         AccessGrantCRUD.get_crud: lambda: _NoGrantsCRUD(),
+        AccessAuditEventCRUD.get_crud: lambda: audit_crud,
     }
     client = _client(
         routes_user_management.fast_api_user_manage_router, CONTEXTS["admin"](), overrides
@@ -362,3 +372,5 @@ def test_password_set_by_someone_else_is_not_logged(has_basic_login, monkeypatch
     assert response.status_code == 200, response.text
     assert user_auth_crud.created or user_auth_crud.updated
     assert all(password not in record.getMessage() for record in records)
+    assert [event.action for event in audit_crud.events] == ["password_set"]
+    assert password not in str(audit_crud.events[0].details)

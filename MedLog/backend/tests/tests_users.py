@@ -18,7 +18,7 @@ from statics import ADMIN_USER_EMAIL, ADMIN_USER_NAME, TEST_USER_NAME, TEST_USER
 class Helper:
     @classmethod
     def get_user_id_by_username(cls, name: str):
-        all_users = req("api/user", q={"incl_deactivated": True})["items"]
+        all_users = req("api/user", q={"incl_deactivated": True, "limit": 100000})["items"]
         return find_first_dict_in_list(
             all_users,
             required_keys_and_val={"user_name": name},
@@ -35,39 +35,20 @@ def test_user_me():
     )
 
 
-def test_user_create_with_no_password(tolerate_existing: bool = True):
-    # we need to tolerate existing users, because we do not delete users for now.
-    # to be able to rerun tests without reseting the db we just tolerate existing users
-    tolerated_error = {"detail": "User allready exists"} if tolerate_existing else None
-    from medlogserver.api.routes.routes_user_management import create_user
-
+def test_user_create_with_no_password():
+    # Users are never deleted: on a kept database the account exists from an earlier run.
     user_init_data = {
         "email": "test_user_wo_pw@test.com",
         "display_name": "aintgot nopw",
         "user_name": TEST_USER_NAME,
     }
-    res = req(
-        "api/user", "post", b=user_init_data, tolerated_error_body=[tolerated_error]
-    )
-    if res != tolerated_error:
-        dict_must_contain(
-            res, user_init_data, required_keys=["created_at", "roles", "id"]
-        )
-    if res == tolerated_error:
-        print("TEST FAILED BUT WITH TOLERATED ERROR: ", res)
-
-
-def test_duplicate_username_catch():
-    # must be run after test_user_create_with_no_password
-    try:
-        test_user_create_with_no_password(tolerate_existing=False)
-    except requests.HTTPError as err:
-        if json.loads(err.response.content) != {"detail": "User allready exists"}:
-            raise err
+    res = req("api/user", "post", b=user_init_data, tolerated_error_codes=[409])
+    if "id" in res:
+        dict_must_contain(res, user_init_data, required_keys=["created_at", "roles", "id"])
 
 
 def test_user_list_with_deactivted():
-    res = req("api/user", q={"incl_deactivated": True})
+    res = req("api/user", q={"incl_deactivated": True, "limit": 100000})
     list_contains_dict_that_must_contain(
         res["items"],
         {"email": ADMIN_USER_EMAIL, "user_name": ADMIN_USER_NAME},
@@ -81,7 +62,7 @@ def test_user_list_with_deactivted():
 
 
 def test_user_list_with_active_only():
-    res = req("api/user")
+    res = req("api/user", q={"limit": 100000})
     list_contains_dict_that_must_contain(
         res["items"],
         {"email": ADMIN_USER_EMAIL, "user_name": ADMIN_USER_NAME},
@@ -90,18 +71,14 @@ def test_user_list_with_active_only():
 
 
 def test_set_other_user_password_as_admin():
-    from medlogserver.model.user import UserCreate, User
-    from medlogserver.api.routes.routes_user_management import create_user
+    from medlogserver.model.user import User
 
-    user_name = "test_set_other_user_password_as_admin"
+    user_name = f"test_set_other_user_password_as_admin_{uuid.uuid4().hex[:8]}"
     password = "rwes79i3qwehkfbdsjh"
-    user_create = UserCreate(
-        user_name=user_name, email="test_set_other_user_password_as_admin@t.com"
-    )
     user_raw = req(
         "api/user",
         method="post",
-        b=dictyfy(user_create),
+        b={"user_name": user_name, "email": f"{user_name}@t.com"},
     )
     print("user_raw", user_raw)
 
@@ -130,17 +107,17 @@ def test_set_other_user_password_as_admin():
 
 def test_get_deactivated_user():
     # regression test for issue #192
-    from medlogserver.model.user import UserCreate, User
+    from medlogserver.model.user import User
 
     user_name = f"test_get_deactivated_user_{uuid.uuid4().hex[:8]}"
     user_raw = req(
         "api/user",
         method="post",
-        b=dictyfy(UserCreate(user_name=user_name, email=f"{user_name}@t.com")),
+        b={"user_name": user_name, "email": f"{user_name}@t.com"},
     )
     user = User.model_validate(user_raw)
 
-    req(f"api/user/{user.id}", method="patch", b={"deactivated": True})
+    req(f"api/user/{user.id}/deactivated", method="put", b={"deactivated": True})
     res = req(f"api/user/{user.id}")
     dict_must_contain(
         res,

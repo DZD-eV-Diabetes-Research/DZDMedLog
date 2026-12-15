@@ -47,7 +47,7 @@ def test_endpoint_user_crud():
 
     test_user_data = {
         "email": "test.user@example.com",
-        "user_name": "user_crud_test",
+        "user_name": f"user_crud_test_{uuid.uuid4().hex[:8]}",
         "display_name": "Test User",
     }
 
@@ -98,7 +98,7 @@ def test_endpoint_user_crud():
     )
 
     # List users
-    users = req("api/user", method="get")
+    users = req("api/user", method="get", q={"limit": 100000})
 
     dict_must_contain(
         users,
@@ -109,22 +109,14 @@ def test_endpoint_user_crud():
     # Should contain at least our test user
     assert any(u["id"] == user_id for u in users["items"])
 
-    # Test user role assignment
-    from medlogserver.config import Config
-
-    config = Config()
-    role_data = {
-        "roles": [config.USERMANAGER_ROLE_NAME],
-    }
-
-    role_response = req(f"api/user/{user_id}", method="patch", b=role_data)
-
+    # Rights are given through the grants API
+    grant = req(
+        "api/access/grants",
+        method="post",
+        b={"user_id": user_id, "role": "user_manager", "scope": "instance"},
+    )
     dict_must_contain(
-        role_response,
-        required_keys=["id", "email", "display_name", "roles"],
-        required_keys_and_val={
-            "id": user_id,
-            "roles": [config.USERMANAGER_ROLE_NAME],
-        },
-        exception_dict_identifier="assign role response",
+        grant,
+        required_keys_and_val={"user_id": user_id, "role": "user_manager", "scope": "instance"},
+        exception_dict_identifier="grant response",
     )

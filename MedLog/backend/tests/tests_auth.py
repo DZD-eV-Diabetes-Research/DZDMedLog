@@ -182,7 +182,7 @@ def test_deactivated_user_cannot_log_in():
     assert me["user_name"] == user.user_name
 
     # Deactivate the user via admin
-    req(f"/api/user/{user.id}", method="patch", b={"deactivated": True})
+    req(f"/api/user/{user.id}/deactivated", method="put", b={"deactivated": True})
 
     # Login must now be rejected
     import requests as _requests
@@ -199,7 +199,7 @@ def test_deactivated_user_cannot_log_in():
     print(f"  ✓ Deactivated user login rejected with {resp.status_code}")
 
     # Reactivate and verify login works again
-    req(f"/api/user/{user.id}", method="patch", b={"deactivated": False})
+    req(f"/api/user/{user.id}/deactivated", method="put", b={"deactivated": False})
     token2 = authorize_for_access_token(
         username=user.user_name, pw=password, set_as_global_default_login=False
     )

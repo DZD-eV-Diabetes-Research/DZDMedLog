@@ -163,6 +163,44 @@ class UserCRUD(
 
         return user
 
+    async def create_with_password(
+        self,
+        user_create: UserCreate,
+        password: Optional[str],
+        audit_event,
+        exception_if_exists: Exception,
+    ) -> User:
+        """Create an account, its password login if a password is given, and the audit event
+        of the creation in one transaction."""
+        from medlogserver.model.user_auth import (
+            AllowedAuthSchemeType,
+            UserAuth,
+            UserAuthCreate,
+        )
+
+        existing = await self.session.exec(
+            select(User.id).where(User.user_name == user_create.user_name)
+        )
+        if existing.first() is not None:
+            raise exception_if_exists
+        user = User.model_validate(user_create)
+        self.session.add(user)
+        if password:
+            self.session.add(
+                UserAuth.from_update_or_create_object(
+                    UserAuthCreate(
+                        user_id=user.id,
+                        auth_source_type=AllowedAuthSchemeType.basic,
+                        basic_password=password,
+                    )
+                )
+            )
+        audit_event.target_user_id = user.id
+        self.session.add(audit_event)
+        await self.session.commit()
+        await self.session.refresh(user)
+        return user
+
     async def get_by_user_name(
         self,
         user_name: str,

@@ -267,11 +267,11 @@ def test_token_of_deactivated_user_is_rejected():
     created = req(
         "api/user/me/api-token", "post", b={"name": "deactivate me"}, session=session
     )
-    req(f"/api/user/{me['id']}", method="patch", b={"deactivated": True})
+    req(f"/api/user/{me['id']}/deactivated", method="put", b={"deactivated": True})
     try:
         assert _status("api/user/me", access_token=created["token"]).status_code == 401
     finally:
-        req(f"/api/user/{me['id']}", method="patch", b={"deactivated": False})
+        req(f"/api/user/{me['id']}/deactivated", method="put", b={"deactivated": False})
     assert _status("api/user/me", access_token=created["token"]).status_code == 200
 
 

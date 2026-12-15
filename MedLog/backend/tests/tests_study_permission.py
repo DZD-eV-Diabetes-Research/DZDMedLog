@@ -12,6 +12,7 @@ from utils import (
     dictyfy,
 )
 from statics import ADMIN_USER_NAME, ADMIN_USER_PW
+from access_test_helpers import Actor, set_user_columns_directly
 
 
 def test_endpoint_study_permissions_list():
@@ -538,10 +539,8 @@ def test_endpoint_study_permissions_me_as_usermanager_without_db_row():
         email="perms_me_usermanager@test.com",
     )
     # Elevate to usermanager role (no admin)
-    req(
-        f"/api/user/{um_user.id}",
-        method="patch",
-        b={"roles": [_config.USERMANAGER_ROLE_NAME]},
+    set_user_columns_directly(
+        Actor("user manager", um_user.id, None), roles=[_config.USERMANAGER_ROLE_NAME]
     )
     um_token = authorize_for_access_token(
         username=um_user.user_name,
@@ -583,10 +582,8 @@ def test_endpoint_study_permissions_me_as_usermanager_with_explicit_db_row():
         password=user_password,
         email="perms_me_usermanager_dbrow@test.com",
     )
-    req(
-        f"/api/user/{um_user.id}",
-        method="patch",
-        b={"roles": [_config.USERMANAGER_ROLE_NAME]},
+    set_user_columns_directly(
+        Actor("user manager", um_user.id, None), roles=[_config.USERMANAGER_ROLE_NAME]
     )
     um_token = authorize_for_access_token(
         username=um_user.user_name,

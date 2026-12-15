@@ -644,15 +644,10 @@ def test_oidc_login_of_a_deactivated_user_is_refused():
     assert me["deactivated"] is False
     print(f"  ✓ First login succeeded for '{sub}'")
 
-    # Deactivate the account as admin. UserCRUD.update() dumps with exclude_unset, so
-    # patching only 'deactivated' leaves the user's roles untouched.
-    deactivated_user = req(
-        f"api/user/{user_id}",
-        method="patch",
-        b={"deactivated": True},
-    )
+    # Deactivate the account as admin.
+    deactivated_user = req(f"api/user/{user_id}/deactivated", method="put", b={"deactivated": True})
     assert deactivated_user["deactivated"] is True
-    print("  ✓ User deactivated via PATCH /api/user/{id}")
+    print("  ✓ User deactivated via PUT /api/user/{id}/deactivated")
 
     # Second login must be refused with 401 — not a 500 from the auto-create branch.
     resp = _oidc_login_response(OIDC_TEST_PROVIDER_SLUG, sub)

@@ -44,6 +44,7 @@ from medlogserver.api.auth.security import (
     get_current_user_by_session,
 )
 from medlogserver.access.guards import login_only
+from medlogserver.model.api_only.user_management import OwnProfileUpdate
 from medlogserver.model.api_only.api_token import (
     ApiTokenCreate,
     ApiTokenRead,
@@ -82,11 +83,13 @@ async def get_myself(
     description="Update my user account data.",
 )
 async def update_myself(
-    patched_user: UserUpdateByUser,
+    patched_user: OwnProfileUpdate,
     current_user: User = Security(get_current_user),
     user_crud: UserCRUD = Depends(UserCRUD.get_crud),
 ) -> User:
-    return await user_crud.update(user_update=patched_user, user_id=current_user.id)
+    return await user_crud.update(
+        user_update=patched_user.to_user_update(), user_id=current_user.id
+    )
 
 
 @fast_api_user_self_service_router.put(

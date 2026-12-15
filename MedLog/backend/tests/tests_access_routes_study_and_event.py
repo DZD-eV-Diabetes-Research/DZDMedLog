@@ -650,7 +650,7 @@ def test_nobody_grants_study_rights_to_themselves(world, actor_label):
 def test_study_rights_go_only_to_existing_active_users(world):
     study = world.studies["A"]
     deactivated = create_actor("deactivated")
-    req(f"api/user/{deactivated.user_id}", method="patch", b={"deactivated": True})
+    req(f"api/user/{deactivated.user_id}/deactivated", method="put", b={"deactivated": True})
     for user_id in (uuid.uuid4(), deactivated.user_id):
         for actor_label in ("admin", "study_admin"):
             response = call(

@@ -9,6 +9,7 @@ from typing import Any, Dict, Optional
 
 from medlogserver.access.context import AccessContext
 from medlogserver.model.access_grant import AccessAuditEvent, AuditActorKind
+from medlogserver.model.user import User
 
 
 def audit_event_by_user(
@@ -24,3 +25,17 @@ def audit_event_by_user(
         **fields,
     )
 
+
+def account_audit_event(
+    context: AccessContext,
+    action: str,
+    target: User,
+    details: Optional[Dict[str, Any]] = None,
+) -> AccessAuditEvent:
+    """An audit event of a change to the account `target`."""
+    return audit_event_by_user(
+        context,
+        action,
+        details={"user_name": target.user_name, **(details or {})},
+        target_user_id=target.id,
+    )

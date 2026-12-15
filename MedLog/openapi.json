@@ -620,7 +620,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/UserUpdateByUser"
+                "$ref": "#/components/schemas/OwnProfileUpdate"
               }
             }
           },
@@ -826,24 +826,11 @@
           "User Admin"
         ],
         "summary": "Create Local User",
-        "description": "Creates a new user in the local user database. `id`, `roles` and `deactivated` in the body are ignored: the new account is active and holds no rights. Needs `user.manage` (user management, admin).",
+        "description": "Creates a new account in the local user database, with a password login if `password` is given. The new account is active and holds no rights: rights are given through `/api/access/grants`. An existing user name answers 409. Needs `user.manage` (user management, admin).",
         "operationId": "Create_local_user_api_user_post",
         "security": [
           {
             "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "user_password",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "description": "The password for the created user. If non is defined the user will be created but not able to login until an admin user defines a password.",
-              "title": "User Password"
-            },
-            "description": "The password for the created user. If non is defined the user will be created but not able to login until an admin user defines a password."
           }
         ],
         "requestBody": {
@@ -851,8 +838,8 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/UserCreate",
-                "description": "A json body with the user details"
+                "$ref": "#/components/schemas/UserCreateRequest",
+                "description": "The new account"
               }
             }
           }
@@ -955,6 +942,7 @@
               ],
               "type": "string",
               "description": "Order the result set by this attribute",
+              "default": "user_name",
               "title": "Order By"
             },
             "description": "Order the result set by this attribute"
@@ -1130,7 +1118,7 @@
           "User Admin"
         ],
         "summary": "Update User",
-        "description": "Change the account data of a user. `id` in the body is ignored. Changing `roles` needs `access.grant_global` (admin). Nobody deactivates their own account. Needs `user.manage` (user management, admin). Accounts with rights beyond single studies (admins, user managers, study coordinators, exporters of all studies) are changed only by admins (`access.grant_global`).",
+        "description": "Change the profile of an account. Rights are changed through `/api/access/grants`, (de)activation through `PUT /api/user/{user_id}/deactivated`. Needs `user.manage` (user management, admin). Accounts with rights beyond single studies (admins, user managers, study coordinators, exporters of all studies) are changed only by admins (`access.grant_global`).",
         "operationId": "update_user_api_user__user_id__patch",
         "security": [
           {
@@ -1154,8 +1142,67 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/UserUpdateByAdmin",
-                "description": "The user object with changed data"
+                "$ref": "#/components/schemas/UserProfileUpdate",
+                "description": "The changed profile fields"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/user/{user_id}/deactivated": {
+      "put": {
+        "tags": [
+          "User Admin"
+        ],
+        "summary": "Set User Deactivated",
+        "description": "Deactivate or reactivate an account. A deactivated account can not log in, its rights pause and apply again on reactivation. Nobody deactivates their own account, and the last administrator can not be deactivated (409). Possible in every access management mode. Needs `user.manage` (user management, admin). Accounts with rights beyond single studies (admins, user managers, study coordinators, exporters of all studies) are changed only by admins (`access.grant_global`).",
+        "operationId": "set_user_deactivated_api_user__user_id__deactivated_put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "User Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountActivation"
               }
             }
           }
@@ -6462,6 +6509,21 @@
         ],
         "title": "AccessGrantRead"
       },
+      "AccountActivation": {
+        "properties": {
+          "deactivated": {
+            "type": "boolean",
+            "title": "Deactivated",
+            "description": "`true` deactivates the account: it can no longer log in and its rights pause. `false` reactivates it with the grants it still holds."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "deactivated"
+        ],
+        "title": "AccountActivation"
+      },
       "AdministeredByDoctorAnswers": {
         "type": "string",
         "enum": [
@@ -9977,6 +10039,44 @@
         ],
         "title": "MyAccessRead"
       },
+      "OwnProfileUpdate": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 320
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email",
+            "examples": [
+              "clara@uni.wroc.pl"
+            ]
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name",
+            "examples": [
+              "Clara Immerwahr"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "OwnProfileUpdate"
+      },
       "PaginatedResponse_DrugAttrFieldLovItemAPIRead_": {
         "properties": {
           "total_count": {
@@ -11694,8 +11794,17 @@
         ],
         "title": "User"
       },
-      "UserCreate": {
+      "UserCreateRequest": {
         "properties": {
+          "user_name": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 3,
+            "title": "User Name",
+            "examples": [
+              "clara.immerwahr"
+            ]
+          },
           "email": {
             "anyOf": [
               {
@@ -11708,8 +11817,7 @@
             ],
             "title": "Email",
             "examples": [
-              "clara@uni.wroc.pl",
-              "titor@time.com"
+              "clara@uni.wroc.pl"
             ]
           },
           "display_name": {
@@ -11725,56 +11833,34 @@
             ],
             "title": "Display Name",
             "examples": [
-              "Clara Immerwahr",
-              "John Titor"
+              "Clara Immerwahr"
             ]
-          },
-          "id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Id"
-          },
-          "roles": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Roles",
-            "default": []
-          },
-          "deactivated": {
-            "type": "boolean",
-            "title": "Deactivated",
-            "default": false
           },
           "is_email_verified": {
             "type": "boolean",
             "title": "Is Email Verified",
             "default": false
           },
-          "user_name": {
-            "type": "string",
-            "maxLength": 128,
-            "minLength": 3,
-            "title": "User Name",
-            "examples": [
-              "clara.immerwahr",
-              "titor.extern.times"
-            ]
+          "password": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password",
+            "description": "Without a password the account can not log in until one is set."
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "user_name"
         ],
-        "title": "UserCreate"
+        "title": "UserCreateRequest"
       },
       "UserDirectoryEntry": {
         "properties": {
@@ -11811,6 +11897,56 @@
         ],
         "title": "UserDirectoryEntry",
         "description": "An account as the user directory shows it: no e-mail, no rights."
+      },
+      "UserProfileUpdate": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 320
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email",
+            "examples": [
+              "clara@uni.wroc.pl"
+            ]
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name",
+            "examples": [
+              "Clara Immerwahr"
+            ]
+          },
+          "is_email_verified": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Email Verified"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "UserProfileUpdate",
+        "description": "Changes to another account by user management."
       },
       "UserRoleApiRead": {
         "properties": {
@@ -11850,114 +11986,6 @@
           "role_name"
         ],
         "title": "UserRoleApiRead"
-      },
-      "UserUpdateByAdmin": {
-        "properties": {
-          "email": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 320
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Email",
-            "examples": [
-              "clara@uni.wroc.pl",
-              "titor@time.com"
-            ]
-          },
-          "display_name": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 128,
-                "minLength": 2
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Display Name",
-            "examples": [
-              "Clara Immerwahr",
-              "John Titor"
-            ]
-          },
-          "id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Id"
-          },
-          "roles": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Roles",
-            "default": []
-          },
-          "deactivated": {
-            "type": "boolean",
-            "title": "Deactivated",
-            "default": false
-          },
-          "is_email_verified": {
-            "type": "boolean",
-            "title": "Is Email Verified",
-            "default": false
-          }
-        },
-        "type": "object",
-        "title": "UserUpdateByAdmin"
-      },
-      "UserUpdateByUser": {
-        "properties": {
-          "email": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 320
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Email",
-            "examples": [
-              "clara@uni.wroc.pl",
-              "titor@time.com"
-            ]
-          },
-          "display_name": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 128,
-                "minLength": 2
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Display Name",
-            "examples": [
-              "Clara Immerwahr",
-              "John Titor"
-            ]
-          }
-        },
-        "type": "object",
-        "title": "UserUpdateByUser"
       },
       "ValidationError": {
         "properties": {

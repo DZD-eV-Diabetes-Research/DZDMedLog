@@ -41,6 +41,7 @@ POST /api/user                                                                  
 GET /api/user                                                                   -> RequireGlobal user.read
 GET /api/user/{user_id}                                                         -> RequireGlobal user.read
 PATCH /api/user/{user_id}                                                       -> in_handler user.manage,access.grant_global
+PUT /api/user/{user_id}/deactivated                                             -> in_handler user.manage,access.grant_global
 PUT /api/user/{user_id}/password                                                -> in_handler user.manage,access.grant_global
 GET /api/role                                                                   -> login_only removed
 GET /api/user/{user_id}/api-token                                               -> RequireGlobal user.read
@@ -115,4 +116,3 @@ GET /api/user/directory                                                         
 # Routes of the access API that do not exist yet. They are listed so that every
 # capability has a planned use.
 planned GET /api/access/audit                                                           -> in_handler audit.read,access.manage
-planned PUT /api/user/{user_id}/deactivated                                             -> in_handler user.manage,access.grant_global
