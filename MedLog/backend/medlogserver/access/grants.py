@@ -26,7 +26,7 @@ from medlogserver.access.capabilities import Capability
 from medlogserver.access.context import AccessContext
 from medlogserver.access.errors import DenialReason
 from medlogserver.access.guards import InHandlerCheck
-from medlogserver.access.mode import BREAK_GLASS_MAX_DAYS, AccessManagementMode
+from medlogserver.access.mode import AccessManagementMode, get_break_glass_max_days
 from medlogserver.access.resolver import EffectiveAccess, as_naive_utc
 from medlogserver.access.roles import ROLES, GrantScope, GrantSource, RoleDefinition, RoleKey
 from medlogserver.config import Config
@@ -152,7 +152,7 @@ def _assert_emergency_grant_if_idp_mode(
     now: datetime.datetime,
 ) -> bool:
     """In `idp` mode a manual grant is an emergency grant: administrators only, with a reason
-    and an end at most `BREAK_GLASS_MAX_DAYS` ahead. Returns whether it is one."""
+    and an end at most `ACCESS_BREAK_GLASS_MAX_DAYS` ahead. Returns whether it is one."""
     if mode != AccessManagementMode.IDP:
         return False
     if not check.has_global(Capability.ACCESS_GRANT_GLOBAL):
@@ -160,13 +160,14 @@ def _assert_emergency_grant_if_idp_mode(
             "Rechte werden auf dieser Instanz über den Identity Provider verwaltet. Einen "
             "Notfallzugang kann nur die Administration vergeben."
         )
-    latest_end = now + datetime.timedelta(days=BREAK_GLASS_MAX_DAYS)
+    max_days = get_break_glass_max_days()
+    latest_end = now + datetime.timedelta(days=max_days)
     expires_at = as_naive_utc(request.expires_at)
     if not (request.reason or "").strip() or expires_at is None or expires_at > latest_end:
         raise errors.managed_by_identity_provider(
             "Rechte werden auf dieser Instanz über den Identity Provider verwaltet. Ein "
             "Notfallzugang braucht eine Begründung und ein Ablaufdatum in höchstens "
-            f"{BREAK_GLASS_MAX_DAYS} Tagen."
+            f"{max_days} Tagen."
         )
     return True
 

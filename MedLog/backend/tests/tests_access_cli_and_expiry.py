@@ -132,6 +132,26 @@ def test_cli_grant_in_idp_mode_is_marked_as_break_glass(sqlite_database, monkeyp
     assert event.details["break_glass"] is True
 
 
+@pytest.mark.parametrize("expires_in_days, is_allowed", [(1.9, True), (2.1, False)])
+def test_cli_grant_in_idp_mode_follows_the_configured_break_glass_days(
+    sqlite_database, monkeypatch, expires_in_days, is_allowed
+):
+    monkeypatch.setenv("ACCESS_BREAK_GLASS_MAX_DAYS", "2")
+    instance = Instance(monkeypatch, AccessManagementMode.IDP)
+    instance.add_user("rescued")
+
+    exit_code, output, errors = run_access_command(
+        *grant_arguments("rescued", "admin", "--expires", in_days(expires_in_days))
+    )
+
+    if is_allowed:
+        assert exit_code == 0, errors
+    else:
+        assert exit_code == 1
+        assert "at most 2 days" in errors
+        assert grants_of(instance, "rescued") == []
+
+
 def test_cli_grant_of_a_role_already_held_changes_nothing(sqlite_database, monkeypatch):
     instance = Instance(monkeypatch)
     instance.add_user("holder")

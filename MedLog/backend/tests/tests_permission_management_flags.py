@@ -1,9 +1,9 @@
 """Tests for the permission-management hint flags (issue #344).
 
 The backend does not enforce anything here: it publishes two facts so the web client
-can hide controls that OIDC would overwrite on the next login.
+can hide controls that OIDC would overwrite on the next login. The global flag follows
+the access management mode (`tests_access_mode.py`).
 
-  * ``DISABLE_UI_PERMISSION_MANAGEMENT`` — global, derived from ROLE_MAPPING when unset.
   * ``Config.get_oidc_managed_study_permissions()`` — per study, from STUDY_PERMISSION_MAPPING.
 
 In-process style (like tests_public_url.py): Config objects are built directly, no
@@ -38,57 +38,6 @@ def build_config(**overrides) -> Config:
     overrides.setdefault("AUTH_OIDC_PROVIDERS", [])
     overrides.setdefault("AUTH_OIDC_TOKEN_STORAGE_SECRET", "test-storage-secret")
     return Config(**overrides)
-
-
-# ── DISABLE_UI_PERMISSION_MANAGEMENT ──────────────────────────────────────────
-
-
-def test_unset_without_oidc_provider_is_false():
-    config = build_config()
-    assert config.oidc_role_mapping_is_configured() is False
-    assert config.is_ui_permission_management_disabled() is False
-
-
-def test_unset_with_role_mapping_is_true():
-    config = build_config(
-        AUTH_OIDC_PROVIDERS=[_provider(ROLE_MAPPING={"idp-admins": ["medlog-admin"]})]
-    )
-    assert config.oidc_role_mapping_is_configured() is True
-    assert config.is_ui_permission_management_disabled() is True
-
-
-def test_unset_with_only_study_permission_mapping_is_false():
-    """The global flag is derived from ROLE_MAPPING (global roles) only.
-
-    STUDY_PERMISSION_MAPPING is reported per study instead, so each field keeps a single
-    honest meaning and the client combines them. A provider that maps study permissions
-    but no global roles must therefore not hide the global role management.
-    """
-    config = build_config(
-        AUTH_OIDC_PROVIDERS=[
-            _provider(
-                STUDY_PERMISSION_MAPPING={
-                    "SomeStudy": {"idp-interviewers": ["is_study_interviewer"]}
-                }
-            )
-        ]
-    )
-    assert config.oidc_role_mapping_is_configured() is False
-    assert config.is_ui_permission_management_disabled() is False
-
-
-def test_explicit_false_beats_a_configured_role_mapping():
-    config = build_config(
-        DISABLE_UI_PERMISSION_MANAGEMENT=False,
-        AUTH_OIDC_PROVIDERS=[_provider(ROLE_MAPPING={"idp-admins": ["medlog-admin"]})],
-    )
-    assert config.oidc_role_mapping_is_configured() is True
-    assert config.is_ui_permission_management_disabled() is False
-
-
-def test_explicit_true_without_any_oidc_provider():
-    config = build_config(DISABLE_UI_PERMISSION_MANAGEMENT=True)
-    assert config.is_ui_permission_management_disabled() is True
 
 
 # ── get_oidc_managed_study_permissions ────────────────────────────────────────

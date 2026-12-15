@@ -5,7 +5,7 @@ Whoever can run commands in the container owns the instance anyway, so the comma
 login. Every change is written to the audit log with actor kind `cli`.
 
 * `access grant`: give an instance role (break-glass). In `idp` mode only with `--expires`,
-  at most `BREAK_GLASS_MAX_DAYS` ahead, like an emergency grant through the API.
+  at most `ACCESS_BREAK_GLASS_MAX_DAYS` ahead, like an emergency grant through the API.
 * `access list`: the stored grants of one account.
 * `access report`: manual grants on studies that an OpenID Connect provider maps. Grants made
   before the provider was tracked per grant can not be told apart from manual ones; review
@@ -22,9 +22,9 @@ from medlogserver.access.accounts import describe_live_grants
 from medlogserver.access.audit import audit_event_without_user, grant_audit_fields
 from medlogserver.access.grants import permanent_admin_ids
 from medlogserver.access.mode import (
-    BREAK_GLASS_MAX_DAYS,
     AccessManagementMode,
     get_access_management_mode,
+    get_break_glass_max_days,
 )
 from medlogserver.access.resolver import as_naive_utc
 from medlogserver.access.roles import ROLES, GrantScope, GrantSource, RoleKey
@@ -55,7 +55,7 @@ def add_access_commands(subparsers) -> None:
         type=_parse_datetime,
         help=(
             "End of the grant, ISO 8601 (e.g. 2026-12-24T18:00, UTC unless an offset is "
-            f"given). Required in idp mode, at most {BREAK_GLASS_MAX_DAYS} days ahead."
+            "given). Required in idp mode, at most ACCESS_BREAK_GLASS_MAX_DAYS days ahead."
         ),
     )
     grant.add_argument(
@@ -118,11 +118,12 @@ def _assert_expiry_allowed(
         raise CommandRefused("--expires lies in the past.")
     if mode != AccessManagementMode.IDP:
         return
-    latest = now + datetime.timedelta(days=BREAK_GLASS_MAX_DAYS)
+    max_days = get_break_glass_max_days()
+    latest = now + datetime.timedelta(days=max_days)
     if expires_at is None or expires_at > latest:
         raise CommandRefused(
             "The identity provider manages rights on this instance (idp mode). A grant from "
-            f"the command line needs --expires at most {BREAK_GLASS_MAX_DAYS} days ahead."
+            f"the command line needs --expires at most {max_days} days ahead."
         )
 
 

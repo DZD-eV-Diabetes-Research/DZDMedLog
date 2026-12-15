@@ -264,6 +264,28 @@ def test_admin_gives_an_emergency_grant_in_idp_mode(sqlite_database, monkeypatch
     assert event.details["break_glass"] is True
 
 
+@pytest.mark.parametrize("days_ahead, is_allowed", [(2 - 1 / 1440, True), (2 + 1 / 24, False)])
+def test_break_glass_limit_follows_the_configured_days(
+    sqlite_database, monkeypatch, days_ahead, is_allowed
+):
+    monkeypatch.setenv("ACCESS_BREAK_GLASS_MAX_DAYS", "2")
+    instance = _idp_instance(monkeypatch)
+    response = instance.post_grant(
+        "admin",
+        "target",
+        "admin",
+        reason="Notfallzugang",
+        expires_at=utc_now() + datetime.timedelta(days=days_ahead),
+    )
+    if is_allowed:
+        assert response.status_code == 201, response.text
+        assert instance.audit_events()[0].details["break_glass"] is True
+    else:
+        assert_reason(response, 409, "managed_by_idp")
+        assert "2 Tagen" in response.json()["detail"]
+        assert instance.audit_events() == []
+
+
 @pytest.mark.parametrize("mode", [AccessManagementMode.MIXED, AccessManagementMode.UI])
 def test_study_admin_grants_in_mixed_and_ui_mode(sqlite_database, monkeypatch, mode):
     instance = _idp_instance(monkeypatch, mode)

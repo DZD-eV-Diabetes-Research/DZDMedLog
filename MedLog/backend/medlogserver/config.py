@@ -333,7 +333,11 @@ class Config(BaseSettings):
             for provider in (self.AUTH_OIDC_PROVIDERS or [])
             for warning in self.get_oidc_provider_mapping(provider).warnings
         ]
-        return list(self._config_deprecation_warnings) + oidc_mapping_warnings
+        return (
+            list(self._config_deprecation_warnings)
+            + self._access_management_mode_deprecation_warnings()
+            + oidc_mapping_warnings
+        )
 
     CLIENT_URL: Optional[str] = Field(
         default=None,
@@ -352,17 +356,37 @@ class Config(BaseSettings):
         ),
         examples=["support@example.com"],
     )
+    ACCESS_MANAGEMENT_MODE: Optional[Literal["ui", "mixed", "idp"]] = Field(
+        default=None,
+        description=(
+            "Where rights are managed. `ui`: only in MedLog; a ROLE_MAPPING or "
+            "STUDY_PERMISSION_MAPPING of an OIDC provider is then a startup error. `mixed`: "
+            "rights from the identity provider's groups and rights given in MedLog side by "
+            "side. `idp`: the identity provider manages rights; MedLog refuses manual grants "
+            "except a time limited emergency grant by an administrator (see "
+            "ACCESS_BREAK_GLASS_MAX_DAYS). Unset: `mixed` when any OIDC provider has a "
+            "mapping, else `ui`. The groups named by ADMIN_ROLE_NAME and USERMANAGER_ROLE_NAME "
+            "give their role in every mode."
+        ),
+        examples=["mixed", "idp"],
+    )
+    ACCESS_BREAK_GLASS_MAX_DAYS: int = Field(
+        default=7,
+        ge=1,
+        le=30,
+        description=(
+            "In ACCESS_MANAGEMENT_MODE `idp`: the longest an emergency grant of an "
+            "administrator (through the API or the `medlogserver access grant` command) may "
+            "run, in days."
+        ),
+        examples=[7],
+    )
     DISABLE_UI_PERMISSION_MANAGEMENT: Optional[bool] = Field(
         default=None,
         description=(
-            "Hide the role and permission management controls in the web client. "
-            "Useful when roles and study permissions are managed via OIDC group mappings, "
-            "where in-app changes are overwritten on the user's next login. "
-            "Leave unset (default) to derive the value automatically: it is then true as soon "
-            "as any configured OIDC provider has a non-empty ROLE_MAPPING. "
-            "Set it explicitly to true or false to override that. "
-            "This only affects what the web client offers; the API keeps accepting "
-            "role and permission changes."
+            "Deprecated, use ACCESS_MANAGEMENT_MODE. `true` means `idp`; `false` means "
+            "`mixed` when any OIDC provider has a mapping, else `ui`. Ignored when "
+            "ACCESS_MANAGEMENT_MODE is set."
         ),
         examples=[True],
     )
@@ -941,23 +965,57 @@ class Config(BaseSettings):
     # and the OIDC grant sync act on every *configured* provider. The flags
     # answer "will OIDC overwrite this?", so they must follow the mappings that are
     # actually applied.
-    def oidc_role_mapping_is_configured(self) -> bool:
-        """True if any OIDC provider maps groups to global MedLog roles."""
-        return any(
-            bool(provider.ROLE_MAPPING)
+    def any_oidc_mapping_is_configured(self) -> bool:
+        """True if any OIDC provider has a non-empty ROLE_MAPPING or STUDY_PERMISSION_MAPPING."""
+        return bool(self._providers_with_a_mapping())
+
+    def _providers_with_a_mapping(self) -> List[str]:
+        return [
+            provider.PROVIDER_DISPLAY_NAME
             for provider in (self.AUTH_OIDC_PROVIDERS or [])
-        )
+            if provider.ROLE_MAPPING or provider.STUDY_PERMISSION_MAPPING
+        ]
+
+    def resolve_access_management_mode(self) -> str:
+        """`ui`, `mixed` or `idp`: ACCESS_MANAGEMENT_MODE, else translated from the old
+        DISABLE_UI_PERMISSION_MANAGEMENT, else derived from the mappings. The translation
+        never gives `ui` while a mapping exists."""
+        if self.ACCESS_MANAGEMENT_MODE is not None:
+            return self.ACCESS_MANAGEMENT_MODE
+        if self.DISABLE_UI_PERMISSION_MANAGEMENT:
+            return "idp"
+        return "mixed" if self.any_oidc_mapping_is_configured() else "ui"
 
     def is_ui_permission_management_disabled(self) -> bool:
-        """Resolved value of DISABLE_UI_PERMISSION_MANAGEMENT.
+        """For the web client: hide the controls for managing rights, which is the case
+        exactly in `idp` mode."""
+        return self.resolve_access_management_mode() == "idp"
 
-        An explicitly configured value always wins; otherwise it is derived from
-        oidc_role_mapping_is_configured(). This is a hint for the web client only -
-        the API keeps accepting role and permission changes.
-        """
-        if self.DISABLE_UI_PERMISSION_MANAGEMENT is not None:
-            return self.DISABLE_UI_PERMISSION_MANAGEMENT
-        return self.oidc_role_mapping_is_configured()
+    def _access_management_mode_deprecation_warnings(self) -> List[str]:
+        if self.DISABLE_UI_PERMISSION_MANAGEMENT is None:
+            return []
+        if self.ACCESS_MANAGEMENT_MODE is not None:
+            return [
+                "DISABLE_UI_PERMISSION_MANAGEMENT is deprecated and ignored, because "
+                "ACCESS_MANAGEMENT_MODE is set. Remove DISABLE_UI_PERMISSION_MANAGEMENT."
+            ]
+        return [
+            "DISABLE_UI_PERMISSION_MANAGEMENT is deprecated. Replace it with "
+            f"ACCESS_MANAGEMENT_MODE={self.resolve_access_management_mode()}, which keeps the "
+            "current behaviour."
+        ]
+
+    @model_validator(mode="after")
+    def validate_access_management_mode(self: Self):
+        providers = self._providers_with_a_mapping()
+        if self.ACCESS_MANAGEMENT_MODE == "ui" and providers:
+            raise ValueError(
+                "ACCESS_MANAGEMENT_MODE is 'ui', but the OIDC provider(s) "
+                f"{', '.join(repr(name) for name in providers)} map groups to rights "
+                "(ROLE_MAPPING or STUDY_PERMISSION_MAPPING). Set ACCESS_MANAGEMENT_MODE to "
+                "'mixed' or 'idp', or remove the mappings."
+            )
+        return self
 
     def get_oidc_managed_study_permissions(
         self, study_display_name: str

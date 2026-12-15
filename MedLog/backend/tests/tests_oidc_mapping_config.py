@@ -164,3 +164,22 @@ def test_implicit_groups_are_the_configured_old_role_names_and_not_the_role_keys
     renamed = provider_mapping(build_config(ADMIN_ROLE_NAME="it-admin"))
     assert renamed.implicit_roles_by_group["it-admin"] == RoleKey.ADMIN
     assert "admin" not in renamed.implicit_roles_by_group
+
+
+def test_dev_mock_users_include_an_oidc_admin_and_the_refused_bootstrap_name():
+    import pathlib
+
+    import yaml
+
+    dev_users_file = pathlib.Path(__file__).parent.parent / "medlogserver/_dev/oidc_testusers.yaml"
+    users = yaml.safe_load(dev_users_file.read_text())["users"]
+    for user in users:
+        userinfo = user["userinfo"]
+        assert user["sub"] and userinfo["name"] and userinfo["email"], user
+        assert isinstance(userinfo["groups"], list), user
+    # The dev scripts map the group `medlog-admins` to the admin role.
+    assert "medlog-admins" in next(
+        user["userinfo"]["groups"] for user in users if user["sub"] == "oidcadmin"
+    )
+    # Exactly one mock user carries the local administrator's name, as the refusal case.
+    assert [user["sub"] for user in users if user["userinfo"]["name"] == "admin"] == ["admin"]

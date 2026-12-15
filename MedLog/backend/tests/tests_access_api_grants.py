@@ -693,3 +693,19 @@ def test_user_directory_searches_names_but_never_reveals_emails(world):
     assert {item["id"] for item in first_page}.isdisjoint({item["id"] for item in second_page})
     assert [item["id"] for item in directory(q="gemischte SCHREIBUNG")["items"]] == [users[1]["id"]]
     assert directory(q="mailfragment")["total_count"] == 0
+
+
+def test_bootstrap_admin_holds_its_admin_role_from_the_configuration():
+    instance_roles = req("api/user/me/access")["instance"]["roles"]
+    [config_admin] = [
+        role for role in instance_roles if (role["role"], role["source"]) == ("admin", "config")
+    ]
+    assert config_admin["grant_id"] and config_admin["expires_at"] is None
+    refusal = req(
+        f"api/access/grants/{config_admin['grant_id']}",
+        method="delete",
+        tolerated_error_codes=[409],
+    )
+    assert refusal["reason"] == "managed_by_config", refusal
+    assert refusal["detail"]
+    assert config_admin in req("api/user/me/access")["instance"]["roles"]

@@ -2,55 +2,160 @@
 
 import datetime
 import uuid
-from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from medlogserver.access.context import AccessContext, get_access_context
 from medlogserver.access.errors import AccessDenied, access_denied_handler
 from medlogserver.access.mode import AccessManagementMode, get_access_management_mode
 from medlogserver.access.resolver import GrantInput, StudyState, resolve
 from medlogserver.access.roles import GrantScope, GrantSource
 from medlogserver.api.routes import routes_access
+from medlogserver.config import Config
 
 pytestmark = pytest.mark.no_live_server
 
 
-def _config(disable_ui=None, role_mapping=None, study_mapping=None):
-    provider = SimpleNamespace(
-        ROLE_MAPPING=role_mapping or {}, STUDY_PERMISSION_MAPPING=study_mapping or {}
+PROVIDER = {
+    "PROVIDER_DISPLAY_NAME": "Mode IdP",
+    "CONFIGURATION_ENDPOINT": "https://idp.example.com/.well-known/openid-configuration",
+    "CLIENT_ID": "medlog",
+    "CLIENT_SECRET": "secret",
+}
+ROLE_MAPPING = {"ROLE_MAPPING": {"group": ["admin"]}}
+STUDY_MAPPING = {"STUDY_PERMISSION_MAPPING": {"study-key": {"group": ["viewer"]}}}
+
+
+def _config(mode=None, disable_ui=None, providers=None, **settings) -> Config:
+    """A real configuration; every mode setting is passed explicitly, so the environment of
+    the test run (the live suite's provider, Instance's mode) does not leak in."""
+    return Config(
+        ACCESS_MANAGEMENT_MODE=mode,
+        DISABLE_UI_PERMISSION_MANAGEMENT=disable_ui,
+        AUTH_OIDC_PROVIDERS=providers if providers is not None else [],
+        AUTH_OIDC_TOKEN_STORAGE_SECRET="test-storage-secret",
+        **settings,
     )
-    return SimpleNamespace(
-        DISABLE_UI_PERMISSION_MANAGEMENT=disable_ui, AUTH_OIDC_PROVIDERS=[provider]
-    )
+
+
+def _provider(**mapping):
+    return {**PROVIDER, **mapping}
 
 
 @pytest.mark.parametrize(
-    "config, expected",
+    "settings, expected",
     [
-        (_config(), AccessManagementMode.UI),
-        (_config(disable_ui=False), AccessManagementMode.UI),
-        (_config(role_mapping={"group": ["medlog-admin"]}), AccessManagementMode.MIXED),
-        (
-            _config(study_mapping={"Study": {"group": ["is_study_viewer"]}}),
-            AccessManagementMode.MIXED,
-        ),
-        (
-            _config(disable_ui=False, role_mapping={"group": ["medlog-admin"]}),
-            AccessManagementMode.MIXED,
-        ),
-        (_config(disable_ui=True), AccessManagementMode.IDP),
-        (_config(disable_ui=True, role_mapping={"group": ["x"]}), AccessManagementMode.IDP),
+        (dict(mode="ui"), "ui"),
+        (dict(mode="mixed"), "mixed"),
+        (dict(mode="mixed", providers=[_provider(**ROLE_MAPPING)]), "mixed"),
+        (dict(mode="idp"), "idp"),
+        (dict(mode="idp", providers=[_provider(**STUDY_MAPPING)]), "idp"),
+        (dict(), "ui"),
+        (dict(providers=[_provider()]), "ui"),
+        (dict(providers=[_provider(**ROLE_MAPPING)]), "mixed"),
+        (dict(providers=[_provider(**STUDY_MAPPING)]), "mixed"),
+        (dict(providers=[_provider(ENABLED=False, **ROLE_MAPPING)]), "mixed"),
+        (dict(disable_ui=True), "idp"),
+        (dict(disable_ui=True, providers=[_provider(**ROLE_MAPPING)]), "idp"),
+        (dict(disable_ui=False), "ui"),
+        (dict(disable_ui=False, providers=[_provider(**ROLE_MAPPING)]), "mixed"),
+        (dict(mode="mixed", disable_ui=True), "mixed"),
+    ],
+    ids=[
+        "ui",
+        "mixed",
+        "mixed-with-mapping",
+        "idp",
+        "idp-with-mapping",
+        "unset",
+        "unset-provider-without-mapping",
+        "unset-role-mapping",
+        "unset-study-mapping",
+        "unset-mapping-of-a-provider-not-marked-enabled",
+        "old-true",
+        "old-true-with-mapping",
+        "old-false",
+        "old-false-with-mapping",
+        "new-setting-wins-over-the-old",
     ],
 )
-def test_access_management_mode_follows_the_configuration(config, expected):
-    assert get_access_management_mode(config) == expected
+def test_access_management_mode_follows_the_setting_and_translates_the_old_one(settings, expected):
+    config = _config(**settings)
+    assert get_access_management_mode(config) == AccessManagementMode(expected)
+    # The web client hides the management controls exactly in idp mode.
+    assert config.is_ui_permission_management_disabled() is (expected == "idp")
 
 
-def test_access_management_mode_without_any_provider_is_ui():
-    config = SimpleNamespace(DISABLE_UI_PERMISSION_MANAGEMENT=None, AUTH_OIDC_PROVIDERS=None)
-    assert get_access_management_mode(config) == AccessManagementMode.UI
+@pytest.mark.parametrize(
+    "settings, expected_warning",
+    [
+        (dict(), None),
+        (dict(disable_ui=True), "ACCESS_MANAGEMENT_MODE=idp"),
+        (
+            dict(disable_ui=False, providers=[_provider(**ROLE_MAPPING)]),
+            "ACCESS_MANAGEMENT_MODE=mixed",
+        ),
+        (dict(disable_ui=False), "ACCESS_MANAGEMENT_MODE=ui"),
+        (dict(mode="idp", disable_ui=False), "ignored"),
+    ],
+)
+def test_old_permission_management_setting_names_its_replacement(settings, expected_warning):
+    warnings = [
+        warning
+        for warning in _config(**settings).get_config_deprecation_warnings()
+        if "DISABLE_UI_PERMISSION_MANAGEMENT" in warning
+    ]
+    if expected_warning is None:
+        assert warnings == []
+    else:
+        [warning] = warnings
+        assert expected_warning in warning
+
+
+@pytest.mark.parametrize(
+    "providers",
+    [
+        [_provider(**ROLE_MAPPING)],
+        [_provider(**STUDY_MAPPING)],
+        [_provider(), _provider(PROVIDER_DISPLAY_NAME="Second IdP", **ROLE_MAPPING)],
+    ],
+    ids=["role-mapping", "study-mapping", "mapping-on-the-second-provider"],
+)
+def test_explicit_ui_mode_with_a_group_mapping_stops_the_start(providers):
+    with pytest.raises(ValidationError) as error:
+        _config(mode="ui", providers=providers)
+    message = str(error.value)
+    assert "ACCESS_MANAGEMENT_MODE" in message
+    assert providers[-1]["PROVIDER_DISPLAY_NAME"] in message
+    assert "'mixed'" in message and "'idp'" in message
+
+
+def test_explicit_ui_mode_without_mappings_starts():
+    # The implicit admin and user manager groups need no mapping.
+    assert get_access_management_mode(_config(mode="ui", providers=[_provider()])) == "ui"
+
+
+@pytest.mark.parametrize("value", ["IDP", "manual"])
+def test_unknown_access_management_mode_stops_the_start(value):
+    with pytest.raises(ValidationError, match="ACCESS_MANAGEMENT_MODE"):
+        _config(mode=value)
+
+
+@pytest.mark.parametrize(
+    "value, is_valid", [(0, False), (-1, False), ("abc", False), (31, False), (1, True), (30, True)]
+)
+def test_break_glass_days_must_be_a_whole_number_in_range(value, is_valid):
+    if is_valid:
+        assert _config(ACCESS_BREAK_GLASS_MAX_DAYS=value).ACCESS_BREAK_GLASS_MAX_DAYS == value
+    else:
+        with pytest.raises(ValidationError, match="ACCESS_BREAK_GLASS_MAX_DAYS"):
+            _config(ACCESS_BREAK_GLASS_MAX_DAYS=value)
+
+
+def test_break_glass_days_default_to_seven():
+    assert _config().ACCESS_BREAK_GLASS_MAX_DAYS == 7
 
 
 STUDY = uuid.uuid4()

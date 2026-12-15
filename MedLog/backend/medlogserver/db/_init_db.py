@@ -100,32 +100,12 @@ def enable_foreign_keys_on_sqlite(dbapi_connection, connection_record):
         cursor.close()
 
 
-async def create_admin_if_not_exists():
-    # https://stackoverflow.com/questions/75150942/how-to-get-a-session-from-async-session-generator-fastapi-sqlalchemy
-    # session = await anext(get_async_session())
+async def ensure_bootstrap_admin_account():
+    from medlogserver.access.bootstrap_admin import ensure_bootstrap_admin
+    from medlogserver.db.access_grant import AccessGrantCRUD
+
     async with get_async_session_context() as session:
-        async with UserCRUD.crud_context(session) as user_crud:
-            user_crud: UserCRUD = user_crud
-            admin_user = await user_crud.get_by_user_name(
-                user_name=config.ADMIN_USER_NAME, show_deactivated=True
-            )
-        async with UserAuthCRUD.crud_context(session) as user_auth_crud:
-            if admin_user is None:
-                log.info(f"Creating admin user {config.ADMIN_USER_NAME}")
-                admin_user = User(
-                    user_name=config.ADMIN_USER_NAME,
-                    email=config.ADMIN_USER_EMAIL,
-                    deactivated=False,
-                    roles=[config.ADMIN_ROLE_NAME],
-                )
-                admin_user = await user_crud.create(admin_user)
-                admin_user_auth = UserAuthCreate(
-                    user_id=admin_user.id,
-                    basic_password=config.ADMIN_USER_PW.get_secret_value(),
-                    auth_source_type=AllowedAuthSchemeType.basic,
-                )
-                log.info(f"admin_user_auth {admin_user_auth}")
-                await user_auth_crud.create(admin_user_auth)
+        await ensure_bootstrap_admin(config, UserCRUD(session), AccessGrantCRUD(session))
 
 
 async def release_grants_of_removed_oidc_providers():
@@ -312,7 +292,7 @@ async def init_db():
         res = await conn.run_sync(SQLModel.metadata.create_all)
         await conn.commit()
 
-        await create_admin_if_not_exists()
+        await ensure_bootstrap_admin_account()
         await release_grants_of_removed_oidc_providers()
         await ensure_drug_importer_not_switched()
         await sync_drug_field_definitions()

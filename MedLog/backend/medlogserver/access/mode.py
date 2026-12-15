@@ -5,8 +5,9 @@
 * `idp`: the identity provider manages rights. Manual grants are refused, except a time limited
   emergency grant ("break-glass") by an administrator.
 
-The mode is derived from `DISABLE_UI_PERMISSION_MANAGEMENT`: `true` means `idp`; otherwise
-`mixed` when any OpenID Connect provider maps groups to roles or studies, else `ui`.
+The mode is `ACCESS_MANAGEMENT_MODE`; unset, it is translated from the deprecated
+`DISABLE_UI_PERMISSION_MANAGEMENT` or derived from the OIDC mappings
+(`Config.resolve_access_management_mode`).
 """
 
 from enum import StrEnum
@@ -21,21 +22,12 @@ class AccessManagementMode(StrEnum):
     IDP = "idp"
 
 
-# The longest an emergency grant in `idp` mode may run.
-BREAK_GLASS_MAX_DAYS = 7
-
-
-def any_oidc_mapping_is_configured(config: Config) -> bool:
-    return any(
-        bool(provider.ROLE_MAPPING) or bool(provider.STUDY_PERMISSION_MAPPING)
-        for provider in (config.AUTH_OIDC_PROVIDERS or [])
-    )
-
-
 def get_access_management_mode(config: Optional[Config] = None) -> AccessManagementMode:
     config = config or Config()
-    if config.DISABLE_UI_PERMISSION_MANAGEMENT:
-        return AccessManagementMode.IDP
-    if any_oidc_mapping_is_configured(config):
-        return AccessManagementMode.MIXED
-    return AccessManagementMode.UI
+    return AccessManagementMode(config.resolve_access_management_mode())
+
+
+def get_break_glass_max_days(config: Optional[Config] = None) -> int:
+    """The longest an emergency grant in `idp` mode may run (`ACCESS_BREAK_GLASS_MAX_DAYS`)."""
+    config = config or Config()
+    return config.ACCESS_BREAK_GLASS_MAX_DAYS

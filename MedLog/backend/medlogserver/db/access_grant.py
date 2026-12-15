@@ -108,6 +108,17 @@ class AccessGrantCRUD(DatabaseInteractionBase):
             self.session.add(event)
         await self.session.commit()
 
+    async def list_with_holders_by_role_and_source(
+        self, role: str, source: str
+    ) -> List[Tuple[AccessGrant, User]]:
+        """Every grant of `role` from `source`, with its holder (deactivated ones included)."""
+        query = (
+            select(AccessGrant, User)
+            .join(User, User.id == AccessGrant.user_id)
+            .where(AccessGrant.role == role, AccessGrant.source == source)
+        )
+        return list((await self.session.exec(query)).all())
+
     async def list_oidc_grants_of_other_providers_with_holders(
         self, known_sources: List[str]
     ) -> List[Tuple[AccessGrant, User]]:
