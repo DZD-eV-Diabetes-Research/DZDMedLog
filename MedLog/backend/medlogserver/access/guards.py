@@ -445,3 +445,12 @@ def used_capabilities(rules: Iterable[AccessRule]) -> FrozenSet[Capability]:
 
 def unused_capabilities(rules: Iterable[AccessRule]) -> FrozenSet[Capability]:
     return frozenset(CAPABILITIES) - used_capabilities(rules)
+
+
+def check_every_capability_has_a_route(app: FastAPI) -> None:
+    """Refuse to start when no route requires some capability. Roles would then hold a right
+    that guards nothing, which usually means a route lost its rule."""
+    rules = [rule for route in collect_route_rules(app) for rule in route.rules]
+    unused = unused_capabilities(rules)
+    if unused:
+        raise RuntimeError(f"No route requires the capabilities {', '.join(sorted(unused))}")

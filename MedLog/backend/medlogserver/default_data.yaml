@@ -23,3 +23,8 @@ items:
         tags: ["background-job"]
         interval_params:
           days: 1
+      - id: 8f3e6b2a-5d41-4c7e-9a0b-2e7d1c4f6a93
+        task_name: REMOVE_EXPIRED_GRANTS
+        tags: ["background-job"]
+        interval_params:
+          days: 1

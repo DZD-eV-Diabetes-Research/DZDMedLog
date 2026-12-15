@@ -71,7 +71,7 @@ local_scheme = "node-and-date"   # appends commit hash and date
 search_parent_directories = true
 
 [project.scripts]
-medlogserver = "medlogserver.main:start"
+medlogserver = "medlogserver.main:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

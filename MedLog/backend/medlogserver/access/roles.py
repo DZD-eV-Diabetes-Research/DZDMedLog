@@ -192,8 +192,8 @@ def check_role_registry(roles: Iterable[RoleDefinition] = None) -> None:
     * a role grantable on studies holds no instance capability
     * admin holds every capability
 
-    Whether every capability is used by a route is checked by the route registry
-    (`guards.unused_capabilities`), not here.
+    Whether every capability is used by a route is checked once the routes are mounted
+    (`guards.check_every_capability_has_a_route`), not here.
     """
     roles = list(BUILTIN_ROLES if roles is None else roles)
     problems: List[str] = []

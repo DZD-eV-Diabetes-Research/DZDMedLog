@@ -116,6 +116,9 @@ class AuditAction:
     STUDY_REACTIVATED = "study_reactivated"
     EXPORT_CREATED = "export_created"
     EXPORT_DOWNLOADED = "export_downloaded"
+    # Written by the migration from the old rights (its revision keeps its own copy).
+    MIGRATED = "migrated"
+    MIGRATION_DROPPED = "migration_dropped"
 
 
 class AccessAuditEvent(MedLogBaseModel, BaseTable, table=True):

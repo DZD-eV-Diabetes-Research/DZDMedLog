@@ -29,6 +29,9 @@ class Tasks(Enum):
     EXPORT_SCHEMA_BUILD = (
         "medlogserver.worker.tasks.export_schema_build.TaskBuildExportSchemas"
     )
+    REMOVE_EXPIRED_GRANTS = (
+        "medlogserver.worker.tasks.grant_expiry.TaskRemoveExpiredGrants"
+    )
 
 
 def import_task_class(class_path: str) -> Type["TaskBase"]:

@@ -18,6 +18,8 @@ from medlogserver.access.capabilities import CAPABILITIES, Capability, Capabilit
 from medlogserver.access.guards import (
     AccessRule,
     AccessRuleKind,
+    RequireGlobal,
+    check_every_capability_has_a_route,
     collect_route_rules,
     handler_calls_in_handler_check,
     unused_capabilities,
@@ -173,6 +175,24 @@ def test_every_capability_has_a_route(app_routes, targets):
     if all(target.state == SWITCHED for target in targets.values()):
         rules = [rule for route in app_routes.values() for rule in route.rules]
         assert unused_capabilities(rules) == frozenset()
+
+
+def test_startup_refuses_routes_that_leave_a_capability_unused():
+    from fastapi import FastAPI, Security
+
+    from medlogserver.app import fast_api_app_container
+
+    app = FastAPI()
+
+    @app.get("/api/only-one-rule")
+    def only_one_rule(context=Security(RequireGlobal(Capability.SYSTEM_MANAGE))):
+        return None
+
+    with pytest.raises(RuntimeError) as refusal:
+        check_every_capability_has_a_route(app)
+    unused = ", ".join(sorted(set(CAPABILITIES) - {Capability.SYSTEM_MANAGE}))
+    assert str(refusal.value) == f"No route requires the capabilities {unused}"
+    check_every_capability_has_a_route(fast_api_app_container.app)
 
 
 def test_in_handler_routes_call_their_checker(app_routes):

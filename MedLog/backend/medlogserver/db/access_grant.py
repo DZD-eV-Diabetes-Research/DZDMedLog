@@ -8,7 +8,8 @@ import uuid
 from sqlmodel import func, or_, select
 
 from medlogserver.db._base_crud import DatabaseInteractionBase
-from medlogserver.model.access_grant import AccessAuditEvent, AccessGrant
+from medlogserver.model.access_grant import AccessAuditEvent, AccessGrant, AuditAction
+from medlogserver.model.study import Study
 from medlogserver.model.user import User
 
 SCOPE_INSTANCE = "instance"
@@ -161,6 +162,55 @@ class AccessGrantCRUD(DatabaseInteractionBase):
         self.session.add(event)
         await self.session.commit()
 
+    async def list_of_user_with_studies(
+        self, user_id: uuid.UUID
+    ) -> List[Tuple[AccessGrant, Optional[Study]]]:
+        """Every stored grant of the user with its study (None for grants without one)."""
+        query = (
+            select(AccessGrant, Study)
+            .outerjoin(Study, Study.id == AccessGrant.study_id)
+            .where(AccessGrant.user_id == user_id)
+            .order_by(AccessGrant.scope, AccessGrant.role, AccessGrant.granted_at)
+        )
+        return list((await self.session.exec(query)).all())
+
+    async def list_study_grants_with_holders(
+        self, study_ids: Set[uuid.UUID], source: str
+    ) -> List[Tuple[AccessGrant, User, Study]]:
+        """Grants of `source` on single studies out of `study_ids`, expired ones included."""
+        if not study_ids:
+            return []
+        query = (
+            select(AccessGrant, User, Study)
+            .join(User, User.id == AccessGrant.user_id)
+            .join(Study, Study.id == AccessGrant.study_id)
+            .where(AccessGrant.source == source, AccessGrant.study_id.in_(study_ids))
+            .order_by(Study.key, User.user_name, AccessGrant.role)
+        )
+        return list((await self.session.exec(query)).all())
+
+    async def list_expired_with_holders(
+        self, now: datetime.datetime
+    ) -> List[Tuple[AccessGrant, User, Optional[Study]]]:
+        """Grants whose end has come (`expires_at <= now`, as in the resolver), with their
+        holder and, for study grants, the study."""
+        query = (
+            select(AccessGrant, User, Study)
+            .join(User, User.id == AccessGrant.user_id)
+            .outerjoin(Study, Study.id == AccessGrant.study_id)
+            .where(AccessGrant.expires_at.is_not(None), AccessGrant.expires_at <= now)
+        )
+        return list((await self.session.exec(query)).all())
+
+    async def delete_all_with_audit_events(
+        self, grants_and_events: List[Tuple[AccessGrant, AccessAuditEvent]]
+    ) -> None:
+        """Delete the grants and store one audit event each, all in one transaction."""
+        for grant, event in grants_and_events:
+            await self.session.delete(grant)
+            self.session.add(event)
+        await self.session.commit()
+
 
 @dataclass(frozen=True)
 class AuditEventFilter:
@@ -198,6 +248,16 @@ class AccessAuditEventCRUD(DatabaseInteractionBase):
         if limit is not None:
             query = query.limit(limit)
         return list((await self.session.exec(query)).all())
+
+    async def list_grant_origins_of_migration(
+        self,
+    ) -> Set[Tuple[uuid.UUID, Optional[uuid.UUID], str]]:
+        """(user id, study id, role) of every grant the migration from the old rights
+        created, read from its `migrated` events."""
+        query = select(
+            AccessAuditEvent.target_user_id, AccessAuditEvent.study_id, AccessAuditEvent.role
+        ).where(AccessAuditEvent.action == AuditAction.MIGRATED)
+        return {tuple(row) for row in (await self.session.exec(query)).all()}
 
     async def count_filtered(self, event_filter: AuditEventFilter) -> int:
         query = event_filter.apply_to(select(func.count()).select_from(AccessAuditEvent))

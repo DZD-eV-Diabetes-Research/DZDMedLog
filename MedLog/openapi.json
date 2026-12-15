@@ -12094,7 +12094,8 @@
           "medlogserver.worker.tasks.drug_data_update_download.TaskDrugDataUpdateDownload",
           "medlogserver.worker.tasks.drug_data_remove_obsolete_drug_entries.TaskRemoveOnbsoleteDrugDataEntries",
           "medlogserver.worker.tasks.drug_data_auto_updater.TaskDrugDataAutoUpdater",
-          "medlogserver.worker.tasks.export_schema_build.TaskBuildExportSchemas"
+          "medlogserver.worker.tasks.export_schema_build.TaskBuildExportSchemas",
+          "medlogserver.worker.tasks.grant_expiry.TaskRemoveExpiredGrants"
         ],
         "title": "Tasks"
       },

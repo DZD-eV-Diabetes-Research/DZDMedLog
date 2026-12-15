@@ -15,26 +15,32 @@ import multiprocessing
 # Main can be started with arguments. Lets parse these first.
 
 
-arg_parser = argparse.ArgumentParser("DZDMedLog")
-arg_parser.add_argument(
-    "--set_version_file",
-    help="Set this flag to just write the __version__.py file based on the git version. Only needed for CI/CD pipeline.",
-    action="store_true",
-)
-arg_parser.add_argument(
-    "--app_version",
-    help="Overwrite the automatic version extraction based on the git metadata. Only usable in combination with --set_version_file",
-)
-arg_parser.add_argument(
-    "--run_worker_only",
-    help="Set this flag to just run the background worker without the unvicorn webserver.",
-    action="store_true",
-)
-arg_parser.add_argument(
-    "--setup_database_only",
-    help="Set this flag to just run the seeding or migration on the database.",
-    action="store_true",
-)
+def build_arg_parser() -> argparse.ArgumentParser:
+    arg_parser = argparse.ArgumentParser("DZDMedLog")
+    arg_parser.add_argument(
+        "--set_version_file",
+        help="Set this flag to just write the __version__.py file based on the git version. Only needed for CI/CD pipeline.",
+        action="store_true",
+    )
+    arg_parser.add_argument(
+        "--app_version",
+        help="Overwrite the automatic version extraction based on the git metadata. Only usable in combination with --set_version_file",
+    )
+    arg_parser.add_argument(
+        "--run_worker_only",
+        help="Set this flag to just run the background worker without the unvicorn webserver.",
+        action="store_true",
+    )
+    arg_parser.add_argument(
+        "--setup_database_only",
+        help="Set this flag to just run the seeding or migration on the database.",
+        action="store_true",
+    )
+    from medlogserver.access.cli import add_access_commands
+
+    # Optional, so that starting without arguments still runs the server.
+    add_access_commands(arg_parser.add_subparsers(dest="command"))
+    return arg_parser
 
 
 # Add MedLogServer to global Python modules.
@@ -183,30 +189,39 @@ def stop_background_worker(
         background_worker.join()
 
 
-if __name__ == "__main__":
-    args = arg_parser.parse_args()
+def main(argv: Optional[List[str]] = None):
+    """Entry point of `python ./main.py` and of the `medlogserver` console script."""
+    arguments = build_arg_parser().parse_args(argv)
 
-    if args.set_version_file:
+    if arguments.command == "access":
+        from medlogserver.access.cli import run_access_command
+
+        sys.exit(run_access_command(arguments))
+    if arguments.set_version_file:
         print("Write `__version__.py` file...")
         from medlogserver.utils import write_version_file
 
         app_version_overwrite = None
-        if args.app_version:
-            app_version_overwrite = args.app_version
+        if arguments.app_version:
+            app_version_overwrite = arguments.app_version
         version_file = write_version_file(version=app_version_overwrite)
         version = version_file.read_text()
         print(f"Wrote '{version}' into '{version_file.absolute()}'")
         exit()
-    if args.setup_database_only:
+    if arguments.setup_database_only:
         print("Intitialise or migrate database only...")
         from medlogserver.run_db_migrations import run_db_migrations
 
         run_db_migrations()
         exit()
-    if args.run_worker_only:
+    if arguments.run_worker_only:
         print("Run only background server.")
         from medlogserver.worker.worker import run_background_worker
 
         run_background_worker(run_in_extra_process=False)
     else:
         start()
+
+
+if __name__ == "__main__":
+    main()

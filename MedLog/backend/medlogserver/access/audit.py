@@ -11,7 +11,7 @@ from typing import Any, Dict, Optional
 from medlogserver.access.capabilities import Capability
 from medlogserver.access.context import AccessContext
 from medlogserver.access.guards import InHandlerCheck
-from medlogserver.model.access_grant import AccessAuditEvent, AuditActorKind
+from medlogserver.model.access_grant import AccessAuditEvent, AccessGrant, AuditActorKind
 from medlogserver.model.user import User
 
 
@@ -27,6 +27,38 @@ def audit_event_by_user(
         details=details,
         **fields,
     )
+
+
+def audit_event_without_user(
+    actor_kind: str, action: str, details: Optional[Dict[str, Any]] = None, **fields
+) -> AccessAuditEvent:
+    """An audit event of an action no logged in user did: a worker job or the command line."""
+    return AccessAuditEvent(actor_kind=actor_kind, action=action, details=details, **fields)
+
+
+def grant_audit_fields(
+    grant: AccessGrant,
+    user_name: str,
+    study_key: Optional[str],
+    extra_details: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """The columns and details every audit event about one grant carries. Names are copied
+    into `details`, so the event stays readable after the user or study is deleted."""
+    details = {
+        "grant_id": str(grant.id),
+        "user_name": user_name,
+        "expires_at": grant.expires_at.isoformat() if grant.expires_at else None,
+    }
+    if grant.study_id is not None:
+        details["study_key"] = study_key
+    return {
+        "details": {**details, **(extra_details or {})},
+        "target_user_id": grant.user_id,
+        "study_id": grant.study_id,
+        "role": grant.role,
+        "scope": grant.scope,
+        "source": grant.source,
+    }
 
 
 def account_audit_event(

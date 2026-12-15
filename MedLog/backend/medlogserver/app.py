@@ -12,6 +12,7 @@ from medlogserver.api.proxy_headers import ExternalUrlMiddleware
 from medlogserver.api.routers_map import mount_fast_api_routers
 from medlogserver.access.errors import AccessDenied, access_denied_handler
 from medlogserver.access.roles import check_role_registry
+from medlogserver.access.guards import check_every_capability_has_a_route
 from pathlib import Path
 
 from fastapi.openapi.utils import get_openapi
@@ -50,6 +51,7 @@ class FastApiAppContainer:
         check_role_registry()
         self.app.add_exception_handler(AccessDenied, access_denied_handler)
         self._mount_routers()
+        check_every_capability_has_a_route(self.app)
         self._apply_api_middleware()
 
     def add_startup_callback(self, func: Callable, params: Dict | None = None):

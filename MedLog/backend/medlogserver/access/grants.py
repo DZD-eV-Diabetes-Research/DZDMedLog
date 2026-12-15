@@ -33,7 +33,7 @@ from medlogserver.config import Config
 from medlogserver.db.access_grant import AccessGrantCRUD, GrantVisibility
 from medlogserver.db.study import StudyCRUD
 from medlogserver.db.user import UserCRUD
-from medlogserver.access.audit import audit_event_by_user
+from medlogserver.access.audit import audit_event_by_user, grant_audit_fields
 from medlogserver.model.access_grant import AccessAuditEvent, AccessGrant, AuditAction
 from medlogserver.model.api_only.access import AccessGrantCreate
 from medlogserver.model.user import User
@@ -226,11 +226,11 @@ def _last_admin_refusal(detail: str) -> errors.AccessDenied:
 # ── audit ─────────────────────────────────────────────────────────────────────
 
 
-async def _study_details(study_crud: StudyCRUD, study_id) -> Dict[str, Any]:
+async def _study_key(study_crud: StudyCRUD, study_id) -> Optional[str]:
     if study_id is None:
-        return {}
+        return None
     study = await study_crud.get(study_id, show_deactivated=True)
-    return {"study_key": study.key if study is not None else None}
+    return study.key if study is not None else None
 
 
 async def _grant_audit_event(
@@ -242,23 +242,16 @@ async def _grant_audit_event(
     reason: Optional[str],
     extra_details: Optional[Dict[str, Any]] = None,
 ) -> AccessAuditEvent:
-    details = {
-        "grant_id": str(grant.id),
-        "user_name": target.user_name,
-        "expires_at": grant.expires_at.isoformat() if grant.expires_at else None,
-        **await _study_details(study_crud, grant.study_id),
-        **(extra_details or {}),
-    }
     return audit_event_by_user(
         context,
         action,
-        details=details,
-        target_user_id=grant.user_id,
-        study_id=grant.study_id,
-        role=grant.role,
-        scope=grant.scope,
-        source=grant.source,
         reason=reason,
+        **grant_audit_fields(
+            grant,
+            target.user_name,
+            await _study_key(study_crud, grant.study_id),
+            extra_details,
+        ),
     )
 
 
