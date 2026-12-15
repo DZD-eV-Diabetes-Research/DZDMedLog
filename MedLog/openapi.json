@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MedLog REST API",
-    "version": "1.0.13b2.post1.dev3+g9692768f9.d20261214"
+    "version": "1.0.13b2.post1.dev8+g406df884d.d20261215"
   },
   "paths": {
     "/api/health": {
@@ -1284,6 +1284,109 @@
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/access/catalog": {
+      "get": {
+        "tags": [
+          "Access"
+        ],
+        "summary": "Get Access Catalog",
+        "description": "Every capability and every role, with German labels, and which roles the caller may grant in which scope.",
+        "operationId": "get_access_catalog_api_access_catalog_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessCatalogRead"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/user/me/access": {
+      "get": {
+        "tags": [
+          "Access"
+        ],
+        "summary": "Get My Access",
+        "description": "The effective rights of the caller: roles with their source and expiry, and the resulting capabilities, globally and per visible study. Computed by the same rules the server enforces.",
+        "operationId": "get_my_access_api_user_me_access_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyAccessRead"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/study/{study_id}/access/me": {
+      "get": {
+        "tags": [
+          "Access"
+        ],
+        "summary": "Get My Study Access",
+        "description": "The effective rights of the caller on one study. Needs `study.view`.",
+        "operationId": "get_my_study_access_api_study__study_id__access_me_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "study_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Study Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyAccessRead"
+                }
+              }
+            }
           },
           "422": {
             "description": "Validation Error",
@@ -5776,6 +5879,30 @@
         ],
         "title": "APIToken"
       },
+      "AccessCatalogRead": {
+        "properties": {
+          "capabilities": {
+            "items": {
+              "$ref": "#/components/schemas/CapabilityRead"
+            },
+            "type": "array",
+            "title": "Capabilities"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/RoleRead"
+            },
+            "type": "array",
+            "title": "Roles"
+          }
+        },
+        "type": "object",
+        "required": [
+          "capabilities",
+          "roles"
+        ],
+        "title": "AccessCatalogRead"
+      },
       "AdministeredByDoctorAnswers": {
         "type": "string",
         "enum": [
@@ -6317,6 +6444,61 @@
         },
         "type": "object",
         "title": "BrandingData"
+      },
+      "CapabilityRead": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "examples": [
+              "export.run"
+            ]
+          },
+          "scope": {
+            "type": "string",
+            "title": "Scope",
+            "description": "`study` or `instance`.",
+            "examples": [
+              "study"
+            ]
+          },
+          "blocked_when_study_deactivated": {
+            "type": "boolean",
+            "title": "Blocked When Study Deactivated",
+            "description": "Granted, but not effective while the study is deactivated."
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "German, user facing.",
+            "examples": [
+              "Daten exportieren"
+            ]
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "description": "German, user facing."
+          },
+          "roles_providing_it": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Roles Providing It",
+            "description": "German labels of the roles that provide this capability."
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "scope",
+          "blocked_when_study_deactivated",
+          "label",
+          "description",
+          "roles_providing_it"
+        ],
+        "title": "CapabilityRead"
       },
       "ConsumedMedsTodayAnswers": {
         "type": "string",
@@ -7933,6 +8115,30 @@
         "title": "ExportSchemaFormat",
         "description": "Which export file a schema describes."
       },
+      "GlobalAccessRead": {
+        "properties": {
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/RoleAssignmentRead"
+            },
+            "type": "array",
+            "title": "Roles"
+          },
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Capabilities"
+          }
+        },
+        "type": "object",
+        "required": [
+          "roles",
+          "capabilities"
+        ],
+        "title": "GlobalAccessRead"
+      },
       "HTTPErrorResponeRepresentation": {
         "properties": {
           "detail": {
@@ -9154,6 +9360,55 @@
         "type": "object",
         "title": "MultiAttrRefs"
       },
+      "MyAccessRead": {
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "User Id"
+          },
+          "mode": {
+            "type": "string",
+            "title": "Mode",
+            "description": "How rights are managed: `ui` (in MedLog), `mixed` (identity provider and MedLog) or `idp` (identity provider; manual grants only as emergency grants by an administrator).",
+            "examples": [
+              "ui"
+            ]
+          },
+          "instance": {
+            "$ref": "#/components/schemas/GlobalAccessRead"
+          },
+          "all_studies": {
+            "$ref": "#/components/schemas/GlobalAccessRead",
+            "description": "Study capabilities that apply to every study, including later ones."
+          },
+          "studies": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/StudyAccessRead"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "type": "object",
+            "title": "Studies",
+            "description": "Every study the caller can see (`study.view`)."
+          },
+          "can_use_user_directory": {
+            "type": "boolean",
+            "title": "Can Use User Directory"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "mode",
+          "instance",
+          "all_studies",
+          "studies",
+          "can_use_user_directory"
+        ],
+        "title": "MyAccessRead"
+      },
       "PaginatedResponse_DrugAttrFieldLovItemAPIRead_": {
         "properties": {
           "total_count": {
@@ -9856,6 +10111,145 @@
         "title": "ProbandIdValidationResult",
         "description": "Response model of the saved-study ``/validate`` endpoint.\n\n``normalized_proband_external_id`` is always the value the backend actually tried\n(e.g. it uppercased ``aaa1111`` to ``AAA1111``) so a rejecting frontend can show the\nuser exactly what was checked. ``proband_external_id_example`` mirrors the study's\noptional positive example for convenient display."
       },
+      "RoleAssignmentRead": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "title": "Role",
+            "examples": [
+              "interviewer"
+            ]
+          },
+          "scope": {
+            "type": "string",
+            "title": "Scope",
+            "examples": [
+              "study"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "`manual`, `oidc:<provider>`, `config`, `provisioning`, `legacy` or `open_access` (every logged in user on an open study, never stored).",
+            "examples": [
+              "manual"
+            ]
+          },
+          "grant_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grant Id",
+            "description": "`null` for rights that are not stored as a grant."
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "study_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Study Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "role",
+          "scope",
+          "source"
+        ],
+        "title": "RoleAssignmentRead"
+      },
+      "RoleRead": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "examples": [
+              "exporter"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "German, user facing.",
+            "examples": [
+              "Datenexport"
+            ]
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "description": "German, user facing."
+          },
+          "allowed_scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Allowed Scopes",
+            "examples": [
+              [
+                "study",
+                "all_studies"
+              ]
+            ]
+          },
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Capabilities",
+            "description": "Every capability of the role. Study capabilities of an instance role apply to every study."
+          },
+          "grantable_by_me": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "type": "object",
+            "title": "Grantable By Me",
+            "description": "Per allowed scope: whether the caller may grant this role in that scope (for scope `study`: on at least one study).",
+            "examples": [
+              {
+                "all_studies": false,
+                "study": true
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "description",
+          "allowed_scopes",
+          "capabilities",
+          "grantable_by_me"
+        ],
+        "title": "RoleRead"
+      },
       "SourceOfDrugInformationAnwers": {
         "type": "string",
         "enum": [
@@ -9978,6 +10372,57 @@
         },
         "type": "object",
         "title": "Study"
+      },
+      "StudyAccessRead": {
+        "properties": {
+          "study_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Study Id"
+          },
+          "deactivated": {
+            "type": "boolean",
+            "title": "Deactivated"
+          },
+          "no_permissions": {
+            "type": "boolean",
+            "title": "No Permissions",
+            "description": "The study is open to every logged in user."
+          },
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Capabilities"
+          },
+          "suppressed_by_deactivation": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Suppressed By Deactivation",
+            "description": "Granted, but not effective because the study is deactivated."
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/RoleAssignmentRead"
+            },
+            "type": "array",
+            "title": "Roles",
+            "description": "Every role that gives access to this study: study, all studies, instance and open access."
+          }
+        },
+        "type": "object",
+        "required": [
+          "study_id",
+          "deactivated",
+          "no_permissions",
+          "capabilities",
+          "suppressed_by_deactivation",
+          "roles"
+        ],
+        "title": "StudyAccessRead"
       },
       "StudyApiRead": {
         "properties": {

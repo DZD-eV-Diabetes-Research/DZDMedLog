@@ -44,6 +44,13 @@ def mount_fast_api_routers(fastapi_app: FastAPI):
         prefix=API_ENDPOINTS_PREFIX,
     )
 
+    ### Access: roles, grants, effective rights
+    from medlogserver.api.routes.routes_access import fast_api_access_router
+
+    fastapi_app.include_router(
+        fast_api_access_router, tags=["Access"], prefix=API_ENDPOINTS_PREFIX
+    )
+
     ### APP - Business logic
     from medlogserver.api.routes.routes_study import fast_api_study_router
 

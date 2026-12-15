@@ -102,11 +102,13 @@ GET /api/study/{study_id}/export/{export_job_id}/download                       
 GET /api/export/schema/{export_format}                                          -> login_only
 GET /api/debug/worker/job                                                       -> RequireGlobal system.manage
 
+# Access API
+GET /api/access/catalog                                                                 -> login_only
+GET /api/user/me/access                                                                 -> login_only
+GET /api/study/{study_id}/access/me                                                     -> RequireStudy study.view
+
 # Routes of the access API that do not exist yet. They are listed so that every
 # capability has a planned use.
-planned GET /api/access/catalog                                                         -> login_only
-planned GET /api/user/me/access                                                         -> login_only
-planned GET /api/study/{study_id}/access/me                                             -> RequireStudy study.view
 planned GET /api/study/{study_id}/access                                                -> RequireStudy access.manage
 planned GET /api/access/grants                                                          -> in_handler user.read,access.manage
 planned POST /api/access/grants                                                         -> in_handler access.manage,access.grant_global
