@@ -103,6 +103,24 @@ def test_conflicting_old_and_new_claim_settings_stop_the_start():
     assert "USER_GROUPS_ATTRIBUTE" in message and "USER_GROUPS_CLAIM" in message
 
 
+def test_old_claim_setting_names_work_in_any_case_like_every_provider_setting():
+    configuration = config([provider(user_name_attribute="login")])
+    assert configuration.AUTH_OIDC_PROVIDERS[0].USER_NAME_CLAIM == "login"
+    [warning] = [
+        warning
+        for warning in configuration.get_config_deprecation_warnings()
+        if "user_name_attribute" in warning
+    ]
+    assert "Claim IdP" in warning and "USER_NAME_CLAIM" in warning
+
+    same = config([provider(User_Groups_Attribute="roles", user_groups_claim="roles")])
+    assert same.AUTH_OIDC_PROVIDERS[0].USER_GROUPS_CLAIM == "roles"
+    with pytest.raises(ValidationError) as error:
+        config([provider(user_groups_attribute="roles", user_groups_claim="groups")])
+    message = str(error.value)
+    assert "user_groups_attribute" in message and "user_groups_claim" in message
+
+
 @pytest.mark.parametrize(
     "file_name, is_warned",
     [

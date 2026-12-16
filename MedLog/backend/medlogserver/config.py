@@ -71,6 +71,13 @@ OLD_OIDC_CLAIM_SETTING_NAMES = {
 }
 
 
+def keys_naming_setting(data: dict, setting_name: str) -> List[str]:
+    """The keys of `data` that name `setting_name` in any case. Provider setting names are
+    case-insensitive, so `user_name_attribute` is the old name of USER_NAME_CLAIM too and has
+    to be translated, not refused as an unknown setting."""
+    return [key for key in data if isinstance(key, str) and key.upper() == setting_name]
+
+
 class Config(BaseSettings):
     APP_NAME: str = Field(
         default="DZDMedLog",
@@ -797,23 +804,27 @@ class Config(BaseSettings):
             warnings = []
             if isinstance(data, dict):
                 data = dict(data)
-                provider_name = data.get("PROVIDER_DISPLAY_NAME", "?")
+                provider_name = next(
+                    (data[key] for key in keys_naming_setting(data, "PROVIDER_DISPLAY_NAME")), "?"
+                )
                 for old_name, new_name in OLD_OIDC_CLAIM_SETTING_NAMES.items():
-                    if old_name not in data:
-                        continue
-                    old_value = data.pop(old_name)
-                    if new_name in data and data[new_name] != old_value:
-                        raise ValueError(
-                            f"AUTH_OIDC_PROVIDERS: provider '{provider_name}' sets both "
-                            f"{old_name} ('{old_value}') and {new_name} ('{data[new_name]}'). "
-                            f"{old_name} is the deprecated name of {new_name}: keep only "
-                            f"{new_name}."
+                    for old_key in keys_naming_setting(data, old_name):
+                        old_value = data.pop(old_key)
+                        new_keys = keys_naming_setting(data, new_name)
+                        for new_key in new_keys:
+                            if data[new_key] != old_value:
+                                raise ValueError(
+                                    f"AUTH_OIDC_PROVIDERS: provider '{provider_name}' sets "
+                                    f"both {old_key} ('{old_value}') and {new_key} "
+                                    f"('{data[new_key]}'). {old_key} is the deprecated name "
+                                    f"of {new_name}: keep only {new_name}."
+                                )
+                        if not new_keys:
+                            data[new_name] = old_value
+                        warnings.append(
+                            f"AUTH_OIDC_PROVIDERS: provider '{provider_name}': {old_key} is "
+                            f"deprecated, rename it to {new_name}."
                         )
-                    data[new_name] = old_value
-                    warnings.append(
-                        f"AUTH_OIDC_PROVIDERS: provider '{provider_name}': {old_name} is "
-                        f"deprecated, rename it to {new_name}."
-                    )
             provider = handler(data)
             provider._deprecation_warnings = warnings
             return provider
