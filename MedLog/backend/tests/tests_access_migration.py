@@ -88,8 +88,8 @@ def migration_db(request, tmp_path, monkeypatch):
         session_url = os.environ["SQL_DATABASE_URL"]
         maintenance = _pg_maintenance_engine(session_url)
         name = f"medlog_iso_migration_{uuid.uuid4().hex[:8]}"
-        with maintenance.connect() as conn:
-            conn.execute(sa.text(f'CREATE DATABASE "{name}"'))
+        with maintenance.connect() as connection:
+            connection.execute(sa.text(f'CREATE DATABASE "{name}"'))
         url = make_url(session_url).set(database=name)
         async_url = url.render_as_string(hide_password=False)
         engine = sa.create_engine(url, poolclass=NullPool)
@@ -142,7 +142,8 @@ def _tables(engine):
     return tables
 
 
-T0 = datetime.datetime(2026, 1, 1, 12, 0, 0)
+# creation time of the seeded rows; studies follow one minute apart, in creation order
+SEEDED_AT = datetime.datetime(2026, 1, 1, 12, 0, 0)
 
 # (user_name, roles, last_oidc_login_at set, login records in user_auth)
 USERS = [
@@ -243,45 +244,45 @@ def _seed(engine) -> dict:
     tables = _tables(engine)
     user_ids = {}
     study_ids = {}
-    with engine.begin() as conn:
+    with engine.begin() as connection:
         all_users = USERS + [(permission[0], None, False, ["basic"]) for permission in PERMISSIONS]
         for number, (user_name, roles, oidc, logins) in enumerate(all_users):
             user_ids[user_name] = uuid.uuid4()
-            conn.execute(
+            connection.execute(
                 sa.insert(tables["user"]).values(
                     id=user_ids[user_name],
                     user_name=user_name,
                     roles=roles,
-                    created_at=T0,
+                    created_at=SEEDED_AT,
                     deactivated=False,
                     is_email_verified=False,
-                    last_oidc_login_at=T0 if oidc else None,
+                    last_oidc_login_at=SEEDED_AT if oidc else None,
                 )
             )
             for login in logins:
-                conn.execute(
+                connection.execute(
                     sa.insert(tables["user_auth"]).values(
                         id=uuid.uuid4(),
                         user_id=user_ids[user_name],
-                        created_at=T0,
+                        created_at=SEEDED_AT,
                         auth_source_type=login,
                         salt=b"salt",
                     )
                 )
         for number, (name, no_permissions, deactivated) in enumerate(STUDIES):
             study_ids[name] = uuid.uuid4()
-            conn.execute(
+            connection.execute(
                 sa.insert(tables["study"]).values(
                     id=study_ids[name],
                     display_name=name,
                     no_permissions=no_permissions,
                     deactivated=deactivated,
-                    created_at=T0 + datetime.timedelta(minutes=number),
+                    created_at=SEEDED_AT + datetime.timedelta(minutes=number),
                     proband_external_id_normalization="NONE",
                 )
             )
         for user_name, study_name, flags, owned, _ in PERMISSIONS:
-            conn.execute(
+            connection.execute(
                 sa.insert(tables["study_permission"]).values(
                     id=uuid.uuid4(),
                     user_id=user_ids[user_name],
@@ -313,10 +314,10 @@ def _expected_grants(with_providers=True):
 
 def _grants(engine) -> dict:
     tables = _tables(engine)
-    with engine.connect() as conn:
-        users = {row.id: row.user_name for row in conn.execute(sa.select(tables["user"]))}
-        keys = {row.id: row.key for row in conn.execute(sa.select(tables["study"]))}
-        rows = conn.execute(sa.select(tables["access_grant"])).all()
+    with engine.connect() as connection:
+        users = {row.id: row.user_name for row in connection.execute(sa.select(tables["user"]))}
+        keys = {row.id: row.key for row in connection.execute(sa.select(tables["study"]))}
+        rows = connection.execute(sa.select(tables["access_grant"])).all()
     return {
         (
             users[row.user_id],
@@ -331,16 +332,18 @@ def _grants(engine) -> dict:
 
 def _audit_events(engine) -> list:
     tables = _tables(engine)
-    with engine.connect() as conn:
-        return conn.execute(sa.select(tables["access_audit_event"])).all()
+    with engine.connect() as connection:
+        return connection.execute(sa.select(tables["access_audit_event"])).all()
 
 
 def _legacy_snapshot(engine) -> dict:
     tables = _tables(engine)
-    with engine.connect() as conn:
+    with engine.connect() as connection:
         roles = {
             row.user_name: row.roles
-            for row in conn.execute(sa.select(tables["user"].c.user_name, tables["user"].c.roles))
+            for row in connection.execute(
+                sa.select(tables["user"].c.user_name, tables["user"].c.roles)
+            )
         }
         permissions = sorted(
             (
@@ -351,7 +354,7 @@ def _legacy_snapshot(engine) -> dict:
                 row.is_study_admin,
                 tuple(row.oidc_managed_permissions or []),
             )
-            for row in conn.execute(sa.select(tables["study_permission"]))
+            for row in connection.execute(sa.select(tables["study_permission"]))
         )
     return {"roles": roles, "permissions": permissions}
 
@@ -383,10 +386,10 @@ def test_migration_copies_roles_and_study_permissions_into_grants(migration_db):
     assert _legacy_snapshot(engine) == before
 
     # study keys: slug, umlauts transliterated, duplicates get a suffix
-    with engine.connect() as conn:
+    with engine.connect() as connection:
         keys = {
             row.display_name: row.key
-            for row in conn.execute(sa.text("SELECT display_name, key FROM study"))
+            for row in connection.execute(sa.text("SELECT display_name, key FROM study"))
         }
     assert keys == EXPECTED_KEYS
     assert _columns(engine, "study")["key"]["nullable"] is False
@@ -577,8 +580,8 @@ def test_migration_skips_study_permissions_of_missing_users_or_studies(
     _migrate("upgrade", REVISION_BEFORE)
     ids = _seed(engine)
     tables = _tables(engine)
-    with engine.begin() as conn:
-        conn.execute(
+    with engine.begin() as connection:
+        connection.execute(
             sa.insert(tables["study_permission"]).values(
                 id=uuid.uuid4(),
                 user_id=ids["users"]["p-v"],
@@ -690,11 +693,11 @@ def test_migrated_schema_enforces_grant_uniqueness_and_scope(migration_db):
             "scope": "study",
             "study_id": study,
             "source": "manual",
-            "granted_at": T0,
+            "granted_at": SEEDED_AT,
         }
         row.update(values)
-        with engine.begin() as conn:
-            conn.execute(sa.insert(tables["access_grant"]).values(**row))
+        with engine.begin() as connection:
+            connection.execute(sa.insert(tables["access_grant"]).values(**row))
 
     insert()
     insert(source="oidc:test-idp")  # same role from another source

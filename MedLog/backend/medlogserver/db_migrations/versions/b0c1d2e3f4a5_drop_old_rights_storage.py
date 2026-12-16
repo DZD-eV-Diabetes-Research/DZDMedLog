@@ -60,7 +60,7 @@ SOURCE_LEGACY = "legacy"
 SOURCE_OIDC_PREFIX = "oidc:"
 
 # Typed table constructs: SQLite stores sa.Uuid as 32 character hex.
-grant_t = sa.table(
+access_grant_table = sa.table(
     "access_grant",
     sa.column("user_id", sa.Uuid()),
     sa.column("role", sa.String()),
@@ -69,12 +69,12 @@ grant_t = sa.table(
     sa.column("source", sa.String()),
     sa.column("expires_at", sa.DateTime()),
 )
-user_t = sa.table(
+user_table = sa.table(
     "user",
     sa.column("id", sa.Uuid()),
     sa.column("roles", sa.JSON()),
 )
-permission_t = sa.table(
+study_permission_table = sa.table(
     "study_permission",
     sa.column("id", sa.Uuid()),
     sa.column("user_id", sa.Uuid()),
@@ -150,9 +150,7 @@ def _create_old_structures() -> None:
                 "study_id", "user_id", name="One permission entry per user/study only"
             ),
         )
-        op.create_index(
-            op.f("ix_study_permission_id"), "study_permission", ["id"], unique=True
-        )
+        op.create_index(op.f("ix_study_permission_id"), "study_permission", ["id"], unique=True)
 
 
 def _is_from_identity_provider(source: str) -> bool:
@@ -215,17 +213,19 @@ def _fill_old_structures_from_grants() -> None:
     bind = op.get_bind()
     now = _now()
     grants = bind.execute(
-        sa.select(grant_t).where(
-            sa.or_(grant_t.c.expires_at.is_(None), grant_t.c.expires_at > now)
+        sa.select(access_grant_table).where(
+            sa.or_(access_grant_table.c.expires_at.is_(None), access_grant_table.c.expires_at > now)
         )
     ).all()
     roles_by_user, rows, without_old_form = _rows_from_grants(grants, _load_role_names())
-    bind.execute(sa.update(user_t).values(roles=[]))
+    bind.execute(sa.update(user_table).values(roles=[]))
     for user_id, role_strings in roles_by_user.items():
-        bind.execute(sa.update(user_t).where(user_t.c.id == user_id).values(roles=role_strings))
+        bind.execute(
+            sa.update(user_table).where(user_table.c.id == user_id).values(roles=role_strings)
+        )
     if rows:
         bind.execute(
-            sa.insert(permission_t),
+            sa.insert(study_permission_table),
             [
                 {"id": uuid.uuid4(), "user_id": user_id, "study_id": study_id, **row.as_values()}
                 for (user_id, study_id), row in rows.items()

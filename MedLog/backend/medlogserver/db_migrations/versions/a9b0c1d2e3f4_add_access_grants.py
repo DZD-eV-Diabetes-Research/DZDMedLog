@@ -103,26 +103,26 @@ DROPPED_REASON = "Rollenname ohne Wirkung, nicht übernommen"
 
 # Typed table constructs: SQLite stores sa.Uuid as 32 character hex, so plain text SQL
 # would compare ids in the wrong format.
-user_auth_t = sa.table(
+user_auth_table = sa.table(
     "user_auth",
     sa.column("user_id", sa.Uuid()),
     sa.column("auth_source_type", sa.String()),
 )
-user_t = sa.table(
+user_table = sa.table(
     "user",
     sa.column("id", sa.Uuid()),
     sa.column("user_name", sa.String()),
     sa.column("roles", sa.JSON()),
     sa.column("last_oidc_login_at", sa.DateTime()),
 )
-study_t = sa.table(
+study_table = sa.table(
     "study",
     sa.column("id", sa.Uuid()),
     sa.column("display_name", sa.String()),
     sa.column("key", sa.String()),
     sa.column("created_at", sa.DateTime()),
 )
-permission_t = sa.table(
+study_permission_table = sa.table(
     "study_permission",
     sa.column("user_id", sa.Uuid()),
     sa.column("study_id", sa.Uuid()),
@@ -131,7 +131,7 @@ permission_t = sa.table(
     sa.column("is_study_admin", sa.Boolean()),
     sa.column("oidc_managed_permissions", sa.JSON()),
 )
-grant_t = sa.table(
+access_grant_table = sa.table(
     "access_grant",
     sa.column("id", sa.Uuid()),
     sa.column("user_id", sa.Uuid()),
@@ -144,7 +144,7 @@ grant_t = sa.table(
     sa.column("granted_at", sa.DateTime()),
     sa.column("reason", sa.String()),
 )
-audit_t = sa.table(
+access_audit_event_table = sa.table(
     "access_audit_event",
     sa.column("id", sa.Uuid()),
     sa.column("at", sa.DateTime()),
@@ -377,17 +377,19 @@ def _add_study_key() -> None:
         op.add_column("study", sa.Column("key", sa.String(length=64), nullable=True))
 
     taken = set(
-        bind.execute(sa.select(study_t.c.key).where(study_t.c.key.is_not(None))).scalars().all()
+        bind.execute(sa.select(study_table.c.key).where(study_table.c.key.is_not(None)))
+        .scalars()
+        .all()
     )
     missing = bind.execute(
-        sa.select(study_t.c.id, study_t.c.display_name)
-        .where(study_t.c.key.is_(None))
-        .order_by(study_t.c.created_at, study_t.c.id)
+        sa.select(study_table.c.id, study_table.c.display_name)
+        .where(study_table.c.key.is_(None))
+        .order_by(study_table.c.created_at, study_table.c.id)
     ).all()
     for study_id, display_name in missing:
         key = unique_study_key(study_key_base(display_name), taken)
         taken.add(key)
-        bind.execute(sa.update(study_t).where(study_t.c.id == study_id).values(key=key))
+        bind.execute(sa.update(study_table).where(study_table.c.id == study_id).values(key=key))
 
     nullable = {
         existing_column["name"]: existing_column["nullable"]
@@ -551,9 +553,9 @@ class _Backfill:
             for dropped in self.dropped
         ]
         if grant_rows:
-            bind.execute(sa.insert(grant_t), grant_rows)
+            bind.execute(sa.insert(access_grant_table), grant_rows)
         if audit_rows:
-            bind.execute(sa.insert(audit_t), audit_rows)
+            bind.execute(sa.insert(access_audit_event_table), audit_rows)
         log.info(
             f"Access migration: {len(grant_rows)} grant(s) created, "
             f"{len(self.dropped)} role string(s) without effect dropped"
@@ -569,15 +571,15 @@ class _Backfill:
 def _oidc_evidence(bind, users) -> Dict[uuid.UUID, str]:
     """Accounts that log in via OIDC, with the reason why we think so."""
     # the enum column is native on PostgreSQL: compare as text
-    source_type = sa.cast(user_auth_t.c.auth_source_type, sa.String())
+    source_type = sa.cast(user_auth_table.c.auth_source_type, sa.String())
     with_password = set(
         bind.execute(
-            sa.select(user_auth_t.c.user_id).where(source_type == "basic").distinct()
+            sa.select(user_auth_table.c.user_id).where(source_type == "basic").distinct()
         ).scalars()
     )
     with_oidc_login = set(
         bind.execute(
-            sa.select(user_auth_t.c.user_id).where(source_type == "oidc").distinct()
+            sa.select(user_auth_table.c.user_id).where(source_type == "oidc").distinct()
         ).scalars()
     )
     evidence = {}
@@ -593,7 +595,7 @@ def _oidc_evidence(bind, users) -> Dict[uuid.UUID, str]:
 
 def _backfill_grants() -> None:
     bind = op.get_bind()
-    if bind.execute(sa.select(sa.func.count()).select_from(grant_t)).scalar():
+    if bind.execute(sa.select(sa.func.count()).select_from(access_grant_table)).scalar():
         # already filled (re-run on a database that has grants)
         return
     has_roles = _has_column("user", "roles")
@@ -612,17 +614,17 @@ def _backfill_grants() -> None:
         row.id: row
         for row in bind.execute(
             sa.select(
-                user_t.c.id,
-                user_t.c.user_name,
-                user_t.c.last_oidc_login_at,
-                *([user_t.c.roles] if has_roles else []),
-            ).order_by(user_t.c.user_name)
+                user_table.c.id,
+                user_table.c.user_name,
+                user_table.c.last_oidc_login_at,
+                *([user_table.c.roles] if has_roles else []),
+            ).order_by(user_table.c.user_name)
         ).all()
     }
     studies = {
         row.id: row
         for row in bind.execute(
-            sa.select(study_t.c.id, study_t.c.display_name, study_t.c.key)
+            sa.select(study_table.c.id, study_table.c.display_name, study_table.c.key)
         ).all()
     }
     backfill = _Backfill(settings, _oidc_evidence(bind, users.values()))
@@ -630,7 +632,9 @@ def _backfill_grants() -> None:
         backfill.user_roles(users.values())
     if has_study_permissions:
         rows = bind.execute(
-            sa.select(permission_t).order_by(permission_t.c.user_id, permission_t.c.study_id)
+            sa.select(study_permission_table).order_by(
+                study_permission_table.c.user_id, study_permission_table.c.study_id
+            )
         ).all()
         backfill.study_permissions(rows, users, studies)
     backfill.write(bind)
