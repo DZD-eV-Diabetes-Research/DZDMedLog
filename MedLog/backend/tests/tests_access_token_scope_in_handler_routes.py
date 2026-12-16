@@ -94,12 +94,15 @@ class _FakeGrantCRUD:
     async def get(self, grant_id):
         return self.grants.get(grant_id)
 
-    async def list_with_users(self, now, visibility=None, **filters):
+    async def list_with_users(self, grant_filter, pagination):
         return [
             (grant, User(id=grant.user_id, user_name=f"user-{grant.user_id}"))
             for grant in self.grants.values()
-            if is_grant_visible(visibility, grant)
+            if is_grant_visible(grant_filter.visibility, grant)
         ]
+
+    async def count_with_users(self, grant_filter):
+        return len(await self.list_with_users(grant_filter, pagination=None))
 
     async def list_ids_of_active_users_holding(self, *arguments, **keyword_arguments):
         # other administrators exist: the last-admin rule never decides these tests
@@ -421,7 +424,7 @@ def _revocable_by_me(token_scope):
     assert response.status_code == 200, response.text
     return {
         uuid.UUID(row["id"]): (row["revocable_by_me"], row["not_revocable_reason"])
-        for row in response.json()
+        for row in response.json()["items"]
     }
 
 

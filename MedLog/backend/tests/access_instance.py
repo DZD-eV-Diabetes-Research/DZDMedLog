@@ -106,11 +106,11 @@ class Instance:
         self.users[name] = self._run(self._in_session(insert))
         return self.users[name]
 
-    def add_study(self, display_name: str = "Rules study"):
+    def add_study(self, display_name: str = "Rules study", no_permissions: bool = False):
         from medlogserver.model.study import Study
 
         async def insert(session):
-            study = Study(display_name=display_name)
+            study = Study(display_name=display_name, no_permissions=no_permissions)
             session.add(study)
             await session.commit()
             return study.id

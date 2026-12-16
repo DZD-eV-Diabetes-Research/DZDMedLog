@@ -110,7 +110,7 @@ def _grants_of(target: Actor, include_expired: bool = False) -> list:
     query = {"user_id": str(target.user_id)}
     if include_expired:
         query["include_expired"] = "true"
-    return req("api/access/grants", q=query)
+    return req("api/access/grants", q=query)["items"]
 
 
 def _sees_study(actor: Actor, study_id) -> bool:
@@ -423,8 +423,14 @@ def test_grants_of_deactivated_users_stay_listed_and_revocable(world):
     set_user_columns_directly(target, deactivated=True)
     study_admin = world.actors["study_admin"]
     rows = assert_status(
-        call(study_admin, "get", "api/access/grants", query={"study_id": str(world.study_a)}), 200
-    )
+        call(
+            study_admin,
+            "get",
+            "api/access/grants",
+            query={"study_id": str(world.study_a), "limit": 0},
+        ),
+        200,
+    )["items"]
     (row,) = [row for row in rows if row["id"] == str(grant_id)]
     assert row["user"]["deactivated"] is True
     assert row["revocable_by_me"] is True
@@ -461,12 +467,12 @@ def test_grant_list_shows_each_caller_the_grants_it_may_see(world):
                 query={"user_id": str(target.user_id)},
             ),
             200,
-        )
+        )["items"]
         assert {names_by_id[row["id"]] for row in rows} == visible, actor_label
     # The target is a coordinator itself, so without the filter it sees other grants too.
     own = assert_status(
         call(target, "get", "api/access/grants", query={"user_id": str(target.user_id)}), 200
-    )
+    )["items"]
     assert {row["id"] for row in own} == set(names_by_id)
 
 
@@ -482,7 +488,7 @@ def test_grant_list_filters_and_hides_expired_grants(world):
     )
 
     def listed(**filters) -> set:
-        rows = req("api/access/grants", q={"user_id": str(target.user_id), **filters})
+        rows = req("api/access/grants", q={"user_id": str(target.user_id), **filters})["items"]
         return {uuid.UUID(row["id"]) for row in rows}
 
     assert listed() == {active, all_studies, from_idp}
@@ -494,7 +500,7 @@ def test_grant_list_filters_and_hides_expired_grants(world):
         row
         for row in req(
             "api/access/grants", q={"user_id": str(target.user_id), "include_expired": "true"}
-        )
+        )["items"]
         if row["id"] == str(expired)
     ]
     assert expired_row["is_expired"] is True
@@ -586,7 +592,10 @@ def test_study_access_list_shows_everyone_with_access_and_what_the_caller_may_ch
     all_studies_grant = grant_role_directly(all_studies, "exporter", scope="all_studies")
 
     def rows_as(actor: Actor) -> dict:
-        rows = assert_status(call(actor, "get", f"api/study/{study_id}/access"), 200)
+        # limit 0: every row, however many instance roles the shared test database holds
+        rows = assert_status(
+            call(actor, "get", f"api/study/{study_id}/access", query={"limit": 0}), 200
+        )["items"]
         for row in rows:
             assert row["user"] is None or "email" not in row["user"]
         return {row["grant_id"]: row for row in rows}
@@ -616,7 +625,10 @@ def test_study_access_list_of_an_open_study_has_a_row_for_every_logged_in_user(
     study_id = create_test_study(study_name=unique_name("Open access list")).study.id
     req(f"api/study/{study_id}", method="patch", b={"no_permissions": True})
     close_opened_studies_afterwards.append(study_id)
-    rows = assert_status(call(world.actors["admin"], "get", f"api/study/{study_id}/access"), 200)
+    rows = assert_status(
+        call(world.actors["admin"], "get", f"api/study/{study_id}/access", query={"limit": 0}),
+        200,
+    )["items"]
     open_rows = [row for row in rows if row["source"] == "open_access"]
     assert sorted(row["role"] for row in open_rows) == ["exporter", "interviewer"]
     for row in open_rows:

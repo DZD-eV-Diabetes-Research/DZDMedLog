@@ -512,7 +512,7 @@ def test_study_access_list_says_rows_of_an_open_study_are_taken_back_by_closing_
     client = _client(routes_access.fast_api_access_router, context, overrides)
     response = client.get(f"/api/study/{OPEN_STUDY}/access")
     assert response.status_code == 200, response.text
-    open_rows = [row for row in response.json() if row["source"] == "open_access"]
+    open_rows = [row for row in response.json()["items"] if row["source"] == "open_access"]
     assert sorted(row["role"] for row in open_rows) == ["exporter", "interviewer"]
     for row in open_rows:
         assert row["revocable_by_me"] is False

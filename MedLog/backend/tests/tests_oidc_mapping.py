@@ -85,14 +85,14 @@ def _grants(user_id: str, source: Optional[str] = None) -> Set[Tuple[str, str, O
         query["source"] = source
     return {
         (grant["role"], grant["scope"], grant["study_id"])
-        for grant in req("api/access/grants", q=query)
+        for grant in req("api/access/grants", q=query)["items"]
     }
 
 
 def _grants_by_source(user_id: str) -> Set[Tuple[str, str, Optional[str], str]]:
     return {
         (grant["role"], grant["scope"], grant["study_id"], grant["source"])
-        for grant in req("api/access/grants", q={"user_id": user_id})
+        for grant in req("api/access/grants", q={"user_id": user_id})["items"]
     }
 
 

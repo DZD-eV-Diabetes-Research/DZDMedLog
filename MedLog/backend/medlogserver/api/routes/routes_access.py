@@ -44,8 +44,14 @@ from medlogserver.api.paginator import (
     PaginatedResponse,
     QueryParamsInterface,
     create_query_params_class,
+    page_of_assembled_list,
 )
-from medlogserver.db.access_grant import AccessAuditEventCRUD, AccessGrantCRUD, AuditEventFilter
+from medlogserver.db.access_grant import (
+    AccessAuditEventCRUD,
+    AccessGrantCRUD,
+    AuditEventFilter,
+    GrantListFilter,
+)
 from medlogserver.db.study import StudyCRUD
 from medlogserver.db.user import UserCRUD
 from medlogserver.model._base_model import get_now_datetime_witout_timezone
@@ -208,13 +214,29 @@ def _grant_read(
     )
 
 
+# Only the stored columns of a grant can be sorted by in the query; the user, the labels and
+# what the caller may revoke are filled in per row afterwards.
+AccessGrantQueryParams: Type[QueryParamsInterface] = create_query_params_class(
+    AccessGrantRead,
+    non_sortable_attributes=[
+        "user",
+        "role_label",
+        "study_name",
+        "is_expired",
+        "revocable_by_me",
+        "not_revocable_reason",
+    ],
+)
+
+
 @fast_api_access_router.get(
     "/access/grants",
-    response_model=List[AccessGrantRead],
+    response_model=PaginatedResponse[AccessGrantRead],
     description=(
         "Stored grants the caller may see: with `user.read` all of them; with `access.manage` "
         "the grants on those studies and the grants on all studies; everyone their own. "
-        "Expired grants only with `include_expired`."
+        "Expired grants only with `include_expired`. Sorted by user name, role and grant time "
+        "unless `order_by` names a stored field of the grant."
     ),
 )
 async def list_grants(
@@ -223,15 +245,16 @@ async def list_grants(
     scope: Optional[GrantScope] = Query(default=None),
     source: Optional[str] = Query(default=None),
     include_expired: bool = Query(default=False),
+    pagination: QueryParamsInterface = Depends(AccessGrantQueryParams),
     check: InHandlerCheck = Security(in_handler([Capability.USER_READ, Capability.ACCESS_MANAGE])),
     grant_crud: AccessGrantCRUD = Depends(AccessGrantCRUD.get_crud),
-) -> List[AccessGrantRead]:
+) -> PaginatedResponse[AccessGrantRead]:
     context = check.context
     # Every logged in user may call this; the capabilities only widen what is listed.
     check.mark_checked()
     now = get_now_datetime_witout_timezone()
-    rows = await grant_crud.list_with_users(
-        now,
+    grant_filter = GrantListFilter(
+        now=now,
         user_id=user_id,
         study_id=study_id,
         scope=scope,
@@ -239,7 +262,13 @@ async def list_grants(
         include_expired=include_expired,
         visibility=grant_visibility(context.access, context.user_id),
     )
-    return [_grant_read(context, grant, user, now) for grant, user in rows]
+    rows = await grant_crud.list_with_users(grant_filter, pagination)
+    return PaginatedResponse(
+        total_count=await grant_crud.count_with_users(grant_filter),
+        offset=pagination.offset,
+        count=len(rows),
+        items=[_grant_read(context, grant, user, now) for grant, user in rows],
+    )
 
 
 @fast_api_access_router.post(
@@ -324,20 +353,29 @@ async def delete_grant(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+# The rows are put together in Python, so every field but the nested user can be sorted by.
+StudyAccessEntryQueryParams: Type[QueryParamsInterface] = create_query_params_class(
+    StudyAccessEntryRead, non_sortable_attributes=["user"]
+)
+
+
 @fast_api_access_router.get(
     "/study/{study_id}/access",
-    response_model=List[StudyAccessEntryRead],
+    response_model=PaginatedResponse[StudyAccessEntryRead],
     description=(
         "Everyone with access to the study: grants on the study, on all studies and instance "
         "roles that reach every study, and for an open study the rows for every logged in "
-        "user. Each row says whether the caller may revoke it. Needs `access.manage`."
+        "user. Each row says whether the caller may revoke it. Sorted by user name and role "
+        "with the rows of an open study last, unless `order_by` says otherwise. "
+        "Needs `access.manage`."
     ),
 )
 async def list_study_access(
     study_id: uuid.UUID,
+    pagination: QueryParamsInterface = Depends(StudyAccessEntryQueryParams),
     guard: StudyGuard = Security(RequireStudy(Capability.ACCESS_MANAGE)),
     grant_crud: AccessGrantCRUD = Depends(AccessGrantCRUD.get_crud),
-) -> List[StudyAccessEntryRead]:
+) -> PaginatedResponse[StudyAccessEntryRead]:
     context = guard.context
     entries = []
     for grant, user in await grant_crud.list_reaching_study_with_users(
@@ -375,7 +413,9 @@ async def list_study_access(
             )
             for role_key in OPEN_ACCESS_ROLES
         )
-    return entries
+    # Grants, roles that reach every study and the rows of an open study come from different
+    # sources, and a study has few enough of them to sort and page the whole list here.
+    return page_of_assembled_list(entries, pagination)
 
 
 AUDIT_CSV_COLUMNS = [

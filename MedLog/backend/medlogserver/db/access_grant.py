@@ -39,6 +39,57 @@ def _is_unexpired(now: datetime.datetime):
     return or_(AccessGrant.expires_at == None, AccessGrant.expires_at > now)  # noqa: E711
 
 
+@dataclass(frozen=True)
+class GrantListFilter:
+    """Which stored grants to list. `visibility=None` means every grant."""
+
+    now: datetime.datetime
+    user_id: Optional[uuid.UUID] = None
+    study_id: Optional[uuid.UUID] = None
+    scope: Optional[str] = None
+    source: Optional[str] = None
+    include_expired: bool = False
+    visibility: Optional[GrantVisibility] = None
+
+    def apply_to(self, query):
+        if self.user_id is not None:
+            query = query.where(AccessGrant.user_id == self.user_id)
+        if self.study_id is not None:
+            query = query.where(AccessGrant.study_id == self.study_id)
+        if self.scope is not None:
+            query = query.where(AccessGrant.scope == self.scope)
+        if self.source is not None:
+            query = query.where(AccessGrant.source == self.source)
+        if not self.include_expired:
+            query = query.where(_is_unexpired(self.now))
+        if self.visibility is not None:
+            visible = [AccessGrant.user_id == self.visibility.own_user_id]
+            if self.visibility.managed_study_ids:
+                visible.append(AccessGrant.study_id.in_(self.visibility.managed_study_ids))
+            if self.visibility.includes_all_studies_grants:
+                visible.append(AccessGrant.scope == SCOPE_ALL_STUDIES)
+            query = query.where(or_(*visible))
+        return query
+
+
+def _grant_list_order(pagination: QueryParamsInterface) -> list:
+    """The sort keys of the grant list: the requested field first, then user name, role and
+    grant time, and the id last, so that pages neither repeat nor skip grants of equal keys.
+
+    The requested field is looked up on `AccessGrant` instead of passed on as a name: the query
+    also selects `User`, and a bare name such as `id` would be ambiguous between the tables.
+    """
+    default_columns = [User.user_name, AccessGrant.role, AccessGrant.granted_at]
+    if pagination.order_by is None:
+        leading_columns = default_columns
+        default_columns = []
+    else:
+        leading_columns = [getattr(AccessGrant, pagination.order_by)]
+    if pagination.order_desc:
+        leading_columns = [column.desc() for column in leading_columns]
+    return leading_columns + default_columns + [AccessGrant.id]
+
+
 class AccessGrantCRUD(DatabaseInteractionBase):
     async def list_by_user(self, user_id: uuid.UUID) -> List[AccessGrant]:
         """Every stored grant of the user, expired ones included (the resolver skips them)."""
@@ -176,36 +227,24 @@ class AccessGrantCRUD(DatabaseInteractionBase):
         return (await self.session.exec(query)).first()
 
     async def list_with_users(
-        self,
-        now: datetime.datetime,
-        user_id: Optional[uuid.UUID] = None,
-        study_id: Optional[uuid.UUID] = None,
-        scope: Optional[str] = None,
-        source: Optional[str] = None,
-        include_expired: bool = False,
-        visibility: Optional[GrantVisibility] = None,
+        self, grant_filter: GrantListFilter, pagination: QueryParamsInterface
     ) -> List[Tuple[AccessGrant, User]]:
-        """Grants with their user, filtered. `visibility=None` means every grant."""
-        query = select(AccessGrant, User).join(User, User.id == AccessGrant.user_id)
-        if user_id is not None:
-            query = query.where(AccessGrant.user_id == user_id)
-        if study_id is not None:
-            query = query.where(AccessGrant.study_id == study_id)
-        if scope is not None:
-            query = query.where(AccessGrant.scope == scope)
-        if source is not None:
-            query = query.where(AccessGrant.source == source)
-        if not include_expired:
-            query = query.where(_is_unexpired(now))
-        if visibility is not None:
-            visible = [AccessGrant.user_id == visibility.own_user_id]
-            if visibility.managed_study_ids:
-                visible.append(AccessGrant.study_id.in_(visibility.managed_study_ids))
-            if visibility.includes_all_studies_grants:
-                visible.append(AccessGrant.scope == SCOPE_ALL_STUDIES)
-            query = query.where(or_(*visible))
-        query = query.order_by(User.user_name, AccessGrant.role, AccessGrant.granted_at)
+        """One page of the matching grants with their user. Without `order_by` they come by
+        user name, role and grant time."""
+        query = grant_filter.apply_to(
+            select(AccessGrant, User).join(User, User.id == AccessGrant.user_id)
+        )
+        query = pagination.append_to_query(query, ignore_order_by=True)
+        query = query.order_by(*_grant_list_order(pagination))
         return list((await self.session.exec(query)).all())
+
+    async def count_with_users(self, grant_filter: GrantListFilter) -> int:
+        query = grant_filter.apply_to(
+            select(func.count())
+            .select_from(AccessGrant)
+            .join(User, User.id == AccessGrant.user_id)
+        )
+        return (await self.session.exec(query)).one()
 
     async def list_reaching_study_with_users(
         self, study_id: uuid.UUID, now: datetime.datetime

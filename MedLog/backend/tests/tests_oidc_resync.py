@@ -152,7 +152,7 @@ def _grants(user_id: str) -> Set[Tuple[str, Optional[str], str]]:
     """(role, study id, source) of the user's stored grants, read as admin."""
     return {
         (grant["role"], grant["study_id"], grant["source"])
-        for grant in req("api/access/grants", q={"user_id": user_id})
+        for grant in req("api/access/grants", q={"user_id": user_id})["items"]
     }
 
 
@@ -249,7 +249,7 @@ def test_session_renewal_without_a_usable_groups_claim_changes_no_rights():
     sub, http_session, user_id = _login_with_groups(
         "resync-no-claim", [OIDC_TEST_INTERVIEWER_GROUP]
     )
-    grants_after_login = req("api/access/grants", q={"user_id": user_id})
+    grants_after_login = req("api/access/grants", q={"user_id": user_id})["items"]
     events_after_login = len(_sync_events(user_id))
     for userinfo_claims in (
         {},
@@ -261,7 +261,7 @@ def test_session_renewal_without_a_usable_groups_claim_changes_no_rights():
         _expire_login_of(http_session)
         response = _get(http_session, f"api/study/{mapped_study}/event")
         assert response.status_code == 200, (userinfo_claims, response.text)
-        assert req("api/access/grants", q={"user_id": user_id}) == grants_after_login
+        assert req("api/access/grants", q={"user_id": user_id})["items"] == grants_after_login
         assert len(_sync_events(user_id)) == events_after_login
 
 

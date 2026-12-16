@@ -101,6 +101,32 @@ class QueryParamsInterface:
         return sqlmodel_query
 
 
+def page_of_assembled_list(
+    items: List[GenericMedLogModel], pagination: QueryParamsInterface
+) -> PaginatedResponse[GenericMedLogModel]:
+    """One page of a list that is put together in Python from several sources, so no single
+    query can sort and page it.
+
+    Without `order_by` the items keep the order they come in (`order_desc` reverses it). The
+    sort is stable, so items with equal values keep that order too. Empty values come last,
+    and first when descending, as PostgreSQL sorts NULL.
+    """
+    order_by = getattr(pagination, "order_by", None)
+    order_desc = getattr(pagination, "order_desc", False)
+    if order_by is None:
+        ordered = list(reversed(items)) if order_desc else list(items)
+    else:
+
+        def empty_values_last(item):
+            value = getattr(item, order_by)
+            return (value is None, value if value is not None else 0)
+
+        ordered = sorted(items, key=empty_values_last, reverse=order_desc)
+    offset = pagination.offset or 0
+    page = ordered[offset : offset + pagination.limit] if pagination.limit else ordered[offset:]
+    return PaginatedResponse(total_count=len(ordered), offset=offset, count=len(page), items=page)
+
+
 def create_query_params_class(
     base_class: MedLogBaseModel,
     default_offset: int = QueryParamsInterface.offset,

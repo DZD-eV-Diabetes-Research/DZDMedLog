@@ -294,7 +294,7 @@ def test_reactivated_account_regains_its_grants_and_the_audit_lists_them(world):
             query={"user_id": str(target.user_id), "include_expired": True},
         ),
         200,
-    )
+    )["items"]
     assert {grant["id"] for grant in listed} == {str(live_grant), str(expired_grant)}
     assert all(grant["user"]["deactivated"] is True for grant in listed)
     assert _token_status(target.token) == 401

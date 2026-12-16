@@ -115,7 +115,7 @@ def _revoke_all_grants_on(admin: Actor, holder: Actor, study_id: uuid.UUID) -> N
             query={"user_id": str(holder.user_id), "study_id": str(study_id)},
         ),
         200,
-    )
+    )["items"]
     for grant in grants:
         assert_status(call(admin, "delete", f"api/access/grants/{grant['id']}"), 204)
 
