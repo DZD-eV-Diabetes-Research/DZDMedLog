@@ -238,6 +238,6 @@ class StudyAccessEntryRead(MedLogBaseApiModel):
     not_revocable_reason: Optional[DenialReason] = Field(
         default=None,
         description="Why not: `managed_by_idp`, `managed_by_config`, `missing_capability`, "
-        "`token_scope`, or `open_access` for the rows of an open study (closing the study, "
-        "`study.open_access`, takes them back).",
+        "`token_scope`, or `open_access` for the rows of an open study (closing the study "
+        "(`no_permissions` false; needs the capability `study.open_access`) takes them back).",
     )

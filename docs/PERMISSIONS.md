@@ -15,7 +15,7 @@ A user can hold zero or more of the following roles.
 |---|---|---|
 | Admin | `medlog-admin` | Full access to everything. Implicit full access to all studies without needing an explicit study permission. Can manage users, studies, and all data. |
 | User manager | `medlog-user-manager` | Can create, change and deactivate user accounts (accounts with rights beyond single studies only an admin changes) and give any study role on any study, study admin included. Sees all studies, but holds no data rights itself. Cannot give instance roles. See the note on delegation below. |
-| Study coordinator | `study_coordinator` | Can create, clone and configure studies and give any study role on any study to other accounts, study admin included. Sees all studies, but holds no data rights itself. Cannot create or change user accounts and cannot give instance roles. See the note on delegation below. |
+| Study coordinator | (none, use `ROLE_MAPPING` with role key `study_coordinator`) | Can create, clone and configure studies and give any study role on any study to other accounts, study admin included. Sees all studies, but holds no data rights itself. Cannot create or change user accounts and cannot give instance roles. See the note on delegation below. |
 
 A user with no global role is a plain user. They can only access studies where they hold an explicit study permission.
 

@@ -224,7 +224,6 @@ def test_cli_reactivates_a_deactivated_admin_who_still_holds_the_role(sqlite_dat
     assert [event.action for event in instance.audit_events()] == [AuditAction.USER_REACTIVATED]
 
 
-
 @pytest.mark.parametrize("role", ["admin", "user_manager"])
 def test_cli_reactivate_of_the_config_admin_in_idp_mode_needs_no_end_and_adds_no_grant(
     sqlite_database, monkeypatch, role
