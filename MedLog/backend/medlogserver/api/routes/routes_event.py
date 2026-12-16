@@ -39,6 +39,7 @@ from medlogserver.db.study import StudyCRUD
 
 
 from medlogserver.config import Config
+from medlogserver.api.access_refusal_docs import access_denied_response
 from medlogserver.api.base import HTTPErrorResponeRepresentation
 from medlogserver.api.paginator import (
     PaginatedResponse,
@@ -227,10 +228,11 @@ async def update_event(
             "model": HTTPErrorResponeRepresentation,
             "description": "Not authenticated.",
         },
-        status.HTTP_403_FORBIDDEN: {
-            "model": HTTPErrorResponeRepresentation,
-            "description": "Caller lacks `study.configure`, or the study is deactivated.",
-        },
+        status.HTTP_403_FORBIDDEN: access_denied_response(
+            "Caller lacks `study.configure` (reason `missing_capability`), the study is "
+            "deactivated (`study_deactivated`), or the API token does not cover it "
+            "(`token_scope`)."
+        ),
         status.HTTP_404_NOT_FOUND: {
             "model": HTTPErrorResponeRepresentation,
             "description": "No event with the given `event_id` exists in this study.",

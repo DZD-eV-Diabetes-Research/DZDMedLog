@@ -21,6 +21,8 @@ Usage:
         ...
 
 `collect_route_rules(app)` lists the rules of every route, the route registry test uses it.
+`describe_refusals()` of a rule says when it answers 403; the API description is built from it
+(`api/access_refusal_docs.py`).
 """
 
 import ast
@@ -38,6 +40,7 @@ from medlogserver.access.context import AccessContext, get_access_context
 from medlogserver.access import errors
 from medlogserver.access.resolver import StudyAccess
 from medlogserver.access.token_scope import (
+    READING_METHODS,
     assert_token_may_use_route_without_capability,
     raise_if_token_scope_hides_study,
     raise_if_token_scope_withholds_any_study_capability,
@@ -76,6 +79,23 @@ class AccessRule:
 
     def __repr__(self) -> str:
         return f"<{self.describe()}>"
+
+    def describe_refusals(self, http_method: str) -> Optional[str]:
+        """English text for the API description: when this rule answers 403. `None` if it
+        never refuses a request with that method."""
+        return None
+
+
+# Every capability rule can refuse because of the API token, also when the user holds the right.
+_TOKEN_SCOPE_REFUSAL = "the API token of the request does not cover it (`token_scope`)"
+
+
+def _capability_list(capabilities: Iterable[Capability]) -> str:
+    return ", ".join(f"`{capability}`" for capability in sorted(capabilities))
+
+
+def _join_refusals(refusals: List[str]) -> str:
+    return "Refused when " + "; or ".join(refusals) + "."
 
 
 def _require_scope(capability: Capability, scope: CapabilityScope, rule: str):
@@ -153,6 +173,13 @@ class RequireStudy(AccessRule):
         study_access = check_study_capability(context, study_id, self.capability, self.active)
         return StudyGuard(context=context, study_id=study_id, study_access=study_access)
 
+    def describe_refusals(self, http_method: str) -> Optional[str]:
+        refusals = [f"the caller lacks `{self.capability}` on the study (`missing_capability`)"]
+        if self.active or CAPABILITIES[self.capability].blocked_when_study_deactivated:
+            refusals.append("the study is deactivated (`study_deactivated`)")
+        refusals.append(_TOKEN_SCOPE_REFUSAL)
+        return _join_refusals(refusals)
+
 
 class RequireGlobal(AccessRule):
     kind = AccessRuleKind.REQUIRE_GLOBAL
@@ -166,6 +193,11 @@ class RequireGlobal(AccessRule):
         check_global_capability(context, self.capability)
         return context
 
+    def describe_refusals(self, http_method: str) -> Optional[str]:
+        return _join_refusals(
+            [f"the caller lacks `{self.capability}` (`missing_capability`)", _TOKEN_SCOPE_REFUSAL]
+        )
+
 
 class RequireAnyStudy(AccessRule):
     kind = AccessRuleKind.REQUIRE_ANY_STUDY
@@ -178,6 +210,15 @@ class RequireAnyStudy(AccessRule):
     async def __call__(self, context: AccessContext = Depends(get_access_context)) -> AccessContext:
         check_any_study_capability(context, self.capability)
         return context
+
+    def describe_refusals(self, http_method: str) -> Optional[str]:
+        refusals = [f"the caller lacks `{self.capability}` in every study (`missing_capability`)"]
+        if CAPABILITIES[self.capability].blocked_when_study_deactivated:
+            refusals.append(
+                "the caller holds it only in deactivated studies (`study_deactivated`)"
+            )
+        refusals.append(_TOKEN_SCOPE_REFUSAL)
+        return _join_refusals(refusals)
 
 
 class _Public(AccessRule):
@@ -196,6 +237,13 @@ class _LoginOnly(AccessRule):
         # Loading the context authenticates the request (401 otherwise).
         assert_token_may_use_route_without_capability(context, request.method)
         return context
+
+    def describe_refusals(self, http_method: str) -> Optional[str]:
+        if http_method in READING_METHODS:
+            return None
+        return _join_refusals(
+            ["the request uses an API token whose preset only reads or exports (`token_scope`)"]
+        )
 
 
 public = _Public()
@@ -284,6 +332,20 @@ class in_handler(AccessRule):
         self.capabilities = frozenset(capabilities)
         if not self.capabilities:
             raise ValueError("in_handler() needs the capabilities the handler checks")
+
+    def describe_refusals(self, http_method: str) -> Optional[str]:
+        refusals = ["a required capability is missing (`missing_capability`)"]
+        if any(
+            CAPABILITIES[capability].blocked_when_study_deactivated
+            for capability in self.capabilities
+        ):
+            refusals.append("the study is deactivated (`study_deactivated`)")
+        refusals.append(_TOKEN_SCOPE_REFUSAL)
+        return (
+            f"Depending on the request, the handler checks "
+            f"{_capability_list(self.capabilities)}. {_join_refusals(refusals)} The "
+            "description of the operation names further rules, if any."
+        )
 
     async def __call__(self, context: AccessContext = Depends(get_access_context)):
         check = InHandlerCheck(context, self.capabilities)

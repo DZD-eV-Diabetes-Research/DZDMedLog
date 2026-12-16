@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from typing import Annotated
 
 from fastapi import Depends, APIRouter
+from medlogserver.api.access_refusal_docs import access_denied_or_plain_error_response
 from medlogserver.api.paginator import (
     PaginatedResponse,
     create_query_params_class,
@@ -143,6 +144,15 @@ API_TOKEN_MANAGEMENT_API_INFO = (
 )
 
 
+_API_TOKEN_MANAGEMENT_REFUSAL_RESPONSES = {
+    status.HTTP_403_FORBIDDEN: access_denied_or_plain_error_response(
+        "The request uses an API token (reason `token_scope`): API tokens are managed only "
+        "after a browser login. Also when `API_TOKEN_MANAGEMENT_ENABLED` is off (only "
+        "`detail`)."
+    ),
+}
+
+
 def _raise_if_api_token_management_disabled():
     if not config.API_TOKEN_MANAGEMENT_ENABLED:
         raise HTTPException(
@@ -156,6 +166,7 @@ def _raise_if_api_token_management_disabled():
     dependencies=[Security(login_only)],
     response_model=List[ApiTokenRead],
     description=f"List my API tokens, newest first. The secret part of a token can not be recalled. {API_TOKEN_MANAGEMENT_API_INFO}",
+    responses=_API_TOKEN_MANAGEMENT_REFUSAL_RESPONSES,
 )
 async def list_my_api_tokens(
     current_user: User = Security(get_current_user_by_session),
@@ -180,6 +191,7 @@ async def list_my_api_tokens(
         "422 for a study I can not see. "
         f"{API_TOKEN_MANAGEMENT_API_INFO}"
     ),
+    responses=_API_TOKEN_MANAGEMENT_REFUSAL_RESPONSES,
 )
 async def create_my_api_token(
     token_create: ApiTokenCreate,
@@ -254,6 +266,7 @@ async def create_my_api_token(
     response_class=Response,
     status_code=status.HTTP_204_NO_CONTENT,
     description=f"Revoke one of my API tokens. It stops working immediately. {API_TOKEN_MANAGEMENT_API_INFO}",
+    responses=_API_TOKEN_MANAGEMENT_REFUSAL_RESPONSES,
 )
 async def revoke_my_api_token(
     api_token_id: uuid.UUID,

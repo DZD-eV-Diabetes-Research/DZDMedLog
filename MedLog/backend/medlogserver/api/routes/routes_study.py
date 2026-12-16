@@ -51,6 +51,7 @@ from medlogserver.model.study import (
 )
 from medlogserver.db.study import NameOrKeyConflict, StudyCRUD
 from medlogserver.db.interview import InterviewCRUD
+from medlogserver.api.access_refusal_docs import access_denied_response
 from medlogserver.api.base import HTTPErrorResponeRepresentation
 from medlogserver.model._base_model import MedLogBaseModel
 from medlogserver.api.proband_id import (
@@ -182,10 +183,10 @@ async def create_study(
         "instead of the source's value."
     ),
     responses={
-        status.HTTP_403_FORBIDDEN: {
-            "model": HTTPErrorResponeRepresentation,
-            "description": "Caller lacks `study.create`.",
-        },
+        status.HTTP_403_FORBIDDEN: access_denied_response(
+            "Caller lacks `study.create` (reason `missing_capability`), or the API token does "
+            "not cover it (`token_scope`)."
+        ),
         status.HTTP_404_NOT_FOUND: {
             "model": HTTPErrorResponeRepresentation,
             "description": "No study with the given `study_id` exists, or the caller can not see it.",

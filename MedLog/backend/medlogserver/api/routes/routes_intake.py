@@ -26,6 +26,7 @@ from medlogserver.db.interview import InterviewCRUD
 from medlogserver.model._base_model import get_now_datetime_witout_timezone
 from medlogserver.model.interview import interview_self_delete_until
 from medlogserver.model.study import Study
+from medlogserver.api.access_refusal_docs import access_denied_response
 from medlogserver.api.base import HTTPErrorResponeRepresentation
 from medlogserver.model.intake import (
     Intake,
@@ -207,7 +208,7 @@ async def get_intake(
 @fast_api_intake_router.post(
     "/study/{study_id}/interview/{interview_id}/intake",
     response_model=Intake,
-    description="""Create intake record in certain interview. user must have at least 'interviewer'-permissions on study.
+    description="""Create intake record in certain interview. Needs `data.write` on the study.
     **Start Date** — exactly one of `intake_start_date` or `intake_start_date_option` must be set.  
     Sending both returns 400. The omitted field is automatically nulled out.  
     **End Date** — at most one of `intake_end_date` or `intake_end_date_option` may be set.  
@@ -248,7 +249,7 @@ async def create_intake(
 @fast_api_intake_router.patch(
     "/study/{study_id}/interview/{interview_id}/intake/{intake_id}",
     response_model=Intake,
-    description="""Update intake record. user must have at least 'interviewer'-permissions on study.  
+    description="""Update intake record. Needs `data.write` on the study.  
     **Start Date** — exactly one of `intake_start_date` or `intake_start_date_option` must be set.  
     Sending both returns 400. The omitted field is automatically nulled out.  
     **End Date** — at most one of `intake_end_date` or `intake_end_date_option` may be set.  
@@ -290,16 +291,14 @@ async def update_intake(
             "model": HTTPErrorResponeRepresentation,
             "description": "Not authenticated.",
         },
-        status.HTTP_403_FORBIDDEN: {
-            "model": HTTPErrorResponeRepresentation,
-            "description": (
-                "Caller holds neither `data.manage` nor `data.write` on this study (reason "
-                "`missing_capability`), the study is deactivated (`study_deactivated`), or the "
-                "caller holds only `data.write` and did not create the parent interview "
-                "(`ownership`). Ownership is determined by the parent interview's "
-                "`interviewer_user_id`, not by who added this intake."
-            ),
-        },
+        status.HTTP_403_FORBIDDEN: access_denied_response(
+            "Caller holds neither `data.manage` nor `data.write` on this study (reason "
+            "`missing_capability`), the study is deactivated (`study_deactivated`), the "
+            "caller holds only `data.write` and did not create the parent interview "
+            "(`ownership`), or the API token does not cover it (`token_scope`). "
+            "Ownership is determined by the parent interview's `interviewer_user_id`, not by "
+            "who added this intake."
+        ),
         status.HTTP_404_NOT_FOUND: {
             "model": HTTPErrorResponeRepresentation,
             "description": "No intake or interview with the given IDs exists within this study.",

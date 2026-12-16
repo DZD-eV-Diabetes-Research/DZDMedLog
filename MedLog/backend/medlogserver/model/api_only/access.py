@@ -1,13 +1,67 @@
 """API models of the access API: catalog, effective access, grants, user directory."""
 
 import datetime
+from enum import StrEnum
 from typing import Dict, List, Optional
 import uuid
 
 from pydantic import ConfigDict, Field
 
 from medlogserver.model._base_model import MedLogBaseApiModel
+from medlogserver.model.api_token_scope import TokenPreset
 from medlogserver.model.user import User
+
+
+# Raised through `access/errors.py`. Defined in the model layer, so that the response model and
+# with it the API description can name every reason.
+class DenialReason(StrEnum):
+    """Why an action was refused, machine readable."""
+
+    MISSING_CAPABILITY = "missing_capability"
+    STUDY_DEACTIVATED = "study_deactivated"
+    OWNERSHIP = "ownership"
+    WINDOW_EXPIRED = "window_expired"
+    HAS_INTAKES = "has_intakes"
+    MANAGED_BY_IDP = "managed_by_idp"
+    MANAGED_BY_CONFIG = "managed_by_config"
+    SELF_ACTION = "self_action"
+    LAST_ADMIN = "last_admin"
+    PRIVILEGED_TARGET = "privileged_target"
+    TOKEN_SCOPE = "token_scope"
+
+
+# Mirrors `AccessDenied.to_body()` in `access/errors.py`, which renders the body.
+class AccessDeniedResponse(MedLogBaseApiModel):
+    """Body of a refusal by the access rules: 403, or 409 where the refusal depends on the
+    state of the data (`has_intakes`, `last_admin`, `managed_by_idp`, `managed_by_config`).
+    Fields that do not apply to a refusal are left out."""
+
+    detail: str = Field(
+        description="German, user facing: what is missing and who can do it instead."
+    )
+    reason: DenialReason
+    missing_capability: Optional[str] = Field(
+        default=None,
+        description="The capability the caller (or the API token) lacks.",
+        examples=["export.run"],
+    )
+    roles_providing_it: Optional[List[str]] = Field(
+        default=None,
+        description="German labels of the roles that provide the missing capability, or "
+        "that may still do the refused action.",
+        examples=[["Datenexport", "Studienleitung", "Administration"]],
+    )
+    study_deactivated: Optional[bool] = Field(
+        default=None, description="`true` when the study is deactivated."
+    )
+    window_ends_at: Optional[datetime.datetime] = Field(
+        default=None,
+        description="With `window_expired`: when the window for deleting own data ended (UTC).",
+    )
+    token_preset: Optional[TokenPreset] = Field(
+        default=None,
+        description="With `token_scope`: the preset of the API token that limits the request.",
+    )
 
 
 class CapabilityRead(MedLogBaseApiModel):

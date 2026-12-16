@@ -45,6 +45,7 @@ from medlogserver.db.interview import InterviewCRUD
 from medlogserver.db.intake import IntakeCRUD
 from medlogserver.model.event import Event, resolve_interview_event_type
 from medlogserver.db.event import EventCRUD
+from medlogserver.api.access_refusal_docs import access_denied_response
 from medlogserver.api.base import HTTPMessage, HTTPErrorResponeRepresentation
 from medlogserver.api.proband_id import normalize_and_validate_proband_id
 
@@ -336,28 +337,23 @@ async def update_interview(
             "model": HTTPErrorResponeRepresentation,
             "description": "Not authenticated.",
         },
-        status.HTTP_403_FORBIDDEN: {
-            "model": HTTPErrorResponeRepresentation,
-            "description": (
-                "Caller holds neither `data.manage` nor `data.write` on this study (reason "
-                "`missing_capability`), the study is deactivated (`study_deactivated`), the "
-                "caller did not create this interview (`ownership`, the message names the "
-                "interviewer who created it), or the self-delete window "
-                "(`self_delete_until_utc`) has passed (`window_expired`)."
-            ),
-        },
+        status.HTTP_403_FORBIDDEN: access_denied_response(
+            "Caller holds neither `data.manage` nor `data.write` on this study (reason "
+            "`missing_capability`), the study is deactivated (`study_deactivated`), the "
+            "caller did not create this interview (`ownership`, the message names the "
+            "interviewer who created it), the self-delete window "
+            "(`self_delete_until_utc`) has passed (`window_expired`), or the API token does "
+            "not cover it (`token_scope`)."
+        ),
         status.HTTP_404_NOT_FOUND: {
             "model": HTTPErrorResponeRepresentation,
             "description": "No interview with the given `interview_id` exists within this study and event.",
         },
-        status.HTTP_409_CONFLICT: {
-            "model": HTTPErrorResponeRepresentation,
-            "description": (
-                "Caller is the interviewer who created the interview, but it has intakes "
-                "(reason `has_intakes`). Delete the intakes first, or ask someone with "
-                "`data.manage`."
-            ),
-        },
+        status.HTTP_409_CONFLICT: access_denied_response(
+            "Caller is the interviewer who created the interview, but it has intakes "
+            "(reason `has_intakes`). Delete the intakes first, or ask someone with "
+            "`data.manage`."
+        ),
     },
 )
 async def delete_interview(

@@ -25,6 +25,7 @@ from medlogserver.access.guards import RequireGlobal
 
 
 from medlogserver.model.app_version import AppVersion
+from medlogserver.api.access_refusal_docs import access_denied_or_plain_error_response
 from medlogserver.api.paginator import (
     PaginatedResponse,
     create_query_params_class,
@@ -52,6 +53,13 @@ fast_api_debug_router: APIRouter = APIRouter()
     response_model=List[WorkerJob],
     dependencies=[Security(RequireGlobal(Capability.SYSTEM_MANAGE))],
     description="List all background worker jobs that are registered in the database. DZDMedLog server must be set to `LOG_LEVEL=DEBUG` for this endpoint to work. Also user must be admin.",
+    responses={
+        status.HTTP_403_FORBIDDEN: access_denied_or_plain_error_response(
+            "Caller lacks `system.manage` (reason `missing_capability`), the API token does "
+            "not cover it (`token_scope`), or the server does not run with `LOG_LEVEL=DEBUG` "
+            "(only `detail`)."
+        ),
+    },
 )
 async def list_all_worker_jobs(
     filter_tags: Annotated[

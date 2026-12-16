@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from typing import Annotated
 
 from fastapi import Depends, APIRouter
+from medlogserver.api.access_refusal_docs import access_denied_response
 from medlogserver.api.paginator import (
     PaginatedResponse,
     create_query_params_class,
@@ -251,6 +252,11 @@ async def update_user(
         "and the last administrator can not be deactivated (409). Possible in every access "
         f"management mode. {NEEDS_USER_MANAGE_API_INFO}"
     ),
+    responses={
+        status.HTTP_409_CONFLICT: access_denied_response(
+            "The account is the last active administrator (reason `last_admin`)."
+        ),
+    },
 )
 async def set_user_deactivated(
     user_id: uuid.UUID,

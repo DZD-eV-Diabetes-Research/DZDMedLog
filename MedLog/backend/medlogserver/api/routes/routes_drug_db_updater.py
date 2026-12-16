@@ -18,6 +18,7 @@ from medlogserver.worker.tasks import Tasks
 
 from medlogserver.db.drug_data.drug import DrugCRUD
 
+from medlogserver.api.access_refusal_docs import access_denied_or_plain_error_response
 from medlogserver.api.base import HTTPMessage
 from medlogserver.api.paginator import (
     PaginatedResponse,
@@ -87,6 +88,11 @@ async def get_drug_update_status(
     description="Trigger a new update of the drug database if one is available. A release whose import failed too often (`DRUG_IMPORTER_MAX_IMPORT_ATTEMPTS`) is offered again here. A manually triggered update is downloaded and imported right away, also outside `DRUG_DATA_IMPORT_ALLOWED_HOURS`.",
     responses=extra_responses
     | {
+        status.HTTP_403_FORBIDDEN: access_denied_or_plain_error_response(
+            "Caller lacks `system.manage` (reason `missing_capability`), the API token does "
+            "not cover it (`token_scope`), or the configuration does not allow manual updates "
+            "(`DRUG_IMPORTER_ALLOW_MANUAL_UPDATE_DRUG_DB`, only `detail`)."
+        ),
         status.HTTP_201_CREATED: {
             "description": "**CREATED** If a new update job was actually started from this trigger call. If there is allready a running update or no update is available, we will just return a 200 status code",
             "content": {"application/json": {"schema": DrugUpdaterStatus.schema()}},

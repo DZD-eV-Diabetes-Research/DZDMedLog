@@ -36,6 +36,10 @@ from medlogserver.access.resolver import (
     as_naive_utc,
 )
 from medlogserver.access.roles import BUILTIN_ROLES, ROLES, GrantScope, GrantSource
+from medlogserver.api.access_refusal_docs import (
+    access_denied_or_plain_error_response,
+    access_denied_response,
+)
 from medlogserver.api.paginator import PaginatedResponse
 from medlogserver.db.access_grant import AccessAuditEventCRUD, AccessGrantCRUD, AuditEventFilter
 from medlogserver.db.study import StudyCRUD
@@ -248,6 +252,14 @@ async def list_grants(
         "themselves. When the identity provider manages rights, only administrators grant, "
         "as an emergency grant with reason and expiry."
     ),
+    responses={
+        status.HTTP_409_CONFLICT: access_denied_or_plain_error_response(
+            "The identity provider manages rights and this is no valid emergency grant (reason "
+            "`managed_by_idp`), an expiring administrator grant would leave no permanent "
+            "administrator (`last_admin`), or the same role is already granted manually (only "
+            "`detail`)."
+        ),
+    },
 )
 async def create_grant(
     request: AccessGrantCreate,
@@ -282,6 +294,13 @@ async def create_grant(
         "grant (403 `token_scope`). Grants of the identity provider or the configuration are "
         "not revoked here (409)."
     ),
+    responses={
+        status.HTTP_409_CONFLICT: access_denied_response(
+            "The grant comes from the identity provider (reason `managed_by_idp`) or the "
+            "configuration (`managed_by_config`), or it is the last administrator grant "
+            "(`last_admin`)."
+        ),
+    },
 )
 async def delete_grant(
     grant_id: uuid.UUID,

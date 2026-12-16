@@ -16,7 +16,6 @@ Rules:
 """
 
 import datetime
-from enum import StrEnum
 from typing import Any, Dict, List, Optional
 import uuid
 
@@ -26,20 +25,7 @@ from fastapi.responses import JSONResponse
 from medlogserver.access.capabilities import CAPABILITIES, Capability
 from medlogserver.access.resolver import TOKEN_PRESET_LABELS, TokenPreset
 from medlogserver.access.roles import roles_providing
-
-
-class DenialReason(StrEnum):
-    MISSING_CAPABILITY = "missing_capability"
-    STUDY_DEACTIVATED = "study_deactivated"
-    OWNERSHIP = "ownership"
-    WINDOW_EXPIRED = "window_expired"
-    HAS_INTAKES = "has_intakes"
-    MANAGED_BY_IDP = "managed_by_idp"
-    MANAGED_BY_CONFIG = "managed_by_config"
-    SELF_ACTION = "self_action"
-    LAST_ADMIN = "last_admin"
-    PRIVILEGED_TARGET = "privileged_target"
-    TOKEN_SCOPE = "token_scope"
+from medlogserver.model.api_only.access import DenialReason
 
 
 class AccessDenied(Exception):

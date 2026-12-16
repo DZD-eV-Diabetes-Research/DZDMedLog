@@ -10,6 +10,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from fastapi.middleware.cors import CORSMiddleware
 from medlogserver.api.proxy_headers import ExternalUrlMiddleware
 from medlogserver.api.routers_map import mount_fast_api_routers
+from medlogserver.api.access_refusal_docs import install_openapi_with_access_refusals
 from medlogserver.access.errors import AccessDenied, access_denied_handler
 from medlogserver.access.roles import check_role_registry
 from medlogserver.access.guards import check_every_capability_has_a_route
@@ -52,6 +53,7 @@ class FastApiAppContainer:
         self.app.add_exception_handler(AccessDenied, access_denied_handler)
         self._mount_routers()
         check_every_capability_has_a_route(self.app)
+        install_openapi_with_access_refusals(self.app)
         self._apply_api_middleware()
 
     def add_startup_callback(self, func: Callable, params: Dict | None = None):

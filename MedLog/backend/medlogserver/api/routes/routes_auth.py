@@ -34,6 +34,7 @@ from medlogserver.db.user_auth import UserAuthCRUD
 from medlogserver.db.user_session import UserSessionCRUD
 from medlogserver.db.study import StudyCRUD
 from medlogserver.db.access_grant import AccessAuditEventCRUD, AccessGrantCRUD
+from medlogserver.api.access_refusal_docs import access_denied_response
 from medlogserver.api.auth.oidc_mappings import (
     sync_grants_from_oidc_groups,
     update_profile_from_oidc_userinfo,
@@ -358,6 +359,10 @@ Supports both browser-based and API-based flows.
                 }
             },
         },
+        status.HTTP_403_FORBIDDEN: access_denied_response(
+            "The user name of the provider is the name of the administrator account from the "
+            "configuration (`ADMIN_USER_NAME`, reason `managed_by_config`)."
+        ),
     },
 )
 async def auth_oidc_callback(
