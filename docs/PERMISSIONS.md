@@ -127,7 +127,7 @@ Two independent signals carry that information:
 
 The split is deliberate: the global flag comes from `ROLE_MAPPING` (global roles), the per-study fields from `STUDY_PERMISSION_MAPPING`. A client hides a study's permission controls when *either* signal applies.
 
-Both are hints for the web client only. The API keeps accepting role and permission changes, so an admin with an API key can still set a flag that OIDC overrides on the next login. Deactivating a user is *not* covered by this flag: nothing in the OIDC login path touches `deactivated`, so that control stays available.
+Both are hints for the web client. The API enforces the mode itself: in `idp` mode it refuses manual grants as well, except an emergency grant by an admin with a reason and an end within `ACCESS_BREAK_GLASS_MAX_DAYS`. Deactivating a user is *not* covered by this: nothing in the OIDC login path touches `deactivated`, so deactivation stays possible in every mode.
 
 ### Renaming an OIDC-mapped study
 

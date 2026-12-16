@@ -1,6 +1,8 @@
 """How rights are managed on this instance: in MedLog, by the identity provider, or both.
 
-* `ui`: rights are granted in MedLog only.
+* `ui`: rights are granted in MedLog, except the implicit identity provider groups named like
+  the admin and user manager roles (`ADMIN_ROLE_NAME`, `USERMANAGER_ROLE_NAME`), which grant
+  their role in every mode.
 * `mixed`: grants from the identity provider and manual grants side by side.
 * `idp`: the identity provider manages rights. Manual grants are refused, except a time limited
   emergency grant ("break-glass") by an administrator.

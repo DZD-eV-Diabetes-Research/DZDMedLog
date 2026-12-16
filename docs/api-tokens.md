@@ -6,7 +6,7 @@ API tokens let scripts and other programs use the MedLog REST API without a brow
 curl -H "Authorization: Bearer <token>" https://medlog.example.com/api/user/me
 ```
 
-A token acts with the full permissions of the user it belongs to (global roles and study permissions, see [PERMISSIONS.md](PERMISSIONS.md)). There are no scopes or read-only tokens. Treat a token like a password.
+A token acts with the rights of the user it belongs to (roles on the instance and in studies, see [PERMISSIONS.md](PERMISSIONS.md)). A managed token can be limited further by a preset and a study list, see [Limiting a token](#limiting-a-token). Treat a token like a password.
 
 ---
 
@@ -97,8 +97,8 @@ A token never has more rights than you have at the moment it is used: if you los
 | `read` | view studies and read their data (events, interviews, intakes). |
 | `export` | like `read`, and create and download exports. |
 
-- `read` and `export` never carry instance rights such as user management, access management or administration, and they can not change your profile or password or give up your roles.
-- `study_ids` limits the token to these studies. Omit it for every study you can access, also studies added later. Only studies you can see are accepted, any other id answers `422`. A token limited to studies never carries instance rights, whatever its preset: it works only inside those studies, and of your own roles it can only give up those on its studies.
+- `read` and `export` never carry instance rights such as user management, access management or administration, and they never change your own account: not your profile, not your password, and they can not give up your own rights.
+- `study_ids` limits the token to these studies. Omit it for every study you can access, also studies added later. Only studies you can see are accepted, any other id answers `422`. A token limited to studies never carries instance rights, whatever its preset, and its study rights apply only in those studies. It can not give up your own rights in other studies or on the instance either. With `full` it can still change your own profile and password; choose `read` or `export` to prevent that.
 - A request the token does not allow, although you could do it in the browser, answers `403` with `"reason": "token_scope"` and a German explanation.
 - Tokens created before presets existed, and login tokens, have all your rights.
 - Creating a token is recorded in the audit log with its name, preset and studies, and so is revoking it, also through `POST /api/auth/logout`.
@@ -120,7 +120,7 @@ A token never has more rights than you have at the moment it is used: if you los
 
 ## Revoking tokens of other users
 
-User managers and admins can list and revoke the tokens of any user, for example when a token leaked or a person leaves the project:
+User managers and admins can list and revoke the tokens of other users, for example when a token leaked or a person leaves the project. The tokens of accounts with rights beyond single studies (admins, user managers, study coordinators, exporters of all studies) can only be revoked by an admin; a user manager gets `403` with `"reason": "privileged_target"`.
 
 | Method and path | What it does |
 |---|---|
@@ -145,7 +145,7 @@ Logging out of the browser session does **not** affect managed tokens. A token i
 
 ### OIDC users
 
-MedLog only syncs roles and study permissions of OIDC users from the identity provider at login, and it does not learn when a user is removed from the provider. Without a limit, a managed token would keep the access the user had at their last login until the token expires, even if the user lost that access in the provider long ago.
+MedLog syncs the rights of OIDC users from the identity provider at login and, unless `RESYNC_GROUPS_ON_REFRESH` is switched off, whenever a browser session renews its access token. A managed token does neither, and MedLog does not learn when a user is removed from the provider. Without a limit, a managed token would keep the access of the user's last sync until the token expires, even if the user lost that access in the provider long ago.
 
 Therefore managed tokens of a user who has ever logged in via OIDC **pause** when that last OIDC login is older than `API_TOKEN_MANAGEMENT_OIDC_LOGIN_MAX_AGE_DAYS`. The API then answers `401` with a message asking the user to log in again. After the next login in the browser the tokens work again, with the freshly synced permissions.
 

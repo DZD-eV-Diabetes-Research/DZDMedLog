@@ -223,9 +223,10 @@ def get_managed_api_token_of_request(request: Request) -> Optional[UserAuth]:
 
 
 def _raise_if_oidc_login_too_old_for_managed_api_token(user: User):
-    """Roles and study permissions of OIDC users are only synced at login, and MedLog does
-    not learn when the provider drops a user. A managed token outlives the login, so it
-    pauses once the last OIDC login is older than `API_TOKEN_MANAGEMENT_OIDC_LOGIN_MAX_AGE_DAYS`.
+    """Rights of OIDC users are synced at login and when a browser session renews its access
+    token. A managed token does neither, and MedLog does not learn when the provider drops a
+    user. A managed token outlives the login, so it pauses once the last OIDC login is older
+    than `API_TOKEN_MANAGEMENT_OIDC_LOGIN_MAX_AGE_DAYS`.
     """
     max_age_days = config.API_TOKEN_MANAGEMENT_OIDC_LOGIN_MAX_AGE_DAYS
     if max_age_days is None or user.last_oidc_login_at is None:
