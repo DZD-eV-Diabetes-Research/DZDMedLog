@@ -255,6 +255,23 @@ class UserAuthCRUD(
         await self.session.refresh(user_auth)
         return user_auth
 
+    async def create_password_login_with_audit_event_unless_exists(
+        self, user_auth_create: UserAuthCreate, audit_event
+    ) -> Optional[UserAuth]:
+        """Store a basic password login and its audit event in one transaction, unless the
+        user has a password login already: then nothing is written and None is returned."""
+        existing = await self.get_by_user_id_and_auth_source_and_provider_name(
+            user_id=user_auth_create.user_id, auth_source=AllowedAuthSchemeType.basic
+        )
+        if existing is not None:
+            return None
+        user_auth = UserAuth.from_update_or_create_object(user_auth_create)
+        self.session.add(user_auth)
+        self.session.add(audit_event)
+        await self.session.commit()
+        await self.session.refresh(user_auth)
+        return user_auth
+
     async def create_api_token_with_audit_event(
         self, token_create: UserAuthCreate, audit_event
     ) -> UserAuth:

@@ -11,7 +11,13 @@ import importlib
 import pydantic
 import yaml
 
-from medlogserver.access.provisioning import ProvisioningFileError, provision_grant
+from medlogserver.access.provisioning import (
+    ProvisioningFileError,
+    provision_grant,
+    provision_password_login,
+    provision_study,
+    provision_user,
+)
 from medlogserver.config import Config
 from medlogserver.db._base_crud import CRUDBase
 from medlogserver.db._session import get_async_session_context
@@ -25,6 +31,9 @@ from medlogserver.db.user_auth import UserAuthCRUD
 from medlogserver.db.worker_job import WorkerJobCRUD
 from medlogserver.log import get_logger
 from medlogserver.model.access_grant import AccessGrantProvisioning
+from medlogserver.model.study import StudyCreate
+from medlogserver.model.user import UserCreate
+from medlogserver.model.user_auth import AllowedAuthSchemeType, UserAuthCreate
 from medlogserver.utils import to_path
 from medlogserver.worker.task import TaskBase
 
@@ -94,8 +103,23 @@ class DataProvisioner:
         for entry in entries:
             item = self._validate(model_class, entry)
             async with get_async_session_context() as session:
-                async with crud_class.crud_context(session) as crud:
-                    await crud.create(item, exists_ok=True)
+                await self._create_unless_exists(crud_class, item, session)
+
+    async def _create_unless_exists(self, crud_class: Type[CRUDBase], item, session):
+        # Accounts, password logins and studies get the audit event the same change through
+        # the API writes. Study data and worker jobs have no audit event anywhere, so the
+        # other entries are only inserted.
+        if isinstance(item, UserCreate):
+            await provision_user(item, UserCRUD(session))
+        elif isinstance(item, StudyCreate):
+            await provision_study(item, StudyCRUD(session))
+        elif (
+            isinstance(item, UserAuthCreate)
+            and item.auth_source_type == AllowedAuthSchemeType.basic
+        ):
+            await provision_password_login(item, UserAuthCRUD(session), UserCRUD(session))
+        else:
+            await crud_class(session).create(item, exists_ok=True)
 
     def _validate(self, model_class: Type[pydantic.BaseModel], entry: Dict[str, Any]):
         if not isinstance(entry, dict):

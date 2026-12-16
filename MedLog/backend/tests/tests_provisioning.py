@@ -135,6 +135,105 @@ def test_configured_provisioning_files_are_loaded_at_start(sqlite_database, monk
     assert stored_grants(instance) == {("provisioned", "admin", "instance", None, "provisioning")}
 
 
+def _creation_events(instance: Instance) -> list:
+    creation_actions = {
+        AuditAction.USER_CREATED,
+        AuditAction.PASSWORD_SET,
+        AuditAction.STUDY_CREATED,
+    }
+    return [event for event in instance.audit_events() if event.action in creation_actions]
+
+
+def test_provisioned_account_password_and_study_are_recorded_once_in_the_audit_log(
+    sqlite_database, monkeypatch, tmp_path
+):
+    instance = Instance(monkeypatch)
+    path = write_file(
+        tmp_path,
+        [
+            {"medlogserver.model.user.UserCreate": [{"id": USER_ID, "user_name": "provisioned"}]},
+            {
+                "medlogserver.model.user_auth.UserAuthCreate": [
+                    {"user_id": USER_ID, "auth_source_type": "basic", "basic_password": "x" * 12}
+                ]
+            },
+            {
+                "medlogserver.model.study.StudyCreate": [
+                    {"id": STUDY_ID, "display_name": "Provisioned", "no_permissions": True}
+                ]
+            },
+        ],
+    )
+    for _ in range(2):
+        instance._run(DataProvisioner(path).run())
+
+    events = {event.action: event for event in _creation_events(instance)}
+    assert len(_creation_events(instance)) == len(events) == 3
+    assert {event.actor_kind for event in events.values()} == {AuditActorKind.CONFIG}
+    assert {event.actor_user_id for event in events.values()} == {None}
+    user_created = events[AuditAction.USER_CREATED]
+    assert user_created.target_user_id == uuid.UUID(USER_ID)
+    assert user_created.details == {
+        "user_name": "provisioned",
+        "with_password": False,
+        "via": "provisioning",
+    }
+    password_set = events[AuditAction.PASSWORD_SET]
+    assert password_set.target_user_id == uuid.UUID(USER_ID)
+    assert password_set.details == {"user_name": "provisioned", "via": "provisioning"}
+    study_created = events[AuditAction.STUDY_CREATED]
+    assert study_created.study_id == uuid.UUID(STUDY_ID)
+    assert study_created.details == {
+        "via": "provisioning",
+        "study_key": "provisioned",
+        "no_permissions": True,
+    }
+
+
+def test_account_and_study_whose_name_is_taken_are_left_alone_without_an_audit_event(
+    sqlite_database, monkeypatch, tmp_path
+):
+    instance = Instance(monkeypatch)
+    instance.add_user("provisioned")
+    instance.add_study()
+    path = write_file(
+        tmp_path,
+        [
+            {"medlogserver.model.user.UserCreate": [{"id": USER_ID, "user_name": "provisioned"}]},
+            {
+                "medlogserver.model.study.StudyCreate": [
+                    {"id": STUDY_ID, "display_name": "Rules study"}
+                ]
+            },
+        ],
+    )
+
+    instance._run(DataProvisioner(path).run())
+
+    assert instance.stored_user("provisioned").id != uuid.UUID(USER_ID)
+    assert _creation_events(instance) == []
+
+
+def test_password_login_for_a_missing_account_stops_the_start(
+    sqlite_database, monkeypatch, tmp_path
+):
+    instance = Instance(monkeypatch)
+    path = write_file(
+        tmp_path,
+        [
+            {
+                "medlogserver.model.user_auth.UserAuthCreate": [
+                    {"user_id": USER_ID, "auth_source_type": "basic", "basic_password": "x" * 12}
+                ]
+            }
+        ],
+    )
+    with pytest.raises(ProvisioningFileError) as refusal:
+        instance._run(DataProvisioner(path).run())
+    assert "No user" in str(refusal.value)
+    assert _creation_events(instance) == []
+
+
 @pytest.mark.parametrize(
     "items, expected_message",
     [

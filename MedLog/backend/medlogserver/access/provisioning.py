@@ -1,16 +1,20 @@
-"""Grants from provisioning files (`APP_PROVISIONING_DATA_YAML_FILES`).
+"""Accounts, password logins, studies and grants from provisioning files
+(`APP_PROVISIONING_DATA_YAML_FILES`).
 
-A grant in a provisioning file behaves like every other entry there: at every start it is
-created if it is missing, otherwise it is left alone. It carries the source `provisioning` and
-can be revoked in MedLog like a manual grant; as long as it stays in the file, the next start
-gives it again (with an audit event).
+Every entry in a provisioning file is created at start if it is missing, otherwise it is left
+alone. Creating one of these writes an audit event with the actor kind `config`, like the same
+change through the API would; an entry that exists already writes nothing.
+
+A grant carries the source `provisioning` and can be revoked in MedLog like a manual grant; as
+long as it stays in the file, the next start gives it again (with an audit event).
 """
 
 from medlogserver.access.audit import audit_event_without_user, grant_audit_fields
 from medlogserver.access.roles import ROLES, GrantScope, GrantSource
 from medlogserver.db.access_grant import AccessGrantCRUD
-from medlogserver.db.study import StudyCRUD
+from medlogserver.db.study import NameOrKeyConflict, StudyCRUD
 from medlogserver.db.user import UserCRUD
+from medlogserver.db.user_auth import UserAuthCRUD
 from medlogserver.log import get_logger
 from medlogserver.model.access_grant import (
     AccessGrant,
@@ -18,6 +22,9 @@ from medlogserver.model.access_grant import (
     AuditAction,
     AuditActorKind,
 )
+from medlogserver.model.study import StudyCreate
+from medlogserver.model.user import UserCreate
+from medlogserver.model.user_auth import UserAuthCreate
 
 log = get_logger()
 
@@ -29,6 +36,81 @@ class ProvisioningFileError(ValueError):
 
 class _CreatedConcurrently(Exception):
     """Another process starting at the same time created the same grant first."""
+
+
+class _AlreadyProvisioned(Exception):
+    """The account or study of the entry exists already, so provisioning leaves it alone."""
+
+
+# Tells these events apart from other changes with the actor kind `config`, such as the
+# account of ADMIN_USER_NAME.
+_PROVISIONING_DETAILS = {"via": "provisioning"}
+
+
+async def provision_user(entry: UserCreate, user_crud: UserCRUD) -> bool:
+    """Create the account if neither its id nor its user name is taken. Whether it was
+    created."""
+    event = audit_event_without_user(
+        AuditActorKind.CONFIG,
+        AuditAction.USER_CREATED,
+        details={"user_name": entry.user_name, "with_password": False, **_PROVISIONING_DETAILS},
+    )
+    try:
+        await user_crud.create_with_password(
+            entry, None, event, exception_if_exists=_AlreadyProvisioned()
+        )
+    except _AlreadyProvisioned:
+        return False
+    log.info(f"Provisioning created the account '{entry.user_name}'.")
+    return True
+
+
+async def provision_password_login(
+    entry: UserAuthCreate, user_auth_crud: UserAuthCRUD, user_crud: UserCRUD
+) -> bool:
+    """Create the basic password login unless the account has one already. Whether it was
+    created."""
+    user = await user_crud.get(entry.user_id, show_deactivated=True)
+    if user is None:
+        raise ProvisioningFileError(
+            f"No user with id '{entry.user_id}'. Provision the user before its password login."
+        )
+    event = audit_event_without_user(
+        AuditActorKind.CONFIG,
+        AuditAction.PASSWORD_SET,
+        target_user_id=user.id,
+        details={"user_name": user.user_name, **_PROVISIONING_DETAILS},
+    )
+    created = await user_auth_crud.create_password_login_with_audit_event_unless_exists(
+        entry, event
+    )
+    if created is None:
+        return False
+    log.info(f"Provisioning set a password for the account '{user.user_name}'.")
+    return True
+
+
+async def provision_study(entry: StudyCreate, study_crud: StudyCRUD) -> bool:
+    """Create the study if neither its id, its name nor its key is taken. Whether it was
+    created."""
+    if entry.id is not None and await study_crud.get(entry.id, show_deactivated=True):
+        return False
+    event = audit_event_without_user(
+        AuditActorKind.CONFIG, AuditAction.STUDY_CREATED, details=dict(_PROVISIONING_DETAILS)
+    )
+    already_provisioned = _AlreadyProvisioned()
+    try:
+        study = await study_crud.create_with_audit_event(
+            entry,
+            event,
+            conflicts=NameOrKeyConflict(
+                name_taken=already_provisioned, key_taken=already_provisioned
+            ),
+        )
+    except _AlreadyProvisioned:
+        return False
+    log.info(f"Provisioning created the study '{study.display_name}' ({study.key}).")
+    return True
 
 
 def assert_provisioned_grant_is_valid(entry: AccessGrantProvisioning) -> GrantScope:
