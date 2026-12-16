@@ -121,7 +121,7 @@ A token never has more rights than you have at the moment it is used: if you los
 
 ## Revoking tokens of other users
 
-User managers and admins can list and revoke the tokens of other users, for example when a token leaked or a person leaves the project. The tokens of accounts with rights beyond single studies (admins, user managers, study coordinators, exporters of all studies) can only be revoked by an admin; a user manager gets `403` with `"reason": "privileged_target"`.
+User managers and admins can list and revoke the tokens of other users, for example when a token leaked or a person leaves the project. The tokens of accounts with any role on all studies or on the instance (for example admins, user managers, study coordinators) can only be revoked by an admin; a user manager gets `403` with `"reason": "privileged_target"`.
 
 | Method and path | What it does |
 |---|---|

@@ -1,6 +1,6 @@
 """The scope of managed API tokens: a preset, optionally limited to selected studies.
 
-The resolver applies the scope (see `resolver.py`, step 7). This module stores and reads it,
+The resolver applies the scope (see `resolver.py`, step 6). This module stores and reads it,
 checks a scope for a new token, and explains refusals: when the user holds a right but the token
 does not, the refusal says so, instead of naming roles the user already has.
 
