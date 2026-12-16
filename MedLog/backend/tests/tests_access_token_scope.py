@@ -282,7 +282,7 @@ def test_api_token_on_a_browser_only_route_is_refused_as_token_scope():
     assert "Anmeldung im Browser" in raised.value.detail
 
 
-def test_stored_scope_round_trip():
+def test_token_without_stored_scope_keeps_full_rights_and_stored_scope_reads_back_unchanged():
     assert read_stored_token_scope(_managed_token()) is None
     token_scope = TokenScope(preset=TokenPreset.EXPORT, studies=frozenset({STUDY_A, STUDY_B}))
     assert read_stored_token_scope(_managed_token(token_scope)) == token_scope

@@ -151,16 +151,16 @@ def test_study_route_without_study_view_answers_404(client_for):
 
 def test_study_route_with_capability_passes(client_for):
     client = client_for(_context((RoleKey.EXPORTER, GrantScope.STUDY, STUDY_A)))
-    res = client.get(f"/api/study/{STUDY_A}/data")
-    assert res.status_code == 200
-    assert res.json() == {"study_id": str(STUDY_A), "can_export": True}
+    response = client.get(f"/api/study/{STUDY_A}/data")
+    assert response.status_code == 200
+    assert response.json() == {"study_id": str(STUDY_A), "can_export": True}
 
 
 def test_missing_capability_answers_403_with_reason_and_roles(client_for):
     client = client_for(_context((RoleKey.VIEWER, GrantScope.STUDY, STUDY_A)))
-    res = client.post(f"/api/study/{STUDY_A}/data")
-    assert res.status_code == 403
-    body = res.json()
+    response = client.post(f"/api/study/{STUDY_A}/data")
+    assert response.status_code == 403
+    body = response.json()
     assert body["reason"] == "missing_capability"
     assert body["missing_capability"] == "data.write"
     assert body["roles_providing_it"] == ["Interviewer:in", "Studienleitung", "Administration"]
@@ -171,9 +171,9 @@ def test_missing_capability_answers_403_with_reason_and_roles(client_for):
 def test_capability_blocked_by_deactivation_answers_study_deactivated(client_for):
     client = client_for(_context((RoleKey.INTERVIEWER, GrantScope.STUDY, DEACTIVATED_STUDY)))
     assert client.get(f"/api/study/{DEACTIVATED_STUDY}/data").status_code == 200
-    res = client.post(f"/api/study/{DEACTIVATED_STUDY}/data")
-    assert res.status_code == 403
-    body = res.json()
+    response = client.post(f"/api/study/{DEACTIVATED_STUDY}/data")
+    assert response.status_code == 403
+    body = response.json()
     assert body["reason"] == "study_deactivated"
     assert body["study_deactivated"] is True
     # the capability is held, only the deactivation blocks it
@@ -183,9 +183,9 @@ def test_capability_blocked_by_deactivation_answers_study_deactivated(client_for
 
 def test_active_flag_refuses_deactivated_study_even_for_admin(client_for):
     client = client_for(_context((RoleKey.ADMIN, GrantScope.INSTANCE, None)))
-    res = client.post(f"/api/study/{DEACTIVATED_STUDY}/event")
-    assert res.status_code == 403
-    assert res.json()["reason"] == "study_deactivated"
+    response = client.post(f"/api/study/{DEACTIVATED_STUDY}/event")
+    assert response.status_code == 403
+    assert response.json()["reason"] == "study_deactivated"
     # without the flag the same capability passes: the study can be reactivated
     assert client.patch(f"/api/study/{DEACTIVATED_STUDY}").status_code == 200
     assert client.post(f"/api/study/{STUDY_A}/event").status_code == 200
@@ -195,9 +195,9 @@ def test_active_route_names_the_missing_capability_when_reactivating_would_not_h
     client_for,
 ):
     client = client_for(_context((RoleKey.VIEWER, GrantScope.STUDY, DEACTIVATED_STUDY)))
-    res = client.post(f"/api/study/{DEACTIVATED_STUDY}/event")
-    assert res.status_code == 403
-    body = res.json()
+    response = client.post(f"/api/study/{DEACTIVATED_STUDY}/event")
+    assert response.status_code == 403
+    body = response.json()
     assert body["reason"] == "missing_capability"
     assert body["missing_capability"] == "study.configure"
     assert "study_deactivated" not in body
@@ -219,8 +219,8 @@ def test_study_rule_reads_the_study_only_from_the_path(client_for):
     app.dependency_overrides[get_access_context] = lambda: _context(
         (RoleKey.VIEWER, GrantScope.STUDY, STUDY_A)
     )
-    res = TestClient(app).get(f"/api/no-study-in-path?study_id={STUDY_A}")
-    assert res.status_code == 422
+    response = TestClient(app).get(f"/api/no-study-in-path?study_id={STUDY_A}")
+    assert response.status_code == 422
 
 
 def test_global_route_refuses_user_without_the_instance_capability(client_for):
@@ -230,9 +230,11 @@ def test_global_route_refuses_user_without_the_instance_capability(client_for):
         .status_code
         == 200
     )
-    res = client_for(_context((RoleKey.STUDY_ADMIN, GrantScope.STUDY, STUDY_A))).get("/api/user")
-    assert res.status_code == 403
-    assert res.json()["missing_capability"] == "user.read"
+    response = client_for(_context((RoleKey.STUDY_ADMIN, GrantScope.STUDY, STUDY_A))).get(
+        "/api/user"
+    )
+    assert response.status_code == 403
+    assert response.json()["missing_capability"] == "user.read"
 
 
 def test_any_study_route_ignores_capabilities_suppressed_by_deactivation(client_for):
@@ -268,7 +270,7 @@ def test_login_only_route_hands_the_users_context_to_the_handler(client_for):
     assert client_for(context).get("/api/user/me").json() == {"user_id": str(context.user_id)}
 
 
-def test_in_handler_route_with_alternatives(client_for):
+def test_in_handler_route_passes_with_any_alternative_capability_and_refuses_without(client_for):
     assert (
         client_for(_context((RoleKey.STUDY_ADMIN, GrantScope.STUDY, STUDY_A)))
         .get("/api/directory")
@@ -281,11 +283,11 @@ def test_in_handler_route_with_alternatives(client_for):
         .status_code
         == 200
     )
-    res = client_for(_context((RoleKey.INTERVIEWER, GrantScope.STUDY, STUDY_A))).get(
+    response = client_for(_context((RoleKey.INTERVIEWER, GrantScope.STUDY, STUDY_A))).get(
         "/api/directory"
     )
-    assert res.status_code == 403
-    assert res.json()["reason"] == "missing_capability"
+    assert response.status_code == 403
+    assert response.json()["reason"] == "missing_capability"
 
 
 def test_registry_detects_an_in_handler_route_that_forgets_the_check():
@@ -344,7 +346,11 @@ def test_in_handler_route_that_returns_unchecked_is_logged(client_for, monkeypat
     from medlogserver.access import guards
 
     logged = []
-    monkeypatch.setattr(guards.log, "error", lambda msg, *a, **kw: logged.append(msg))
+    monkeypatch.setattr(
+        guards.log,
+        "error",
+        lambda message, *arguments, **keyword_arguments: logged.append(message),
+    )
     client = client_for(_context((RoleKey.ADMIN, GrantScope.INSTANCE, None)))
     assert client.get("/api/forgot-to-check").status_code == 200
     assert len(logged) == 1 and "without an access check" in logged[0]
@@ -397,6 +403,6 @@ def test_route_registry_lists_the_rules_of_every_route():
         Capability.USER_READ,
         Capability.ACCESS_MANAGE,
     }
-    used = [rule for rs in rules.values() for rule in rs]
+    used = [rule for route_rules in rules.values() for rule in route_rules]
     assert Capability.EXPORT_RUN in unused_capabilities(used)
     assert Capability.DATA_READ not in unused_capabilities(used)

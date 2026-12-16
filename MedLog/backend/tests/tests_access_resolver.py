@@ -50,10 +50,10 @@ STUDIES = [
 ]
 CLOSED_ACTIVE = (STUDY_A, STUDY_B)
 
-VIEWER_CAPS = {Capability.STUDY_VIEW, Capability.DATA_READ}
-INTERVIEWER_CAPS = {Capability.STUDY_VIEW, Capability.DATA_READ, Capability.DATA_WRITE}
-EXPORTER_CAPS = {Capability.STUDY_VIEW, Capability.DATA_READ, Capability.EXPORT_RUN}
-OPEN_CAPS = INTERVIEWER_CAPS | {Capability.EXPORT_RUN}
+VIEWER_CAPABILITIES = {Capability.STUDY_VIEW, Capability.DATA_READ}
+INTERVIEWER_CAPABILITIES = {Capability.STUDY_VIEW, Capability.DATA_READ, Capability.DATA_WRITE}
+EXPORTER_CAPABILITIES = {Capability.STUDY_VIEW, Capability.DATA_READ, Capability.EXPORT_RUN}
+OPEN_STUDY_CAPABILITIES = INTERVIEWER_CAPABILITIES | {Capability.EXPORT_RUN}
 BLOCKED = {Capability.DATA_WRITE, Capability.DATA_MANAGE}
 
 
@@ -192,9 +192,9 @@ def test_export_is_explained_with_the_roles_that_provide_it():
 @pytest.mark.parametrize(
     "role, expected",
     [
-        (RoleKey.VIEWER, VIEWER_CAPS),
-        (RoleKey.INTERVIEWER, INTERVIEWER_CAPS),
-        (RoleKey.EXPORTER, EXPORTER_CAPS),
+        (RoleKey.VIEWER, VIEWER_CAPABILITIES),
+        (RoleKey.INTERVIEWER, INTERVIEWER_CAPABILITIES),
+        (RoleKey.EXPORTER, EXPORTER_CAPABILITIES),
         (RoleKey.STUDY_ADMIN, set(STUDY_CAPABILITIES)),
     ],
 )
@@ -204,16 +204,16 @@ def test_study_role_applies_only_to_its_study(role, expected):
     assert access.study(STUDY_B) is None
     assert access.study(DEACTIVATED_STUDY) is None
     # the open study is reachable for everybody, independent of the grant on A
-    assert capabilities(access, OPEN_STUDY) == OPEN_CAPS
+    assert capabilities(access, OPEN_STUDY) == OPEN_STUDY_CAPABILITIES
     assert access.instance_capabilities == frozenset()
 
 
 @pytest.mark.parametrize(
     "role, expected",
     [
-        (RoleKey.VIEWER, VIEWER_CAPS),
-        (RoleKey.INTERVIEWER, INTERVIEWER_CAPS),
-        (RoleKey.EXPORTER, EXPORTER_CAPS),
+        (RoleKey.VIEWER, VIEWER_CAPABILITIES),
+        (RoleKey.INTERVIEWER, INTERVIEWER_CAPABILITIES),
+        (RoleKey.EXPORTER, EXPORTER_CAPABILITIES),
         (RoleKey.STUDY_ADMIN, set(STUDY_CAPABILITIES)),
     ],
 )
@@ -315,7 +315,7 @@ def test_user_manager_has_no_data_and_no_export():
 def test_open_study_access_applies_to_user_manager_and_coordinator_too():
     for role in (RoleKey.USER_MANAGER, RoleKey.STUDY_COORDINATOR):
         access = run(grant(role, scope=GrantScope.INSTANCE))
-        assert OPEN_CAPS <= capabilities(access, OPEN_STUDY)
+        assert OPEN_STUDY_CAPABILITIES <= capabilities(access, OPEN_STUDY)
 
 
 # ── union of several grants ───────────────────────────────────────────────────
@@ -327,8 +327,8 @@ def test_rights_are_the_union_of_all_grants():
         grant(RoleKey.EXPORTER, study=STUDY_A),
         grant(RoleKey.INTERVIEWER, study=STUDY_B),
     )
-    assert capabilities(access, STUDY_A) == EXPORTER_CAPS
-    assert capabilities(access, STUDY_B) == INTERVIEWER_CAPS
+    assert capabilities(access, STUDY_A) == EXPORTER_CAPABILITIES
+    assert capabilities(access, STUDY_B) == INTERVIEWER_CAPABILITIES
 
 
 def test_study_grant_and_all_studies_grant_add_up():
@@ -336,8 +336,8 @@ def test_study_grant_and_all_studies_grant_add_up():
         grant(RoleKey.INTERVIEWER, study=STUDY_A),
         grant(RoleKey.EXPORTER, scope=GrantScope.ALL_STUDIES),
     )
-    assert capabilities(access, STUDY_A) == INTERVIEWER_CAPS | EXPORTER_CAPS
-    assert capabilities(access, STUDY_B) == EXPORTER_CAPS
+    assert capabilities(access, STUDY_A) == INTERVIEWER_CAPABILITIES | EXPORTER_CAPABILITIES
+    assert capabilities(access, STUDY_B) == EXPORTER_CAPABILITIES
 
 
 def test_same_role_from_two_sources_is_reported_twice():
@@ -347,7 +347,7 @@ def test_same_role_from_two_sources_is_reported_twice():
     )
     sources = sorted(assignment.source for assignment in access.study(STUDY_A).roles)
     assert sources == ["manual", "oidc:keycloak"]
-    assert capabilities(access, STUDY_A) == INTERVIEWER_CAPS
+    assert capabilities(access, STUDY_A) == INTERVIEWER_CAPABILITIES
 
 
 def test_study_roles_name_where_they_come_from():
@@ -370,7 +370,7 @@ def test_study_roles_name_where_they_come_from():
 
 def test_open_study_gives_every_user_interviewer_and_export():
     access = run()
-    assert capabilities(access, OPEN_STUDY) == OPEN_CAPS
+    assert capabilities(access, OPEN_STUDY) == OPEN_STUDY_CAPABILITIES
     roles = access.study(OPEN_STUDY).roles
     assert {(assignment.role, assignment.source) for assignment in roles} == {
         ("interviewer", GrantSource.OPEN_ACCESS),
@@ -391,7 +391,7 @@ def test_open_study_does_not_give_study_admin_rights():
 
 def test_explicit_viewer_grant_can_not_restrict_on_an_open_study():
     access = run(grant(RoleKey.VIEWER, study=OPEN_STUDY))
-    assert capabilities(access, OPEN_STUDY) == OPEN_CAPS
+    assert capabilities(access, OPEN_STUDY) == OPEN_STUDY_CAPABILITIES
 
 
 def test_study_admin_on_open_study_keeps_all_study_capabilities():
@@ -412,10 +412,10 @@ def test_deactivated_user_has_no_rights_at_all():
 @pytest.mark.parametrize(
     "grants, granted",
     [
-        ([grant(RoleKey.INTERVIEWER, study=DEACTIVATED_STUDY)], INTERVIEWER_CAPS),
+        ([grant(RoleKey.INTERVIEWER, study=DEACTIVATED_STUDY)], INTERVIEWER_CAPABILITIES),
         ([grant(RoleKey.STUDY_ADMIN, study=DEACTIVATED_STUDY)], set(STUDY_CAPABILITIES)),
         ([grant(RoleKey.ADMIN, scope=GrantScope.INSTANCE)], set(STUDY_CAPABILITIES)),
-        ([grant(RoleKey.EXPORTER, study=DEACTIVATED_STUDY)], EXPORTER_CAPS),
+        ([grant(RoleKey.EXPORTER, study=DEACTIVATED_STUDY)], EXPORTER_CAPABILITIES),
     ],
 )
 def test_deactivated_study_suppresses_data_changes_for_everybody(grants, granted):
@@ -430,7 +430,7 @@ def test_deactivated_study_suppresses_data_changes_for_everybody(grants, granted
     )
 
 
-def test_open_and_deactivated_study():
+def test_open_deactivated_study_keeps_reading_and_export_but_suppresses_data_write():
     access = run(studies=[StudyState(OPEN_STUDY, no_permissions=True, deactivated=True)])
     study = access.study(OPEN_STUDY)
     assert set(study.capabilities) == {
@@ -529,12 +529,12 @@ def test_no_token_scope_means_full_rights():
 @pytest.mark.parametrize(
     "preset, role, expected",
     [
-        (TokenPreset.READ, RoleKey.STUDY_ADMIN, VIEWER_CAPS),
-        (TokenPreset.READ, RoleKey.EXPORTER, VIEWER_CAPS),
-        (TokenPreset.EXPORT, RoleKey.STUDY_ADMIN, EXPORTER_CAPS),
-        (TokenPreset.EXPORT, RoleKey.INTERVIEWER, VIEWER_CAPS),
-        (TokenPreset.EXPORT, RoleKey.EXPORTER, EXPORTER_CAPS),
-        (TokenPreset.FULL, RoleKey.INTERVIEWER, INTERVIEWER_CAPS),
+        (TokenPreset.READ, RoleKey.STUDY_ADMIN, VIEWER_CAPABILITIES),
+        (TokenPreset.READ, RoleKey.EXPORTER, VIEWER_CAPABILITIES),
+        (TokenPreset.EXPORT, RoleKey.STUDY_ADMIN, EXPORTER_CAPABILITIES),
+        (TokenPreset.EXPORT, RoleKey.INTERVIEWER, VIEWER_CAPABILITIES),
+        (TokenPreset.EXPORT, RoleKey.EXPORTER, EXPORTER_CAPABILITIES),
+        (TokenPreset.FULL, RoleKey.INTERVIEWER, INTERVIEWER_CAPABILITIES),
     ],
 )
 def test_token_preset_intersects_the_user_rights(preset, role, expected):
@@ -546,7 +546,7 @@ def test_token_preset_intersects_the_user_rights(preset, role, expected):
 def test_restricted_token_never_carries_instance_capabilities(preset):
     access = run(grant(RoleKey.ADMIN, scope=GrantScope.INSTANCE), token=TokenScope(preset=preset))
     assert access.instance_capabilities == frozenset()
-    assert capabilities(access, STUDY_A) <= EXPORTER_CAPS
+    assert capabilities(access, STUDY_A) <= EXPORTER_CAPABILITIES
 
 
 def test_full_token_limited_to_studies_loses_instance_capabilities():
@@ -565,7 +565,7 @@ def test_token_study_list_limits_every_source():
         grant(RoleKey.INTERVIEWER, study=STUDY_B),
         token=TokenScope(preset=TokenPreset.EXPORT, studies=frozenset({STUDY_A})),
     )
-    assert capabilities(access, STUDY_A) == EXPORTER_CAPS
+    assert capabilities(access, STUDY_A) == EXPORTER_CAPABILITIES
     assert access.study(STUDY_B) is None
     # the open study is a source too
     assert access.study(OPEN_STUDY) is None
@@ -574,10 +574,10 @@ def test_token_study_list_limits_every_source():
 
 def test_token_preset_applies_to_open_study_access():
     access = run(token=TokenScope(preset=TokenPreset.READ))
-    assert capabilities(access, OPEN_STUDY) == VIEWER_CAPS
+    assert capabilities(access, OPEN_STUDY) == VIEWER_CAPABILITIES
 
 
-def test_token_scope_json_round_trip():
+def test_token_scope_survives_json_unchanged_and_refuses_unknown_presets():
     assert TokenScope.from_json(None) is None
     assert TokenScope.from_json({}) is None
     assert TokenScope.from_json({"preset": "read"}) == TokenScope(preset=TokenPreset.READ)

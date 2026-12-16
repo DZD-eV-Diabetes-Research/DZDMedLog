@@ -438,13 +438,13 @@ def test_token_without_preset_has_all_rights_of_its_owner(token_owner):
     assert created["study_ids"] is None
     token = created["token"]
     assert _status(f"api/study/{studies['A']}/export", access_token=token).status_code == 200
-    res = _status(
+    response = _status(
         f"api/study/{studies['A']}/event",
         "post",
         access_token=token,
         json={"name": unique_name("event")},
     )
-    assert res.status_code == 200, res.text
+    assert response.status_code == 200, response.text
     assert _status("api/user/me", "patch", access_token=token, json={}).status_code == 200
 
 
@@ -489,8 +489,8 @@ def test_export_token_exports_but_does_not_configure_the_study(token_owner):
     session, _, studies = token_owner
     token = _create_token(session, preset="export")["token"]
     for study in ("A", "B"):
-        res = _status(f"api/study/{studies[study]}/export", access_token=token)
-        assert res.status_code == 200, res.text
+        response = _status(f"api/study/{studies[study]}/export", access_token=token)
+        assert response.status_code == 200, response.text
     _assert_token_refusal(
         _status(
             f"api/study/{studies['A']}/event",
@@ -507,13 +507,13 @@ def test_token_limited_to_studies_reaches_only_those(token_owner):
     token = _create_token(session, study_ids=[str(studies["A"])])["token"]
     visible = _status("api/study", access_token=token).json()["items"]
     assert [study["id"] for study in visible] == [str(studies["A"])]
-    res = _status(
+    response = _status(
         f"api/study/{studies['A']}/event",
         "post",
         access_token=token,
         json={"name": unique_name("event")},
     )
-    assert res.status_code == 200, res.text
+    assert response.status_code == 200, response.text
     _assert_token_refusal(_status(f"api/study/{studies['B']}/export", access_token=token), "full")
     # a study the owner can not see stays hidden
     assert _status(f"api/study/{studies['C']}/export", access_token=token).status_code == 404
@@ -521,14 +521,14 @@ def test_token_limited_to_studies_reaches_only_those(token_owner):
 
 def test_token_can_not_name_a_study_its_owner_can_not_see(token_owner):
     session, _, studies = token_owner
-    res = _status(
+    response = _status(
         "api/user/me/api-token",
         "post",
         session=session,
         json={"name": "foreign study", "study_ids": [str(studies["A"]), str(studies["C"])]},
     )
-    assert res.status_code == 422, res.text
-    assert str(studies["C"]) in res.text
+    assert response.status_code == 422, response.text
+    assert str(studies["C"]) in response.text
 
 
 # ── In-process: feature switched off ─────────────────────────────────────────
