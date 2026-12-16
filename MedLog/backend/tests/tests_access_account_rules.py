@@ -126,6 +126,16 @@ def _set_password(instance: Instance):
     )
 
 
+def _update_profile(instance: Instance):
+    client = instance.as_user("admin", raise_server_exceptions=False)
+    return (
+        lambda: client.patch(
+            f"/api/user/{instance.users['target'].id}", json={"email": "neu@example.org"}
+        ),
+        lambda: instance.stored_user("target").email is None,
+    )
+
+
 def _deactivate(instance: Instance):
     return (
         lambda: instance.put_deactivated("admin", "target", True, raise_server_exceptions=False),
@@ -234,6 +244,7 @@ def _change_write_fails(monkeypatch):
         _revoke_grant,
         _create_user,
         _set_password,
+        _update_profile,
         _deactivate,
         _revoke_token,
         _patch_study("deactivated"),
@@ -268,6 +279,58 @@ def test_change_and_its_audit_event_are_stored_together(
     assert response.status_code in (200, 201, 204), response.text
     assert not is_unchanged()
     assert len(instance.audit_events()) == 1
+
+
+# ── profile changes by user management ───────────────────────────────────────
+
+
+def test_profile_change_by_user_management_records_old_and_new_values_of_changed_fields(
+    sqlite_database, monkeypatch
+):
+    instance = Instance(monkeypatch)
+    instance.add_user("user-manager")
+    instance.grant("user-manager", "user_manager")
+    instance.add_user("target")
+    client = instance.as_user("user-manager")
+    target_id = instance.users["target"].id
+    response = client.patch(f"/api/user/{target_id}", json={"display_name": "Clara"})
+    assert response.status_code == 200, response.text
+
+    # display_name is sent again unchanged and must not show up as a change.
+    response = client.patch(
+        f"/api/user/{target_id}",
+        json={"email": "clara@example.org", "is_email_verified": True, "display_name": "Clara"},
+    )
+
+    assert response.status_code == 200, response.text
+    events = instance.audit_events()
+    assert len(events) == 2, "one event per request that changed something"
+    [event] = [event for event in events if "email" in event.details["changes"]]
+    assert event.action == "user_updated"
+    assert event.actor_user_id == instance.users["user-manager"].id
+    assert event.target_user_id == target_id
+    assert event.details == {
+        "user_name": "target",
+        "changes": {
+            "email": {"old": None, "new": "clara@example.org"},
+            "is_email_verified": {"old": False, "new": True},
+        },
+    }
+
+
+def test_profile_update_without_a_real_change_writes_no_audit_event(sqlite_database, monkeypatch):
+    instance = Instance(monkeypatch)
+    instance.add_user("admin")
+    instance.grant("admin", "admin")
+    instance.add_user("target")
+    client = instance.as_user("admin")
+    target_id = instance.users["target"].id
+
+    for body in ({}, {"is_email_verified": False}):
+        response = client.patch(f"/api/user/{target_id}", json=body)
+        assert response.status_code == 200, response.text
+
+    assert instance.audit_events() == []
 
 
 # ── identity provider mode ────────────────────────────────────────────────────

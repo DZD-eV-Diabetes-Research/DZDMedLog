@@ -234,13 +234,32 @@ async def update_user(
     ),
     user_crud: UserCRUD = Depends(UserCRUD.get_crud),
     grant_crud: AccessGrantCRUD = Depends(AccessGrantCRUD.get_crud),
+    audit_crud: AccessAuditEventCRUD = Depends(AccessAuditEventCRUD.get_crud),
 ) -> User:
     check.require_global(Capability.USER_MANAGE)
     target = await user_crud.get(
         user_id, show_deactivated=True, raise_exception_if_none=_user_not_found()
     )
     assert_can_change_account(check, await is_privileged_account(grant_crud, target))
+    # Compared before the update, which changes `target` in place.
+    changes = _changed_profile_fields(target, patched_user)
+    if changes:
+        audit_crud.add_to_transaction(
+            account_audit_event(
+                check.context, AuditAction.USER_UPDATED, target, details={"changes": changes}
+            )
+        )
     return await user_crud.update(user_update=patched_user.to_user_update(), user_id=user_id)
+
+
+def _changed_profile_fields(target: User, patched_user: UserProfileUpdate) -> dict:
+    """Old and new value of every field the update really changes. The email is a login
+    name, so the audit log must show what it was before."""
+    return {
+        field: {"old": getattr(target, field), "new": new_value}
+        for field, new_value in patched_user.model_dump(exclude_unset=True).items()
+        if getattr(target, field) != new_value
+    }
 
 
 @fast_api_user_manage_router.put(

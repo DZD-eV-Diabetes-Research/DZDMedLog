@@ -108,6 +108,9 @@ class AuditAction:
     USER_CREATED = "user_created"
     USER_DEACTIVATED = "user_deactivated"
     USER_REACTIVATED = "user_reactivated"
+    # Profile fields (email, display name, email verified) changed by user management. The
+    # details hold the old and new value of each changed field.
+    USER_UPDATED = "user_updated"
     PASSWORD_SET = "password_set"
     TOKEN_CREATED = "token_created"
     TOKEN_REVOKED = "token_revoked"
