@@ -4,6 +4,7 @@ In-process. The login flow against the OIDC mock is covered in `tests_oidc_mappi
 """
 
 import asyncio
+import logging
 import uuid
 
 import pytest
@@ -83,11 +84,33 @@ def test_mapping_references_find_studies_by_key_before_display_name():
         StudyReferenceTarget(STUDY_B, key="beta", display_name="Alpha"),
     ]
     matches, by_display_name, unmatched = match_study_references(
-        ["alpha", "Alpha", "Gamma"], studies
+        ["alpha", "Alpha", "Gamma"], studies, "IdP One"
     )
     assert matches == {"alpha": STUDY_A, "Alpha": STUDY_B}
     assert by_display_name == ["Alpha"]
     assert unmatched == ["Gamma"]
+
+
+def test_reference_that_is_one_studys_key_and_another_studys_name_is_logged_as_error(caplog):
+    # The migration derives keys from display names, oldest study first: a mapping written
+    # by display name for the newer study now also is the key of the older one.
+    studies = [
+        StudyReferenceTarget(STUDY_A, key="diabetes-study", display_name="Diabetes Study"),
+        StudyReferenceTarget(STUDY_B, key="diabetes-study-2", display_name="diabetes-study"),
+        StudyReferenceTarget(uuid.uuid4(), key="same-name", display_name="same-name"),
+    ]
+    caplog.set_level("WARNING")
+
+    matches, by_display_name, _ = match_study_references(
+        ["diabetes-study", "same-name"], studies, "Ambiguity IdP"
+    )
+
+    assert matches["diabetes-study"] == STUDY_A
+    assert by_display_name == []
+    [error] = [record for record in caplog.records if record.levelno == logging.ERROR]
+    message = error.getMessage()
+    assert "Ambiguity IdP" in message and "'diabetes-study'" in message
+    assert "Diabetes Study" in message and "diabetes-study-2" in message
 
 
 @pytest.mark.parametrize(

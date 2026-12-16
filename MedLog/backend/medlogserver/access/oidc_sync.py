@@ -71,26 +71,61 @@ class SyncPlan:
         return bool(self.to_create or self.to_delete or self.to_adopt)
 
 
+# (provider, reference, study of the key, study of the display name) already reported, so the
+# error comes once per process and not at every login.
+_reported_ambiguous_references: Set[Tuple[str, str, uuid.UUID, uuid.UUID]] = set()
+
+
 def match_study_references(
-    references: Iterable[str], studies: Sequence[StudyReferenceTarget]
+    references: Iterable[str], studies: Sequence[StudyReferenceTarget], provider_name: str
 ) -> Tuple[Dict[str, uuid.UUID], List[str], List[str]]:
     """Find the study of every mapping reference: by `Study.key` first, then by exact display
     name (the old form). Returns the matches, the references matched by display name, and the
     references matching nothing."""
-    by_key = {study.key: study.study_id for study in studies}
-    by_display_name = {study.display_name: study.study_id for study in studies}
+    by_key = {study.key: study for study in studies}
+    by_display_name = {study.display_name: study for study in studies}
     matches: Dict[str, uuid.UUID] = {}
     matched_by_display_name: List[str] = []
     unmatched: List[str] = []
     for reference in references:
         if reference in by_key:
-            matches[reference] = by_key[reference]
+            matches[reference] = by_key[reference].study_id
+            if reference in by_display_name:
+                report_reference_naming_two_studies(
+                    provider_name, reference, by_key[reference], by_display_name[reference]
+                )
         elif reference in by_display_name:
-            matches[reference] = by_display_name[reference]
+            matches[reference] = by_display_name[reference].study_id
             matched_by_display_name.append(reference)
         else:
             unmatched.append(reference)
     return matches, matched_by_display_name, unmatched
+
+
+def report_reference_naming_two_studies(
+    provider_name: str,
+    reference: str,
+    study_of_key: StudyReferenceTarget,
+    study_of_display_name: StudyReferenceTarget,
+) -> None:
+    """Log a reference that is the key of one study and the display name of another. The key
+    wins, as documented. But the migration derived the keys from display names, so a mapping
+    written by display name before it may now name another, older study by its key and move
+    the rights there without anybody noticing."""
+    if study_of_key.study_id == study_of_display_name.study_id:
+        return
+    report = (provider_name, reference, study_of_key.study_id, study_of_display_name.study_id)
+    if report in _reported_ambiguous_references:
+        return
+    _reported_ambiguous_references.add(report)
+    log.error(
+        f"OIDC provider '{provider_name}': STUDY_PERMISSION_MAPPING refers to '{reference}', "
+        f"which is the key of the study '{study_of_key.display_name}' and the display name of "
+        f"the study '{study_of_display_name.display_name}' (key "
+        f"'{study_of_display_name.key}'). The mapping gives its roles on the study with the "
+        f"key '{study_of_key.key}'. If the other study is meant, refer to it by its key "
+        f"'{study_of_display_name.key}'."
+    )
 
 
 def desired_grant_keys(
@@ -221,7 +256,9 @@ async def resolve_mapped_studies(
     creation is recorded as a `study_created` audit event."""
     studies = await list_study_reference_targets(study_crud)
     references = list(mapping.study_roles_by_reference)
-    matches, matched_by_display_name, unmatched = match_study_references(references, studies)
+    matches, matched_by_display_name, unmatched = match_study_references(
+        references, studies, mapping.provider_name
+    )
     study_keys_by_id = {study.study_id: study.key for study in studies}
     for reference in matched_by_display_name:
         if (mapping.provider_slug, reference) not in _warned_display_name_references:
@@ -393,7 +430,9 @@ async def release_grants_of_removed_providers(
         mapping.provider_slug: desired_grant_keys(
             mapping,
             all_groups_of(mapping),
-            match_study_references(mapping.study_roles_by_reference, studies)[0],
+            match_study_references(
+                mapping.study_roles_by_reference, studies, mapping.provider_name
+            )[0],
         )
         for mapping in mappings
     }

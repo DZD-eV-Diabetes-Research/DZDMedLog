@@ -131,7 +131,7 @@ Both are hints for the web client only. The API keeps accepting role and permiss
 
 ### Renaming an OIDC-mapped study
 
-`STUDY_PERMISSION_MAPPING` should reference studies by their **key**, which does not change on rename. The old form, a reference by **display name**, is still accepted and matched exactly. Renaming a study mapped that way silently detaches it from the mapping: the study keeps the permissions it already has, but they are no longer synced, and with `AUTO_CREATE_STUDY_FROM_MAPPING` enabled the next login recreates a second study under the old name. `is_oidc_permission_managed` exists so the client can warn before such a rename.
+`STUDY_PERMISSION_MAPPING` should reference studies by their **key**, which does not change on rename. The old form, a reference by **display name**, is still accepted and matched exactly. A reference that is the key of one study and the display name of another counts for the study with that key; the server logs an error naming both studies, since a display name written before the upgrade can become the key of another study. Renaming a study mapped that way silently detaches it from the mapping: the study keeps the permissions it already has, but they are no longer synced, and with `AUTO_CREATE_STUDY_FROM_MAPPING` enabled the next login recreates a second study under the old name. `is_oidc_permission_managed` exists so the client can warn before such a rename.
 
 ---
 
