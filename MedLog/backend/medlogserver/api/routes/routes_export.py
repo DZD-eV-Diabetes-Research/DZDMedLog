@@ -148,6 +148,7 @@ async def create_export(
     study_id: uuid.UUID,
     format: Annotated[Literal["csv", "json"], Query()] = "csv",
     guard: StudyGuard = Security(RequireStudy(Capability.EXPORT_RUN)),
+    study: Study = Depends(get_study_of_path),
     worker_job_crud: WorkerJobCRUD = Depends(WorkerJobCRUD.get_crud),
     audit_crud: AccessAuditEventCRUD = Depends(AccessAuditEventCRUD.get_crud),
 ) -> ExportJob:
@@ -167,7 +168,7 @@ async def create_export(
             guard.context,
             AuditAction.EXPORT_CREATED,
             study_id=study_id,
-            details={"export_job_id": str(job_id), "format": format},
+            details={"export_job_id": str(job_id), "format": format, "study_key": study.key},
         )
     )
     system_job = await worker_job_crud.create(system_job)

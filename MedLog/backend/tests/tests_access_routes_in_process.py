@@ -430,6 +430,39 @@ def _export_job(state: WorkerJobState, result_path) -> SimpleNamespace:
     )
 
 
+class _RecordingExportJobCRUD:
+    def __init__(self):
+        self.created = []
+
+    async def create(self, job_create):
+        self.created.append(job_create)
+        return _export_job(WorkerJobState.QUEUED, result_path=None)
+
+
+def test_export_creation_is_recorded_with_the_study_key():
+    context = CONTEXTS["exporter"]()
+    context.user = SimpleNamespace(id=context.user_id)
+    job_crud = _RecordingExportJobCRUD()
+    audit_crud = _RecordingAuditCRUD()
+    overrides = {
+        WorkerJobCRUD.get_crud: lambda: job_crud,
+        AccessAuditEventCRUD.get_crud: lambda: audit_crud,
+        get_study_of_path: lambda: Study(
+            id=ACTIVE_STUDY, display_name="Exportstudie", key="exportstudie"
+        ),
+    }
+    client = _client(routes_export.fast_api_export_router, context, overrides)
+    response = client.post(f"/api/study/{ACTIVE_STUDY}/export", params={"format": "json"})
+    assert response.status_code == 200, response.text
+    (event,) = audit_crud.events
+    assert event.action == "export_created"
+    assert event.details == {
+        "export_job_id": str(job_crud.created[0].id),
+        "format": "json",
+        "study_key": "exportstudie",
+    }
+
+
 @pytest.mark.parametrize("case", ["queued", "finished", "audit_write_fails", "file_missing"])
 def test_export_download_is_never_served_without_its_audit_entry(case, tmp_path):
     export_file = tmp_path / "export.csv"

@@ -38,6 +38,7 @@ EXPORT_WAIT_SECONDS = 90
 class StudyWithExport:
     id: uuid.UUID
     name: str
+    key: str
     job_id: str | None = None
 
 
@@ -55,7 +56,7 @@ def _study(label: str, with_interview: bool = True) -> StudyWithExport:
         with_interviews_per_event_per_proband=1 if with_interview else 0,
         proband_count=1,
     )
-    return StudyWithExport(id=data.study.id, name=name)
+    return StudyWithExport(id=data.study.id, name=name, key=data.study.key)
 
 
 def _create_export(actor: Actor, study: StudyWithExport) -> str:
@@ -280,7 +281,11 @@ def test_export_creation_and_every_download_write_audit_entries(world):
     job_id = _create_export(exporter, study_a)
     (created,) = _events_since(started, study_a.id, "export_created")
     assert created["actor_user_id"] == exporter.user_id
-    assert created["details"] == {"export_job_id": job_id, "format": "csv"}
+    assert created["details"] == {
+        "export_job_id": job_id,
+        "format": "csv",
+        "study_key": study_a.key,
+    }
 
     download_a = _export_paths(study_a)["download"][1]
     for actor in (exporter, exporter, exporter2):
