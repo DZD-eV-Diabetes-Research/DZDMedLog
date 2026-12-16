@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MedLog REST API",
-    "version": "1.0.13b2.post1.dev25+g0c0544a96.d20261216"
+    "version": "1.0.13b2.post1.dev76+gaf3e1c216.d20261216"
   },
   "paths": {
     "/api/health": {
@@ -546,6 +546,16 @@
               "application/json": {}
             }
           },
+          "403": {
+            "description": "The user name of the provider is the name of the administrator account from the configuration (`ADMIN_USER_NAME`, reason `managed_by_config`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -646,6 +656,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Refused when the request uses an API token whose preset only reads or exports (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -693,6 +713,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Refused when the request uses an API token whose preset only reads or exports (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -721,6 +751,24 @@
                   },
                   "type": "array",
                   "title": "Response List My Api Tokens Api User Me Api Token Get"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request uses an API token (reason `token_scope`): API tokens are managed only after a browser login. Also when `API_TOKEN_MANAGEMENT_ENABLED` is off (only `detail`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/AccessDeniedResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPErrorResponeRepresentation"
+                    }
+                  ],
+                  "title": "Response 403 List My Api Tokens Api User Me Api Token Get"
                 }
               }
             }
@@ -756,6 +804,24 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ApiTokenCreated"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request uses an API token (reason `token_scope`): API tokens are managed only after a browser login. Also when `API_TOKEN_MANAGEMENT_ENABLED` is off (only `detail`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/AccessDeniedResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPErrorResponeRepresentation"
+                    }
+                  ],
+                  "title": "Response 403 Create My Api Token Api User Me Api Token Post"
                 }
               }
             }
@@ -806,6 +872,24 @@
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "403": {
+            "description": "The request uses an API token (reason `token_scope`): API tokens are managed only after a browser login. Also when `API_TOKEN_MANAGEMENT_ENABLED` is off (only `detail`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/AccessDeniedResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPErrorResponeRepresentation"
+                    }
+                  ],
+                  "title": "Response 403 Revoke My Api Token Api User Me Api Token  Api Token Id  Delete"
+                }
+              }
+            }
           },
           "422": {
             "description": "Validation Error",
@@ -864,6 +948,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `user.manage` (`missing_capability`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -899,7 +993,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "integer"
+                  "type": "integer",
+                  "minimum": 0
                 },
                 {
                   "type": "null"
@@ -917,11 +1012,12 @@
             "required": false,
             "schema": {
               "type": "integer",
-              "description": "Specify the max amount of result items",
+              "minimum": 0,
+              "description": "Specify the max amount of result items. 0 means no limit.",
               "default": 100,
               "title": "Limit"
             },
-            "description": "Specify the max amount of result items"
+            "description": "Specify the max amount of result items. 0 means no limit."
           },
           {
             "name": "order_by",
@@ -979,6 +1075,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `user.read` (`missing_capability`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -989,7 +1095,7 @@
           "User Admin"
         ],
         "summary": "List User Directory",
-        "description": "Find accounts to give them access: user name, display name and whether the account is deactivated, no e-mail and no rights. `q` searches user name and display name. Needs `user.read`, or `access.manage` on at least one study.",
+        "description": "Find accounts to give them access: user name, display name and whether the account is deactivated, no e-mail and no rights. `q` searches user name and display name. Sorted by user name unless `order_by` says otherwise. Needs `user.read`, or `access.manage` on at least one study.",
         "operationId": "list_user_directory_api_user_directory_get",
         "security": [
           {
@@ -1021,11 +1127,20 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "integer",
-              "minimum": 0,
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Specify the starting point for result sets/list",
               "default": 0,
               "title": "Offset"
-            }
+            },
+            "description": "Specify the starting point for result sets/list"
           },
           {
             "name": "limit",
@@ -1033,11 +1148,42 @@
             "required": false,
             "schema": {
               "type": "integer",
-              "maximum": 500,
-              "minimum": 1,
-              "default": 50,
+              "minimum": 0,
+              "description": "Specify the max amount of result items. 0 means no limit.",
+              "default": 100,
               "title": "Limit"
-            }
+            },
+            "description": "Specify the max amount of result items. 0 means no limit."
+          },
+          {
+            "name": "order_by",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "id",
+                "user_name",
+                "display_name",
+                "deactivated"
+              ],
+              "type": "string",
+              "description": "Order the result set by this attribute",
+              "default": "user_name",
+              "title": "Order By"
+            },
+            "description": "Order the result set by this attribute"
+          },
+          {
+            "name": "order_desc",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Flip the sorting order",
+              "default": false,
+              "title": "Order Desc"
+            },
+            "description": "Flip the sorting order"
           }
         ],
         "responses": {
@@ -1057,6 +1203,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Depending on the request, the handler checks `access.manage`, `user.read`. Refused when a required capability is missing (`missing_capability`); or the API token of the request does not cover it (`token_scope`). The description of the operation names further rules, if any.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
                 }
               }
             }
@@ -1106,6 +1262,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `user.read` (`missing_capability`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
                 }
               }
             }
@@ -1167,6 +1333,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Depending on the request, the handler checks `access.grant_global`, `user.manage`. Refused when a required capability is missing (`missing_capability`); or the API token of the request does not cover it (`token_scope`). The description of the operation names further rules, if any.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -1217,12 +1393,32 @@
               }
             }
           },
+          "409": {
+            "description": "The account is the last active administrator (reason `last_admin`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Depending on the request, the handler checks `access.grant_global`, `user.manage`. Refused when a required capability is missing (`missing_capability`); or the API token of the request does not cover it (`token_scope`). The description of the operation names further rules, if any.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
                 }
               }
             }
@@ -1285,6 +1481,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Depending on the request, the handler checks `access.grant_global`, `user.manage`. Refused when a required capability is missing (`missing_capability`); or the API token of the request does not cover it (`token_scope`). The description of the operation names further rules, if any.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -1338,6 +1544,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `user.read` (`missing_capability`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -1387,6 +1603,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Depending on the request, the handler checks `access.grant_global`, `user.manage`. Refused when a required capability is missing (`missing_capability`); or the API token of the request does not cover it (`token_scope`). The description of the operation names further rules, if any.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
                 }
               }
             }
@@ -1493,6 +1719,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `study.view` on the study (`missing_capability`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -1503,7 +1739,7 @@
           "Access"
         ],
         "summary": "List Grants",
-        "description": "Stored grants the caller may see: with `user.read` all of them; with `access.manage` the grants on those studies and the grants on all studies; everyone their own. Expired grants only with `include_expired`.",
+        "description": "Stored grants the caller may see: with `user.read` all of them; with `access.manage` the grants on those studies and the grants on all studies; everyone their own. Expired grants only with `include_expired`. Sorted by user name, role and grant time unless `order_by` names a stored field of the grant.",
         "operationId": "list_grants_api_access_grants_get",
         "security": [
           {
@@ -1586,6 +1822,74 @@
               "default": false,
               "title": "Include Expired"
             }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Specify the starting point for result sets/list",
+              "default": 0,
+              "title": "Offset"
+            },
+            "description": "Specify the starting point for result sets/list"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Specify the max amount of result items. 0 means no limit.",
+              "default": 100,
+              "title": "Limit"
+            },
+            "description": "Specify the max amount of result items. 0 means no limit."
+          },
+          {
+            "name": "order_by",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "id",
+                "user_id",
+                "role",
+                "scope",
+                "study_id",
+                "source",
+                "expires_at",
+                "granted_by_user_id",
+                "granted_at",
+                "reason"
+              ],
+              "type": "string",
+              "description": "Order the result set by this attribute",
+              "title": "Order By"
+            },
+            "description": "Order the result set by this attribute"
+          },
+          {
+            "name": "order_desc",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Flip the sorting order",
+              "default": false,
+              "title": "Order Desc"
+            },
+            "description": "Flip the sorting order"
           }
         ],
         "responses": {
@@ -1594,11 +1898,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/AccessGrantRead"
-                  },
-                  "title": "Response List Grants Api Access Grants Get"
+                  "$ref": "#/components/schemas/PaginatedResponse_AccessGrantRead_"
                 }
               }
             }
@@ -1609,6 +1909,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Depending on the request, the handler checks `access.manage`, `user.read`. Refused when a required capability is missing (`missing_capability`); or the API token of the request does not cover it (`token_scope`). The description of the operation names further rules, if any.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
                 }
               }
             }
@@ -1648,12 +1958,40 @@
               }
             }
           },
+          "409": {
+            "description": "The identity provider manages rights and this is no valid emergency grant (reason `managed_by_idp`), an expiring administrator grant would leave no permanent administrator (`last_admin`), or the same role is already granted manually (only `detail`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/AccessDeniedResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPErrorResponeRepresentation"
+                    }
+                  ],
+                  "title": "Response 409 Create Grant Api Access Grants Post"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Depending on the request, the handler checks `access.grant_global`, `access.manage`. Refused when a required capability is missing (`missing_capability`); or the API token of the request does not cover it (`token_scope`). The description of the operation names further rules, if any.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
                 }
               }
             }
@@ -1667,7 +2005,7 @@
           "Access"
         ],
         "summary": "Delete Grant",
-        "description": "Revoke a grant. Needs the right that grants it; own grants can always be given up, except by the last administrator. Grants of the identity provider or the configuration are not revoked here (409).",
+        "description": "Revoke a grant. Needs the right that grants it; own grants can be given up, except by the last administrator and with an API token whose scope does not cover the grant (403 `token_scope`). Grants of the identity provider or the configuration are not revoked here (409).",
         "operationId": "delete_grant_api_access_grants__grant_id__delete",
         "security": [
           {
@@ -1707,12 +2045,32 @@
           "204": {
             "description": "Successful Response"
           },
+          "409": {
+            "description": "The grant comes from the identity provider (reason `managed_by_idp`) or the configuration (`managed_by_config`), or it is the last administrator grant (`last_admin`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Depending on the request, the handler checks `access.grant_global`, `access.manage`. Refused when a required capability is missing (`missing_capability`); or the API token of the request does not cover it (`token_scope`). The description of the operation names further rules, if any.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
                 }
               }
             }
@@ -1726,7 +2084,7 @@
           "Access"
         ],
         "summary": "List Study Access",
-        "description": "Everyone with access to the study: grants on the study, on all studies and instance roles that reach every study, and for an open study the rows for every logged in user. Each row says whether the caller may revoke it. Needs `access.manage`.",
+        "description": "Everyone with access to the study: grants on the study, on all studies and instance roles that reach every study, and for an open study the rows for every logged in user. Each row says whether the caller may revoke it. Sorted by user name and role with the rows of an open study last, unless `order_by` says otherwise. Needs `access.manage`.",
         "operationId": "list_study_access_api_study__study_id__access_get",
         "security": [
           {
@@ -1743,6 +2101,73 @@
               "format": "uuid",
               "title": "Study Id"
             }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Specify the starting point for result sets/list",
+              "default": 0,
+              "title": "Offset"
+            },
+            "description": "Specify the starting point for result sets/list"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Specify the max amount of result items. 0 means no limit.",
+              "default": 100,
+              "title": "Limit"
+            },
+            "description": "Specify the max amount of result items. 0 means no limit."
+          },
+          {
+            "name": "order_by",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "holder_label",
+                "role",
+                "role_label",
+                "scope",
+                "source",
+                "grant_id",
+                "expires_at",
+                "revocable_by_me",
+                "not_revocable_reason"
+              ],
+              "type": "string",
+              "description": "Order the result set by this attribute",
+              "title": "Order By"
+            },
+            "description": "Order the result set by this attribute"
+          },
+          {
+            "name": "order_desc",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Flip the sorting order",
+              "default": false,
+              "title": "Order Desc"
+            },
+            "description": "Flip the sorting order"
           }
         ],
         "responses": {
@@ -1751,11 +2176,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/StudyAccessEntryRead"
-                  },
-                  "title": "Response List Study Access Api Study  Study Id  Access Get"
+                  "$ref": "#/components/schemas/PaginatedResponse_StudyAccessEntryRead_"
                 }
               }
             }
@@ -1769,6 +2190,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `access.manage` on the study (`missing_capability`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -1779,7 +2210,7 @@
           "Access"
         ],
         "summary": "List Audit Events",
-        "description": "The audit log of rights and account changes, exports and study settings, newest first. `user_id` matches the acting and the affected account; `since` is inclusive. `format=csv` downloads every matching event (limit and offset do not apply). Needs `audit.read`, or `access.manage` on the study given as `study_id`.",
+        "description": "The audit log of rights and account changes, exports and study settings, newest first unless `order_by` and `order_desc` say otherwise (`order_desc` is true by default). `user_id` matches the acting and the affected account; `since` is inclusive. `format=csv` downloads every matching event newest first (offset, limit and the ordering parameters do not apply). Needs `audit.read`, or `access.manage` on the study given as `study_id`.",
         "operationId": "list_audit_events_api_access_audit_get",
         "security": [
           {
@@ -1875,11 +2306,20 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "integer",
-              "minimum": 0,
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Specify the starting point for result sets/list",
               "default": 0,
               "title": "Offset"
-            }
+            },
+            "description": "Specify the starting point for result sets/list"
           },
           {
             "name": "limit",
@@ -1887,11 +2327,50 @@
             "required": false,
             "schema": {
               "type": "integer",
-              "maximum": 1000,
-              "minimum": 1,
+              "minimum": 0,
+              "description": "Specify the max amount of result items. 0 means no limit.",
               "default": 100,
               "title": "Limit"
-            }
+            },
+            "description": "Specify the max amount of result items. 0 means no limit."
+          },
+          {
+            "name": "order_by",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "id",
+                "at",
+                "actor_user_id",
+                "actor_token_id",
+                "actor_kind",
+                "action",
+                "target_user_id",
+                "study_id",
+                "role",
+                "scope",
+                "source",
+                "reason"
+              ],
+              "type": "string",
+              "description": "Order the result set by this attribute",
+              "default": "at",
+              "title": "Order By"
+            },
+            "description": "Order the result set by this attribute"
+          },
+          {
+            "name": "order_desc",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Flip the sorting order",
+              "default": true,
+              "title": "Order Desc"
+            },
+            "description": "Flip the sorting order"
           }
         ],
         "responses": {
@@ -1912,6 +2391,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Depending on the request, the handler checks `access.manage`, `audit.read`. Refused when a required capability is missing (`missing_capability`); or the API token of the request does not cover it (`token_scope`). The description of the operation names further rules, if any.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
                 }
               }
             }
@@ -1950,7 +2439,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "integer"
+                  "type": "integer",
+                  "minimum": 0
                 },
                 {
                   "type": "null"
@@ -1968,11 +2458,12 @@
             "required": false,
             "schema": {
               "type": "integer",
-              "description": "Specify the max amount of result items",
+              "minimum": 0,
+              "description": "Specify the max amount of result items. 0 means no limit.",
               "default": 100,
               "title": "Limit"
             },
-            "description": "Specify the max amount of result items"
+            "description": "Specify the max amount of result items. 0 means no limit."
           },
           {
             "name": "order_by",
@@ -2030,6 +2521,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Depending on the request, the handler checks `study.view`. Refused when a required capability is missing (`missing_capability`); or the API token of the request does not cover it (`token_scope`). The description of the operation names further rules, if any.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -2072,6 +2573,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Depending on the request, the handler checks `access.grant_global`, `study.create`. Refused when a required capability is missing (`missing_capability`); or the API token of the request does not cover it (`token_scope`). The description of the operation names further rules, if any.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
                 }
               }
             }
@@ -2129,11 +2640,11 @@
             }
           },
           "403": {
-            "description": "Caller lacks `study.create`.",
+            "description": "Caller lacks `study.create` (reason `missing_capability`), or the API token does not cover it (`token_scope`).",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPErrorResponeRepresentation"
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
                 }
               }
             }
@@ -2251,6 +2762,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Depending on the request, the handler checks `access.grant_global`, `study.configure`, `study.open_access`. Refused when a required capability is missing (`missing_capability`); or the API token of the request does not cover it (`token_scope`). The description of the operation names further rules, if any.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -2290,6 +2811,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `system.manage` (`missing_capability`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
                 }
               }
             }
@@ -2352,6 +2883,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `study.view` on the study (`missing_capability`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -2391,6 +2932,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `study.configure` in every study (`missing_capability`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
                 }
               }
             }
@@ -2434,7 +2985,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "integer"
+                  "type": "integer",
+                  "minimum": 0
                 },
                 {
                   "type": "null"
@@ -2452,11 +3004,12 @@
             "required": false,
             "schema": {
               "type": "integer",
-              "description": "Specify the max amount of result items",
+              "minimum": 0,
+              "description": "Specify the max amount of result items. 0 means no limit.",
               "default": 100,
               "title": "Limit"
             },
-            "description": "Specify the max amount of result items"
+            "description": "Specify the max amount of result items. 0 means no limit."
           },
           {
             "name": "order_by",
@@ -2510,6 +3063,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `study.view` on the study (`missing_capability`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
                 }
               }
             }
@@ -2577,6 +3140,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPErrorResponeRepresentation"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `study.configure` on the study (`missing_capability`); or the study is deactivated (`study_deactivated`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
                 }
               }
             }
@@ -2669,6 +3242,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `study.configure` on the study (`missing_capability`); or the study is deactivated (`study_deactivated`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -2723,11 +3306,11 @@
             }
           },
           "403": {
-            "description": "Caller lacks `study.configure`, or the study is deactivated.",
+            "description": "Caller lacks `study.configure` (reason `missing_capability`), the study is deactivated (`study_deactivated`), or the API token does not cover it (`token_scope`).",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPErrorResponeRepresentation"
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
                 }
               }
             }
@@ -2854,6 +3437,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `study.configure` on the study (`missing_capability`); or the study is deactivated (`study_deactivated`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -2910,7 +3503,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "integer"
+                  "type": "integer",
+                  "minimum": 0
                 },
                 {
                   "type": "null"
@@ -2928,11 +3522,12 @@
             "required": false,
             "schema": {
               "type": "integer",
-              "description": "Specify the max amount of result items",
+              "minimum": 0,
+              "description": "Specify the max amount of result items. 0 means no limit.",
               "default": 100,
               "title": "Limit"
             },
-            "description": "Specify the max amount of result items"
+            "description": "Specify the max amount of result items. 0 means no limit."
           },
           {
             "name": "order_by",
@@ -2989,6 +3584,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `data.read` on the study (`missing_capability`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -3039,6 +3644,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `data.read` on the study (`missing_capability`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
                 }
               }
             }
@@ -3102,6 +3717,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `data.read` on the study (`missing_capability`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
                 }
               }
             }
@@ -3172,6 +3797,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `data.write` on the study (`missing_capability`); or the study is deactivated (`study_deactivated`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -3238,6 +3873,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `data.read` on the study (`missing_capability`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
                 }
               }
             }
@@ -3328,6 +3973,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `data.write` on the study (`missing_capability`); or the study is deactivated (`study_deactivated`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -3394,11 +4049,11 @@
             }
           },
           "403": {
-            "description": "Caller holds neither `data.manage` nor `data.write` on this study (reason `missing_capability`), the study is deactivated (`study_deactivated`), the caller did not create this interview (`ownership`, the message names the interviewer who created it), or the self-delete window (`self_delete_until_utc`) has passed (`window_expired`).",
+            "description": "Caller holds neither `data.manage` nor `data.write` on this study (reason `missing_capability`), the study is deactivated (`study_deactivated`), the caller did not create this interview (`ownership`, the message names the interviewer who created it), the self-delete window (`self_delete_until_utc`) has passed (`window_expired`), or the API token does not cover it (`token_scope`).",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPErrorResponeRepresentation"
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
                 }
               }
             }
@@ -3418,7 +4073,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPErrorResponeRepresentation"
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
                 }
               }
             }
@@ -3491,6 +4146,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `data.read` on the study (`missing_capability`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
                 }
               }
             }
@@ -3572,6 +4237,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `data.read` on the study (`missing_capability`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -3650,6 +4325,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `data.read` on the study (`missing_capability`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -3719,6 +4404,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `data.read` on the study (`missing_capability`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -3727,7 +4422,7 @@
           "Intake"
         ],
         "summary": "Update Intake",
-        "description": "Update intake record. user must have at least 'interviewer'-permissions on study.  \n    **Start Date** \u2014 exactly one of `intake_start_date` or `intake_start_date_option` must be set.  \n    Sending both returns 400. The omitted field is automatically nulled out.  \n    **End Date** \u2014 at most one of `intake_end_date` or `intake_end_date_option` may be set.  \n    Sending both returns 400. If neither is provided, `intake_end_date_option` defaults to `ONGOING`.\n    The omitted field is automatically nulled out.  \n    **Date precision** \u2014 `intake_start_date_precision` / `intake_end_date_precision` (`day`, `month`, `year`)\n    default to `day` when a date is sent without them and must be `null` when an option is set.\n    A `month` or `year` date is stored as the first day of the period.  \n    **Intake mode** \u2014 mutually exclusive fields depending on `intake_regular_or_as_needed`:  \n    - `REGULAR`: `as_needed_dose_unit` must be `null`  \n    - `AS_NEEDED`: `regular_intervall_of_daily_dose` must be `null`",
+        "description": "Update intake record. Needs `data.write` on the study.  \n    **Start Date** \u2014 exactly one of `intake_start_date` or `intake_start_date_option` must be set.  \n    Sending both returns 400. The omitted field is automatically nulled out.  \n    **End Date** \u2014 at most one of `intake_end_date` or `intake_end_date_option` may be set.  \n    Sending both returns 400. If neither is provided, `intake_end_date_option` defaults to `ONGOING`.\n    The omitted field is automatically nulled out.  \n    **Date precision** \u2014 `intake_start_date_precision` / `intake_end_date_precision` (`day`, `month`, `year`)\n    default to `day` when a date is sent without them and must be `null` when an option is set.\n    A `month` or `year` date is stored as the first day of the period.  \n    **Intake mode** \u2014 mutually exclusive fields depending on `intake_regular_or_as_needed`:  \n    - `REGULAR`: `as_needed_dose_unit` must be `null`  \n    - `AS_NEEDED`: `regular_intervall_of_daily_dose` must be `null`",
         "operationId": "update_intake_api_study__study_id__interview__interview_id__intake__intake_id__patch",
         "security": [
           {
@@ -3821,6 +4516,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `data.write` on the study (`missing_capability`); or the study is deactivated (`study_deactivated`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -3892,11 +4597,11 @@
             }
           },
           "403": {
-            "description": "Caller holds neither `data.manage` nor `data.write` on this study (reason `missing_capability`), the study is deactivated (`study_deactivated`), or the caller holds only `data.write` and did not create the parent interview (`ownership`). Ownership is determined by the parent interview's `interviewer_user_id`, not by who added this intake.",
+            "description": "Caller holds neither `data.manage` nor `data.write` on this study (reason `missing_capability`), the study is deactivated (`study_deactivated`), the caller holds only `data.write` and did not create the parent interview (`ownership`), or the API token does not cover it (`token_scope`). Ownership is determined by the parent interview's `interviewer_user_id`, not by who added this intake.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPErrorResponeRepresentation"
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
                 }
               }
             }
@@ -3930,7 +4635,7 @@
           "Intake"
         ],
         "summary": "Create Intake",
-        "description": "Create intake record in certain interview. user must have at least 'interviewer'-permissions on study.\n    **Start Date** \u2014 exactly one of `intake_start_date` or `intake_start_date_option` must be set.  \n    Sending both returns 400. The omitted field is automatically nulled out.  \n    **End Date** \u2014 at most one of `intake_end_date` or `intake_end_date_option` may be set.  \n    Sending both returns 400. If neither is provided, `intake_end_date_option` defaults to `ONGOING`.\n    The omitted field is automatically nulled out.  \n    **Date precision** \u2014 `intake_start_date_precision` / `intake_end_date_precision` (`day`, `month`, `year`)\n    default to `day` when a date is sent without them and must be `null` when an option is set.\n    A `month` or `year` date is stored as the first day of the period.  \n    **Intake mode** \u2014 mutually exclusive fields depending on `intake_regular_or_as_needed`:  \n    - `REGULAR`: `as_needed_dose_unit` must be `null`  \n    - `AS_NEEDED`: `regular_intervall_of_daily_dose` must be `null`",
+        "description": "Create intake record in certain interview. Needs `data.write` on the study.\n    **Start Date** \u2014 exactly one of `intake_start_date` or `intake_start_date_option` must be set.  \n    Sending both returns 400. The omitted field is automatically nulled out.  \n    **End Date** \u2014 at most one of `intake_end_date` or `intake_end_date_option` may be set.  \n    Sending both returns 400. If neither is provided, `intake_end_date_option` defaults to `ONGOING`.\n    The omitted field is automatically nulled out.  \n    **Date precision** \u2014 `intake_start_date_precision` / `intake_end_date_precision` (`day`, `month`, `year`)\n    default to `day` when a date is sent without them and must be `null` when an option is set.\n    A `month` or `year` date is stored as the first day of the period.  \n    **Intake mode** \u2014 mutually exclusive fields depending on `intake_regular_or_as_needed`:  \n    - `REGULAR`: `as_needed_dose_unit` must be `null`  \n    - `AS_NEEDED`: `regular_intervall_of_daily_dose` must be `null`",
         "operationId": "create_intake_api_study__study_id__interview__interview_id__intake_post",
         "security": [
           {
@@ -4014,6 +4719,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `data.write` on the study (`missing_capability`); or the study is deactivated (`study_deactivated`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -4075,6 +4790,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `data.read` on the study (`missing_capability`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -4131,7 +4856,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "integer"
+                  "type": "integer",
+                  "minimum": 0
                 },
                 {
                   "type": "null"
@@ -4149,11 +4875,12 @@
             "required": false,
             "schema": {
               "type": "integer",
-              "description": "Specify the max amount of result items",
+              "minimum": 0,
+              "description": "Specify the max amount of result items. 0 means no limit.",
               "default": 100,
               "title": "Limit"
             },
-            "description": "Specify the max amount of result items"
+            "description": "Specify the max amount of result items. 0 means no limit."
           },
           {
             "name": "order_by",
@@ -4221,6 +4948,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `data.read` on the study (`missing_capability`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -4277,7 +5014,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "integer"
+                  "type": "integer",
+                  "minimum": 0
                 },
                 {
                   "type": "null"
@@ -4295,11 +5033,12 @@
             "required": false,
             "schema": {
               "type": "integer",
-              "description": "Specify the max amount of result items",
+              "minimum": 0,
+              "description": "Specify the max amount of result items. 0 means no limit.",
               "default": 100,
               "title": "Limit"
             },
-            "description": "Specify the max amount of result items"
+            "description": "Specify the max amount of result items. 0 means no limit."
           },
           {
             "name": "order_by",
@@ -4364,6 +5103,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `data.read` on the study (`missing_capability`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
                 }
               }
             }
@@ -4441,6 +5190,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `data.read` on the study (`missing_capability`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -4512,6 +5271,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `data.read` on the study (`missing_capability`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
                 }
               }
             }
@@ -4589,6 +5358,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `data.read` on the study (`missing_capability`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -4663,6 +5442,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `data.read` on the study (`missing_capability`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -4734,7 +5523,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "integer"
+                  "type": "integer",
+                  "minimum": 0
                 },
                 {
                   "type": "null"
@@ -4752,11 +5542,12 @@
             "required": false,
             "schema": {
               "type": "integer",
-              "description": "Specify the max amount of result items",
+              "minimum": 0,
+              "description": "Specify the max amount of result items. 0 means no limit.",
               "default": 100,
               "title": "Limit"
             },
-            "description": "Specify the max amount of result items"
+            "description": "Specify the max amount of result items. 0 means no limit."
           },
           {
             "name": "order_by",
@@ -5002,7 +5793,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "integer"
+                  "type": "integer",
+                  "minimum": 0
                 },
                 {
                   "type": "null"
@@ -5020,11 +5812,12 @@
             "required": false,
             "schema": {
               "type": "integer",
-              "description": "Specify the max amount of result items",
+              "minimum": 0,
+              "description": "Specify the max amount of result items. 0 means no limit.",
               "default": 100,
               "title": "Limit"
             },
-            "description": "Specify the max amount of result items"
+            "description": "Specify the max amount of result items. 0 means no limit."
           },
           {
             "name": "order_by",
@@ -5260,6 +6053,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `data.write` in every study (`missing_capability`); or the caller holds it only in deactivated studies (`study_deactivated`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5318,6 +6121,24 @@
           },
           "501": {
             "description": "**NOT_IMPLEMENTED Error** - Response when the current drug database module - as configured in `Config`.`DRUG_IMPORTER_PLUGIN`- has the feature 'drug database update' not implemented. "
+          },
+          "403": {
+            "description": "Caller lacks `system.manage` (reason `missing_capability`), the API token does not cover it (`token_scope`), or the configuration does not allow manual updates (`DRUG_IMPORTER_ALLOW_MANUAL_UPDATE_DRUG_DB`, only `detail`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/AccessDeniedResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPErrorResponeRepresentation"
+                    }
+                  ],
+                  "title": "Response 403 Trigger Drug Update Active Api Drug Db Update Put"
+                }
+              }
+            }
           },
           "201": {
             "description": "**CREATED** If a new update job was actually started from this trigger call. If there is allready a running update or no update is available, we will just return a 200 status code",
@@ -5472,7 +6293,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "integer"
+                  "type": "integer",
+                  "minimum": 0
                 },
                 {
                   "type": "null"
@@ -5490,11 +6312,12 @@
             "required": false,
             "schema": {
               "type": "integer",
-              "description": "Specify the max amount of result items",
+              "minimum": 0,
+              "description": "Specify the max amount of result items. 0 means no limit.",
               "default": 100,
               "title": "Limit"
             },
-            "description": "Specify the max amount of result items"
+            "description": "Specify the max amount of result items. 0 means no limit."
           },
           {
             "name": "order_by",
@@ -5546,6 +6369,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `export.run` on the study (`missing_capability`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
                 }
               }
             }
@@ -5610,6 +6443,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `export.run` on the study (`missing_capability`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -5669,6 +6512,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `export.run` on the study (`missing_capability`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -5679,7 +6532,7 @@
           "Export"
         ],
         "summary": "Download Export",
-        "description": "Download the export file. The job must be in state `SUCCESS`. Answers `404` for a job of another study and for worker jobs that are no export. Every download is recorded in the audit log.",
+        "description": "Download the export file. The job must be in state `SUCCESS`. Answers `404` for a job of another study, for worker jobs that are no export and when the export file was cleaned up. Every download is recorded in the audit log.",
         "operationId": "download_export_api_study__study_id__export__export_job_id__download_get",
         "security": [
           {
@@ -5728,6 +6581,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused when the caller lacks `export.run` on the study (`missing_capability`); or the API token of the request does not cover it (`token_scope`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessDeniedResponse"
                 }
               }
             }
@@ -5903,6 +6766,24 @@
                     "$ref": "#/components/schemas/WorkerJob"
                   },
                   "title": "Response List All Worker Jobs Api Debug Worker Job Get"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller lacks `system.manage` (reason `missing_capability`), the API token does not cover it (`token_scope`), or the server does not run with `LOG_LEVEL=DEBUG` (only `detail`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/AccessDeniedResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPErrorResponeRepresentation"
+                    }
+                  ],
+                  "title": "Response 403 List All Worker Jobs Api Debug Worker Job Get"
                 }
               }
             }
@@ -6197,6 +7078,98 @@
         ],
         "title": "AccessCatalogRead"
       },
+      "AccessDeniedResponse": {
+        "properties": {
+          "detail": {
+            "type": "string",
+            "title": "Detail",
+            "description": "German, user facing: what is missing and who can do it instead."
+          },
+          "reason": {
+            "$ref": "#/components/schemas/DenialReason"
+          },
+          "missing_capability": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing Capability",
+            "description": "The capability the caller (or the API token) lacks.",
+            "examples": [
+              "export.run"
+            ]
+          },
+          "roles_providing_it": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Roles Providing It",
+            "description": "German labels of the roles that provide the missing capability, or that may still do the refused action.",
+            "examples": [
+              [
+                "Datenexport",
+                "Studienleitung",
+                "Administration"
+              ]
+            ]
+          },
+          "study_deactivated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Study Deactivated",
+            "description": "`true` when the study is deactivated."
+          },
+          "window_ends_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window Ends At",
+            "description": "With `window_expired`: when the window for deleting own data ended (UTC)."
+          },
+          "token_preset": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TokenPreset"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `token_scope`: the preset of the API token that limits the request."
+          }
+        },
+        "type": "object",
+        "required": [
+          "detail",
+          "reason"
+        ],
+        "title": "AccessDeniedResponse",
+        "description": "Body of a refusal by the access rules: 403, or 409 where the refusal depends on the\nstate of the data (`has_intakes`, `last_admin`, `managed_by_idp`, `managed_by_config`).\nFields that do not apply to a refusal are left out."
+      },
       "AccessGrantCreate": {
         "properties": {
           "user_id": {
@@ -6374,14 +7347,13 @@
           "not_revocable_reason": {
             "anyOf": [
               {
-                "type": "string"
+                "$ref": "#/components/schemas/DenialReason"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Not Revocable Reason",
-            "description": "Why not: `managed_by_idp`, `managed_by_config` or `missing_capability`."
+            "description": "Why not: `managed_by_idp`, `managed_by_config`, `missing_capability` or `token_scope`."
           }
         },
         "type": "object",
@@ -7099,6 +8071,25 @@
           "UNKNOWN"
         ],
         "title": "ConsumedMedsTodayAnswers"
+      },
+      "DenialReason": {
+        "type": "string",
+        "enum": [
+          "missing_capability",
+          "study_deactivated",
+          "ownership",
+          "window_expired",
+          "has_intakes",
+          "managed_by_idp",
+          "managed_by_config",
+          "self_action",
+          "last_admin",
+          "privileged_target",
+          "token_scope",
+          "open_access"
+        ],
+        "title": "DenialReason",
+        "description": "Why an action was refused or is not offered (`not_revocable_reason`), machine readable."
       },
       "DisplayPriorityClass": {
         "type": "integer",
@@ -10104,6 +11095,63 @@
         ],
         "title": "PaginatedResponse[AccessAuditEvent]"
       },
+      "PaginatedResponse_AccessGrantRead_": {
+        "properties": {
+          "total_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Count",
+            "description": "Total number of items in the database.",
+            "examples": [
+              300
+            ]
+          },
+          "offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offset",
+            "description": "Starting position index of the returned items in the dataset.",
+            "default": 0,
+            "examples": [
+              299
+            ]
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count",
+            "description": "Number of items returned in the response",
+            "examples": [
+              1
+            ]
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AccessGrantRead"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "List of items returned in the response following given criteria"
+          }
+        },
+        "type": "object",
+        "required": [
+          "count",
+          "items"
+        ],
+        "title": "PaginatedResponse[AccessGrantRead]"
+      },
       "PaginatedResponse_DrugAttrFieldLovItemAPIRead_": {
         "properties": {
           "total_count": {
@@ -10502,6 +11550,63 @@
           "items"
         ],
         "title": "PaginatedResponse[MedLogSearchEngineResult]"
+      },
+      "PaginatedResponse_StudyAccessEntryRead_": {
+        "properties": {
+          "total_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Count",
+            "description": "Total number of items in the database.",
+            "examples": [
+              300
+            ]
+          },
+          "offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offset",
+            "description": "Starting position index of the returned items in the dataset.",
+            "default": 0,
+            "examples": [
+              299
+            ]
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count",
+            "description": "Number of items returned in the response",
+            "examples": [
+              1
+            ]
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StudyAccessEntryRead"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "List of items returned in the response following given criteria"
+          }
+        },
+        "type": "object",
+        "required": [
+          "count",
+          "items"
+        ],
+        "title": "PaginatedResponse[StudyAccessEntryRead]"
       },
       "PaginatedResponse_StudyApiRead_": {
         "properties": {
@@ -11025,13 +12130,13 @@
           "not_revocable_reason": {
             "anyOf": [
               {
-                "type": "string"
+                "$ref": "#/components/schemas/DenialReason"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Not Revocable Reason"
+            "description": "Why not: `managed_by_idp`, `managed_by_config`, `missing_capability`, `token_scope`, or `open_access` for the rows of an open study (closing the study (`no_permissions` false; needs the capability `study.open_access`) takes them back)."
           }
         },
         "type": "object",
@@ -11201,12 +12306,12 @@
             },
             "type": "array",
             "title": "Oidc Managed Permissions",
-            "description": "Study permission flags managed by an OIDC group mapping for this study (STUDY_PERMISSION_MAPPING). These flags are re-applied on every login of a mapped user, so changing them in the UI has no lasting effect. Empty when the study is not referenced by any mapping."
+            "description": "Study role keys (viewer, interviewer, exporter, study_admin) an OIDC group mapping (STUDY_PERMISSION_MAPPING, all providers) gives on this study. The sync adds and removes these grants at every login of a mapped user, so grants with an OIDC source can not be changed lastingly in MedLog. Empty when no mapping references the study."
           },
           "is_oidc_permission_managed": {
             "type": "boolean",
             "title": "Is Oidc Permission Managed",
-            "description": "Convenience flag: true when oidc_managed_permissions is non-empty. Clients should hide the study's permission management and warn before renaming the study, because the mapping is keyed by the study's display name.",
+            "description": "Convenience flag: true when oidc_managed_permissions is not empty. Clients should hide the study's permission management and warn before renaming the study, because a mapping may still reference it by its display name (the old form, matched exactly) and no longer finds it after a rename.",
             "default": false
           }
         },
