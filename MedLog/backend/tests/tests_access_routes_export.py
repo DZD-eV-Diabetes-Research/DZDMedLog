@@ -9,6 +9,7 @@ Live server. Built once per module:
   any grant.
 """
 
+import datetime
 import time
 import uuid
 from dataclasses import dataclass
@@ -30,8 +31,12 @@ from access_test_helpers import (
 )
 from utils import create_test_study, req
 
-# The worker picks up export jobs within seconds; a small study exports in well under that.
-EXPORT_WAIT_SECONDS = 90
+# The ad-hoc job runner skips a tick while the previous one still runs earlier jobs, so a new
+# job is taken within two ticks; the margin covers the request round trips.
+PICKUP_TICKS = 2
+PICKUP_MARGIN_SECONDS = 5
+# Once the worker has taken the jobs, a study with one interview exports in a few seconds.
+EXPORT_WAIT_SECONDS = 60
 
 
 @dataclass
@@ -64,18 +69,53 @@ def _create_export(actor: Actor, study: StudyWithExport) -> str:
     return assert_status(response, 200, f"{actor.label} creates export")["export_id"]
 
 
+def _ad_hoc_runner_interval_seconds() -> float:
+    """The worker only looks for queued jobs once per tick of this interval job."""
+    runners = req("api/debug/worker/job", q={"filter_task": "RUN_ADHOC_JOBS"})
+    assert len(runners) == 1, f"precondition: expected one RUN_ADHOC_JOBS job, got {runners}"
+    (runner,) = runners
+    return datetime.timedelta(**runner["interval_params"]).total_seconds()
+
+
+def _job_state(study: StudyWithExport, job_id: str) -> str:
+    job = req(f"api/study/{study.id}/export/{job_id}")
+    assert job["state"] != "failed", f"export of {study.name} failed: {job}"
+    return job["state"]
+
+
+def _assert_worker_takes_the_jobs(study_and_job: list[tuple[StudyWithExport, str]]) -> None:
+    """Precondition: within two runner ticks, the worker has started on at least one job.
+
+    The conftest monitor only notices a dead worker. A live worker that ignores export jobs
+    (for example after a change to the task registry) would otherwise only show up as an
+    export that never finishes.
+    """
+    pickup_seconds = PICKUP_TICKS * _ad_hoc_runner_interval_seconds() + PICKUP_MARGIN_SECONDS
+    deadline = time.monotonic() + pickup_seconds
+    while all(_job_state(study, job_id) == "queued" for study, job_id in study_and_job):
+        assert time.monotonic() < deadline, (
+            f"precondition: the worker took none of the export jobs within {PICKUP_TICKS} ticks "
+            f"of the ad-hoc job runner ({pickup_seconds:.0f} s). It is running but does not "
+            f"pick up export jobs: check the export task registration and the RUN_ADHOC_JOBS job."
+        )
+        time.sleep(0.5)
+
+
 def _wait_until_finished(study_and_job: list[tuple[StudyWithExport, str]]) -> None:
-    """Stops as soon as every job left queued/running, fails at once on a failed job."""
+    """Stops as soon as every job succeeded, fails at once on a failed job."""
+    _assert_worker_takes_the_jobs(study_and_job)
     pending = list(study_and_job)
     deadline = time.monotonic() + EXPORT_WAIT_SECONDS
     while pending:
         study, job_id = pending[0]
-        job = req(f"api/study/{study.id}/export/{job_id}")
-        assert job["state"] != "failed", f"export of {study.name} failed: {job}"
-        if job["state"] == "success":
+        state = _job_state(study, job_id)
+        if state == "success":
             pending.pop(0)
             continue
-        assert time.monotonic() < deadline, f"export of {study.name} still {job['state']}"
+        assert time.monotonic() < deadline, (
+            f"the worker took the export jobs, but the export of {study.name} is still "
+            f"{state} after {EXPORT_WAIT_SECONDS} s"
+        )
         time.sleep(0.5)
 
 
