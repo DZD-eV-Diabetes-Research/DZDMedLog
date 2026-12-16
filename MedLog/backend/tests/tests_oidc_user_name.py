@@ -70,7 +70,7 @@ def test_oidc_login_with_the_name_of_the_configured_admin_is_refused(monkeypatch
         OAuthContainer(client=ProviderClientStandIn(), config=provider),
     )
 
-    async def userinfo_with_the_admin_name(token, oauth_client, oauth_config):
+    async def userinfo_with_the_admin_name(token, oauth_client, force_userinfo_endpoint=False):
         return UserInfoOidc(
             provider_slug=provider_slug, sub=admin_user_name, email="admin@idp.example.com"
         )
