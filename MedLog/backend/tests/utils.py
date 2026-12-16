@@ -401,6 +401,17 @@ if TYPE_CHECKING:
     from medlogserver.model.user import User
 
 
+def grant_study_role(user_id, study_id, role: str) -> None:
+    """Give the user `role` on the study, as admin through the grants API. An existing equal
+    grant (a rerun on a kept database) is fine."""
+    req(
+        "api/access/grants",
+        method="post",
+        b={"user_id": str(user_id), "role": role, "scope": "study", "study_id": str(study_id)},
+        tolerated_error_codes=[409],
+    )
+
+
 def create_test_user(user_name: str, password: str, email: str) -> "User":
     """An active account with a password login and no rights (as the suite admin)."""
     from medlogserver.model.user import User

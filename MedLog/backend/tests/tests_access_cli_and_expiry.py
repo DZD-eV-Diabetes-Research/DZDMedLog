@@ -62,14 +62,11 @@ def access_of(instance: Instance, name: str):
     from medlogserver.access.context import load_access_context
     from medlogserver.db.access_grant import AccessGrantCRUD
     from medlogserver.db.study import StudyCRUD
-    from medlogserver.db.study_permission import StudyPermissonCRUD
 
     user = instance.stored_user(name)
 
     async def load(session):
-        context = await load_access_context(
-            AccessGrantCRUD(session), StudyCRUD(session), StudyPermissonCRUD(session), user
-        )
+        context = await load_access_context(AccessGrantCRUD(session), StudyCRUD(session), user)
         return context.access
 
     return instance._run(instance._in_session(load))

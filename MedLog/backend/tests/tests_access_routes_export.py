@@ -23,8 +23,6 @@ from access_test_helpers import (
     assert_status,
     call,
     create_actor,
-    give_old_study_flags,
-    give_old_user_manager_role,
     grant_role_directly,
     list_audit_events,
     unique_name,
@@ -114,10 +112,10 @@ def world():
     ):
         actors[label] = create_actor(label)
     for study in ("A", "D"):
-        give_old_study_flags(actors["study_admin"], studies[study].id, is_study_admin=True)
-        give_old_study_flags(actors["interviewer"], studies[study].id, is_study_interviewer=True)
-    give_old_study_flags(actors["viewer"], studies["A"].id, is_study_viewer=True)
-    give_old_user_manager_role(actors["user_manager"])
+        grant_role_directly(actors["study_admin"], "study_admin", study_id=studies[study].id)
+        grant_role_directly(actors["interviewer"], "interviewer", study_id=studies[study].id)
+    grant_role_directly(actors["viewer"], "viewer", study_id=studies["A"].id)
+    grant_role_directly(actors["user_manager"], "user_manager", scope="instance")
     grant_role_directly(actors["exporter"], "exporter", study_id=studies["A"].id)
     grant_role_directly(actors["exporter2"], "exporter", study_id=studies["A"].id)
     grant_role_directly(actors["exporter_of_d"], "exporter", study_id=studies["D"].id)

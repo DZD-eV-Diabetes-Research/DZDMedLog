@@ -9,11 +9,10 @@
 # * a capability is used by no target rule.
 # Changing a target here is a decision about who may do what: review it like code.
 #
-# Format:  [pending|planned] METHOD PATH -> KIND [CAPABILITY,...] [active] [removed]
+# Format:  [pending|planned] METHOD PATH -> KIND [CAPABILITY,...] [active]
 # KIND is public, login_only, RequireStudy, RequireGlobal, RequireAnyStudy or in_handler.
 # pending: the route exists but is not switched to the capability guards yet.
 # planned: the route does not exist yet.
-# removed: an old route with an interim rule; the access API replaces it.
 
 GET /api/health                                                                 -> public
 GET /api/health/report                                                          -> login_only
@@ -43,7 +42,6 @@ GET /api/user/{user_id}                                                         
 PATCH /api/user/{user_id}                                                       -> in_handler user.manage,access.grant_global
 PUT /api/user/{user_id}/deactivated                                             -> in_handler user.manage,access.grant_global
 PUT /api/user/{user_id}/password                                                -> in_handler user.manage,access.grant_global
-GET /api/role                                                                   -> login_only removed
 GET /api/user/{user_id}/api-token                                               -> RequireGlobal user.read
 DELETE /api/user/{user_id}/api-token/{api_token_id}                             -> in_handler user.manage,access.grant_global
 GET /api/study                                                                          -> in_handler study.view
@@ -53,12 +51,6 @@ PATCH /api/study/{study_id}                                                     
 POST /api/study/{study_id}/proband-external-id/validate                                 -> RequireStudy study.view
 POST /api/proband-external-id/validate-pattern                                          -> RequireAnyStudy study.configure
 DELETE /api/study/{study_id}                                                            -> RequireGlobal system.manage
-GET /api/study/permissions/available                                                    -> login_only removed
-GET /api/study/{study_id}/permissions                                                   -> RequireStudy access.manage removed
-GET /api/study/{study_id}/permissions/me                                                -> RequireStudy study.view removed
-GET /api/study/{study_id}/permissions/{user_id}                                         -> RequireStudy access.manage removed
-PUT /api/study/{study_id}/permissions/{user_id}                                         -> RequireStudy access.manage removed
-DELETE /api/study/{study_id}/permissions/{user_id}                                      -> RequireStudy access.manage removed
 GET /api/study/{study_id}/event                                                         -> RequireStudy study.view
 POST /api/study/{study_id}/event                                                        -> RequireStudy study.configure active
 PATCH /api/study/{study_id}/event/{event_id}                                            -> RequireStudy study.configure active

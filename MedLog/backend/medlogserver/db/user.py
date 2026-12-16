@@ -96,18 +96,6 @@ class UserCRUD(
         query = self._directory_query(select(func.count()).select_from(User), search_text)
         return (await self.session.exec(query)).one()
 
-    async def list_ids_of_active_users_with_role_string(self, role_string: str) -> set:
-        """Active users that hold `role_string` in the old role storage (`user.roles`).
-        Filtered in Python: the JSON column has no portable "contains" across databases."""
-        query = select(User.id, User.roles).where(
-            User.deactivated == False  # noqa: E712
-        )
-        return {
-            UUID(str(user_id))
-            for user_id, roles in (await self.session.exec(query)).all()
-            if roles and role_string in roles
-        }
-
     @overload
     async def get(
         self,

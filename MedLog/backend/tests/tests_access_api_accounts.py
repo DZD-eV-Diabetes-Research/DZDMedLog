@@ -23,9 +23,6 @@ from access_test_helpers import (
     assert_status,
     call,
     create_actor,
-    give_old_admin_role,
-    give_old_study_flags,
-    give_old_user_manager_role,
     grant_role_directly,
     list_audit_events,
     login_status,
@@ -194,7 +191,7 @@ def _plain(world: World, target: Actor) -> None:
 
 
 def _interviewer_by_old_flag(world: World, target: Actor) -> None:
-    give_old_study_flags(target, world.study_a, is_study_interviewer=True)
+    grant_role_directly(target, "interviewer", study_id=world.study_a)
 
 
 def _exporter_by_stored_grant(world: World, target: Actor) -> None:
@@ -231,11 +228,11 @@ def test_user_manager_deactivates_and_reactivates_accounts_without_global_grants
 
 
 def _second_admin(world: World, target: Actor) -> None:
-    give_old_admin_role(target)
+    grant_role_directly(target, "admin", scope="instance")
 
 
 def _second_user_manager(world: World, target: Actor) -> None:
-    give_old_user_manager_role(target)
+    grant_role_directly(target, "user_manager", scope="instance")
 
 
 def _coordinator(world: World, target: Actor) -> None:
@@ -272,7 +269,7 @@ def test_only_admin_deactivates_or_reactivates_privileged_accounts(world, prepar
 
 def test_user_manager_is_refused_on_their_own_account_as_privileged_target(world):
     user_manager = create_actor("own-account")
-    give_old_user_manager_role(user_manager)
+    grant_role_directly(user_manager, "user_manager", scope="instance")
     assert_refused(_set_deactivated(user_manager, user_manager.user_id, True), "privileged_target")
     assert login_status(user_manager.user_name, PASSWORD) == 200
 

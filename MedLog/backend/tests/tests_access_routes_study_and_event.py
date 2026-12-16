@@ -24,8 +24,6 @@ from access_test_helpers import (
     assert_status,
     call,
     create_actor,
-    give_old_study_flags,
-    give_old_user_manager_role,
     grant_role_directly,
     unique_name,
 )
@@ -83,13 +81,13 @@ def world():
         "study_admin_of_d_only",
     ):
         actors[label] = create_actor(label)
-    give_old_user_manager_role(actors["user_manager"])
+    grant_role_directly(actors["user_manager"], "user_manager", scope="instance")
     grant_role_directly(actors["coordinator"], "study_coordinator", scope="instance")
     for study in ("A", "D"):
-        give_old_study_flags(actors["study_admin"], studies[study].id, is_study_admin=True)
-        give_old_study_flags(actors["interviewer"], studies[study].id, is_study_interviewer=True)
-    give_old_study_flags(actors["study_admin_of_d_only"], studies["D"].id, is_study_admin=True)
-    give_old_study_flags(actors["viewer"], studies["A"].id, is_study_viewer=True)
+        grant_role_directly(actors["study_admin"], "study_admin", study_id=studies[study].id)
+        grant_role_directly(actors["interviewer"], "interviewer", study_id=studies[study].id)
+    grant_role_directly(actors["study_admin_of_d_only"], "study_admin", study_id=studies["D"].id)
+    grant_role_directly(actors["viewer"], "viewer", study_id=studies["A"].id)
     grant_role_directly(actors["exporter"], "exporter", study_id=studies["A"].id)
     grant_role_directly(actors["exporter_all"], "exporter", scope="all_studies")
     req(f"api/study/{studies['D'].id}", method="patch", b={"deactivated": True})
@@ -285,7 +283,7 @@ def test_study_settings_need_study_configure(world, actor_label, study, expected
 def test_open_access_toggle_needs_study_open_access(world):
     study = _study("toggle", 0)
     owner = world.actors["study_admin"]
-    give_old_study_flags(owner, study.id, is_study_admin=True)
+    grant_role_directly(owner, "study_admin", study_id=study.id)
     coordinator = world.actors["coordinator"]
     response = call(coordinator, "patch", f"api/study/{study.id}", body={"no_permissions": True})
     assert_refused(response, "missing_capability", "study.open_access")
@@ -310,8 +308,8 @@ def test_open_access_toggle_needs_study_open_access(world):
 @pytest.mark.parametrize("actor_label", ["coordinator", "study_admin"])
 def test_deactivated_study_can_be_reactivated_by_study_configure_holders(world, actor_label):
     study = _study("reactivate", 0)
-    give_old_study_flags(world.actors["study_admin"], study.id, is_study_admin=True)
-    give_old_study_flags(world.actors["interviewer"], study.id, is_study_interviewer=True)
+    grant_role_directly(world.actors["study_admin"], "study_admin", study_id=study.id)
+    grant_role_directly(world.actors["interviewer"], "interviewer", study_id=study.id)
     req(f"api/study/{study.id}", method="patch", b={"deactivated": True})
     refused = call(
         world.actors["interviewer"], "patch", f"api/study/{study.id}", body={"deactivated": False}
@@ -347,7 +345,7 @@ def test_study_view_routes_answer_every_role_with_study_view(world, actor_label)
             f"api/study/{study_id}/proband-external-id/validate",
             body={"proband_external_id": "X1"},
         ),
-        call(actor, "get", f"api/study/{study_id}/permissions/me"),
+        call(actor, "get", f"api/study/{study_id}/access/me"),
     ]
     for response in responses:
         if actor_label == "nobody":
@@ -556,119 +554,6 @@ def test_reordering_refuses_event_ids_of_another_study(world, actor_label):
         assert req(f"api/study/{studies[label].id}/event")["items"] == before[label], label
 
 
-@pytest.mark.parametrize(
-    "actor_label, study, expected",
-    [
-        ("admin", "A", 200),
-        ("user_manager", "A", 200),
-        ("study_admin", "A", 200),
-        ("coordinator", "A", 200),
-        ("interviewer", "A", "access.manage"),
-        ("viewer", "A", "access.manage"),
-        ("exporter", "A", "access.manage"),
-        ("exporter_all", "A", "access.manage"),
-        ("nobody", "A", 404),
-        ("nobody", "N", "access.manage"),
-    ],
-)
-def test_permission_list_and_lookup_need_access_manage(world, actor_label, study, expected):
-    target = world.studies[study]
-    actor = world.actors[actor_label]
-    for path in (
-        f"api/study/{target.id}/permissions",
-        f"api/study/{target.id}/permissions/{world.actors['interviewer'].user_id}",
-    ):
-        response = call(actor, "get", path)
-        if expected == 200:
-            # the interviewer has no row on N; on A every lookup finds the row
-            assert_status(response, 200, path)
-        elif expected == 404:
-            assert_not_found(response, path)
-        else:
-            assert_refused(response, "missing_capability", expected, context=path)
-
-
-@pytest.mark.parametrize("actor_label", ["admin", "user_manager", "study_admin", "coordinator"])
-def test_access_managers_give_and_take_study_rights(world, actor_label):
-    study = world.studies["A"]
-    target = create_actor("target")
-    path = f"api/study/{study.id}/permissions/{target.user_id}"
-    actor = world.actors[actor_label]
-    assert_status(call(actor, "put", path, body={"is_study_viewer": True}), 200, "grant")
-    assert_status(call(target, "get", f"api/study/{study.id}/event"), 200, "after grant")
-    assert_status(call(actor, "delete", path), 204, "revoke")
-    assert_not_found(call(target, "get", f"api/study/{study.id}/event"), "after revoke")
-
-
-@pytest.mark.parametrize(
-    "actor_label, expected",
-    [
-        ("interviewer", "access.manage"),
-        ("viewer", "access.manage"),
-        ("exporter_all", "access.manage"),
-        ("nobody", 404),
-    ],
-)
-def test_giving_study_rights_needs_access_manage(world, actor_label, expected):
-    study = world.studies["A"]
-    target = create_actor("target")
-    response = call(
-        world.actors[actor_label],
-        "put",
-        f"api/study/{study.id}/permissions/{target.user_id}",
-        body={"is_study_admin": True},
-    )
-    if expected == 404:
-        assert_not_found(response)
-    else:
-        assert_refused(response, "missing_capability", expected)
-    assert_not_found(call(target, "get", f"api/study/{study.id}/event"))
-
-
-@pytest.mark.parametrize("actor_label", ["user_manager", "coordinator", "study_admin", "admin"])
-def test_nobody_grants_study_rights_to_themselves(world, actor_label):
-    actor = world.actors[actor_label]
-    study = world.studies["A"]
-    user_id = actor.user_id or req("api/user/me")["id"]
-    response = call(
-        actor,
-        "put",
-        f"api/study/{study.id}/permissions/{user_id}",
-        body={"is_study_admin": True, "is_study_interviewer": True},
-    )
-    assert_refused(response, "self_action")
-    if actor_label == "user_manager":
-        # still without study setup and data
-        refused = call(
-            actor, "post", f"api/study/{study.id}/event", body={"name": unique_name("UM")}
-        )
-        assert_refused(refused, "missing_capability", "study.configure")
-        refused = call(actor, "get", f"api/study/{study.id}/proband/{PROBAND}/event")
-        assert_refused(refused, "missing_capability", "data.read")
-
-
-def test_study_rights_go_only_to_existing_active_users(world):
-    study = world.studies["A"]
-    deactivated = create_actor("deactivated")
-    req(f"api/user/{deactivated.user_id}/deactivated", method="put", b={"deactivated": True})
-    for user_id in (uuid.uuid4(), deactivated.user_id):
-        for actor_label in ("admin", "study_admin"):
-            response = call(
-                world.actors[actor_label],
-                "put",
-                f"api/study/{study.id}/permissions/{user_id}",
-                body={"is_study_viewer": True},
-            )
-            assert_status(response, 422, f"{actor_label} -> {user_id}")
-    rows = req(f"api/study/{study.id}/permissions", q={"limit": 10000})["items"]
-    assert str(deactivated.user_id) not in [row["user_id"] for row in rows]
-
-
-def test_permission_field_list_needs_only_login(world):
-    assert_status(call(world.actors["nobody"], "get", "api/study/permissions/available"), 200)
-    assert_status(call(ANONYMOUS, "get", "api/study/permissions/available"), 401)
-
-
 def test_hidden_study_answers_like_a_missing_study(world):
     """No study.view: 404 exactly like an unknown study, never 401 or 403."""
     cases = [
@@ -692,15 +577,8 @@ def test_hidden_study_answers_like_a_missing_study(world):
                     {"proband_external_id": "X"},
                 ),
                 ("post", f"api/study/{study_id}/clone", {"display_name": unique_name("Hidden")}),
-                ("get", f"api/study/{study_id}/permissions", None),
-                ("get", f"api/study/{study_id}/permissions/me", None),
-                ("get", f"api/study/{study_id}/permissions/{uuid.uuid4()}", None),
-                (
-                    "put",
-                    f"api/study/{study_id}/permissions/{uuid.uuid4()}",
-                    {"is_study_viewer": True},
-                ),
-                ("delete", f"api/study/{study_id}/permissions/{uuid.uuid4()}", None),
+                ("get", f"api/study/{study_id}/access", None),
+                ("get", f"api/study/{study_id}/access/me", None),
             ]
             for method, path, body in requests_to_make:
                 response = call(actor, method, path, body=body)

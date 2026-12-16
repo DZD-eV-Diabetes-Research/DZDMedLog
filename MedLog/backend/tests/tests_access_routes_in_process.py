@@ -231,7 +231,7 @@ class _RecordingUserCRUD:
         return user
 
     async def get(self, user_id, show_deactivated=False, raise_exception_if_none=None):
-        return User(id=user_id, user_name="target", roles=[])
+        return User(id=user_id, user_name="target")
 
 
 class _RecordingUserAuthCRUD:
@@ -332,7 +332,7 @@ def test_registration_refuses_mismatching_passwords(monkeypatch):
     assert user_crud.created == [] and user_auth_crud.created == []
 
 
-def test_registered_account_holds_no_roles_and_its_creation_is_audited(monkeypatch):
+def test_self_registration_creates_one_account_and_audits_it(monkeypatch):
     monkeypatch.setattr(routes_auth.config, "AUTH_BASIC_LOGIN_IS_ENABLED", True)
     monkeypatch.setattr(routes_auth.config, "AUTH_BASIC_USER_DB_REGISTER_ENABLED", True)
     user_crud = _RecordingUserCRUD()
@@ -340,7 +340,7 @@ def test_registered_account_holds_no_roles_and_its_creation_is_audited(monkeypat
         _auth_client(user_crud, _RecordingUserAuthCRUD()), "same-password-1", "same-password-1"
     )
     assert response.status_code == 200, response.text
-    assert [created.roles for created in user_crud.created] == [[]]
+    assert len(user_crud.created) == 1
     assert user_crud.passwords == ["same-password-1"]
     [event] = user_crud.audit_events
     assert (event.action, event.actor_kind) == ("user_created", "user")

@@ -90,7 +90,7 @@ def test_bootstrap_admin_holds_a_config_admin_grant_after_every_start(isolated_d
     from medlogserver.model.access_grant import AccessGrant
 
     admin = start(bootstrap_config())
-    assert (admin.user_name, admin.deactivated, admin.roles) == ("admin", False, [])
+    assert (admin.user_name, admin.deactivated) == ("admin", False)
     assert password_is_valid(admin, PASSWORD)
     assert grants_of(admin) == {("admin", "instance", "config", None)}
     assert [(event.action, event.actor_kind) for event in events()] == [
@@ -121,7 +121,7 @@ def test_account_of_an_older_version_gets_the_grant_and_keeps_its_password(isola
     from medlogserver.model.user_auth import AllowedAuthSchemeType, UserAuthCreate
 
     async def insert_old_account(session):
-        user = User(user_name="admin", roles=["medlog-admin"])
+        user = User(user_name="admin")
         session.add(user)
         await session.commit()
         await session.refresh(user)

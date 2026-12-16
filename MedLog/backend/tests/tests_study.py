@@ -3,6 +3,7 @@ import json
 import uuid
 
 from utils import (
+    grant_study_role,
     req,
     dict_must_contain,
     create_test_study,
@@ -189,7 +190,7 @@ def test_endpoint_study_create_without_name_issue_177():
 
 
 def test_endpoint_study_issue_190():
-    """Test DELETE /api/study/{study_id}/permissions/{user_id} endpoint"""
+    """A new account without rights sees no study (issue #190)."""
     study_data = create_test_study(study_name="TestIssue190", with_events=1)
 
     # Create a test user ID (you would normally get this from a real user)
@@ -347,11 +348,7 @@ def test_cloning_needs_study_view_on_the_source_and_study_create():
         access_token=test_user_access_token,
         expected_http_code=404,
     )
-    req(
-        f"api/study/{source.study.id}/permissions/{test_user.id}",
-        method="put",
-        b={"is_study_admin": True},
-    )
+    grant_study_role(test_user.id, source.study.id, "study_admin")
     refusal = req(
         f"api/study/{source.study.id}/clone",
         method="post",
@@ -388,7 +385,7 @@ def test_deactivated_study_stays_readable_but_closed_for_data_entry():
     Before the fix `UserStudyAccessCollection.init()` resolved a single study without
     `show_deactivated=True`, so every endpoint behind `user_has_study_access` answered
     404 "study does not exist" for a deactivated study - including
-    `/study/{id}/permissions/me`, which broke the frontend bootstrap for admins.
+    the own permissions of the study, which broke the frontend bootstrap for admins.
 
     A deactivated study is now readable and administrable, but closed for data
     collection: the interviewer role is denied, so no interviews/intakes can be created.
@@ -428,12 +425,9 @@ def test_deactivated_study_stays_readable_but_closed_for_data_entry():
     assert interview["proband_external_id"] == "deact-proband-1"
 
 
-def test_deactivated_study_permissions_me_for_study_member():
-    """A user with a study permission row can still read /permissions/me after deactivation.
-
-    The synthetic-permission branches for admins/usermanagers are covered in
-    tests_study_permission.py; this checks the plain DB-row path (issue #348).
-    """
+def test_study_member_still_reads_own_access_after_deactivation():
+    """A member of a deactivated study still sees the study and its own rights; data entry
+    is held back (issue #348)."""
     study_data = create_test_study(
         study_name="TestDeactivatedStudyMemberPerms", with_events=0
     )
@@ -444,11 +438,7 @@ def test_deactivated_study_permissions_me_for_study_member():
         password=user_password,
         email="deactivated_study_member@test.com",
     )
-    req(
-        f"api/study/{study_id}/permissions/{member.id}",
-        method="put",
-        b={"is_study_viewer": True, "is_study_interviewer": True},
-    )
+    grant_study_role(member.id, study_id, "interviewer")
     member_token = authorize_for_access_token(
         username=member.user_name,
         pw=user_password,
@@ -457,14 +447,12 @@ def test_deactivated_study_permissions_me_for_study_member():
 
     req(f"api/study/{study_id}", method="patch", b={"deactivated": True})
 
-    result = req(
-        f"api/study/{study_id}/permissions/me",
-        method="get",
-        access_token=member_token,
-    )
+    result = req(f"api/study/{study_id}/access/me", method="get", access_token=member_token)
     assert result["study_id"] == study_id
-    assert result["user_id"] == str(member.id)
-    assert result["is_study_viewer"] is True
+    assert result["deactivated"] is True
+    assert "interviewer" in {role["role"] for role in result["roles"]}
+    assert "data.read" in result["capabilities"]
+    assert "data.write" in result["suppressed_by_deactivation"]
 
 
 def test_endpoint_study_oidc_signal_for_an_unmapped_study():

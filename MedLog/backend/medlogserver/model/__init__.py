@@ -21,11 +21,6 @@ from medlogserver.model.intake import (
     IntakeExport,
 )
 
-from medlogserver.model.study_permission import (
-    StudyPermissionRead,
-    StudyPermisson,
-    StudyPermissonUpdate,
-)
 from medlogserver.model.study import Study, StudyCreate, StudyUpdate, StudyExport
 
 from medlogserver.model.user_auth import UserAuth, UserAuthCreate, UserAuthUpdate

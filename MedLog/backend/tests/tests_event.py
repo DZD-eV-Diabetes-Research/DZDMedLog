@@ -4,6 +4,7 @@ import datetime
 import uuid
 
 from utils import (
+    grant_study_role,
     req,
     dict_must_contain,
     create_test_study,
@@ -277,11 +278,7 @@ def test_endpoint_delete_event_interviewer_is_blocked():
     interviewer_token = authorize_for_access_token(
         username="interviewer_delete_event_blocked", pw="pw_interviewer_del_evt"
     )
-    req(
-        f"/api/study/{study_data.study.id}/permissions/{interviewer.id}",
-        method="put",
-        b={"is_study_interviewer": True, "is_study_admin": False},
-    )
+    grant_study_role(interviewer.id, study_data.study.id, "interviewer")
 
     req(
         f"api/study/{study_data.study.id}/event/{event.event.id}",
@@ -308,11 +305,7 @@ def test_endpoint_delete_event_study_admin_can_delete():
     study_admin_token = authorize_for_access_token(
         username="study_admin_delete_event", pw="pw_study_admin_del_evt"
     )
-    req(
-        f"/api/study/{study_data.study.id}/permissions/{study_admin.id}",
-        method="put",
-        b={"is_study_interviewer": True, "is_study_admin": True},
-    )
+    grant_study_role(study_admin.id, study_data.study.id, "study_admin")
 
     req(
         f"api/study/{study_data.study.id}/event/{event.event.id}",
@@ -416,11 +409,7 @@ def test_endpoint_reorder_events_viewer_is_blocked():
     viewer_token = authorize_for_access_token(
         username="viewer_reorder_events_blocked", pw="pw_viewer_reorder_evt"
     )
-    req(
-        f"/api/study/{study_id}/permissions/{viewer.id}",
-        method="put",
-        b={"is_study_viewer": True, "is_study_interviewer": False, "is_study_admin": False},
-    )
+    grant_study_role(viewer.id, study_id, "viewer")
 
     req(
         f"api/study/{study_id}/event/order",

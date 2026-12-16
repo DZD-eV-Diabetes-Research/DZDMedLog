@@ -16,6 +16,7 @@ import uuid
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from utils import (
+    grant_study_role,
     req,
     dictyfy,
     create_test_study,
@@ -81,11 +82,7 @@ def _add_intake(intake_path: str, access_token: str = None) -> dict:
 def _interviewer(study: TestDataContainerStudy, name: str) -> tuple[str, str]:
     """Create a plain user with interviewer permission on the study. Returns (id, token)."""
     user = create_test_user(name, f"pw_{name}", f"{name}@test.de")
-    req(
-        f"/api/study/{study.study.id}/permissions/{user.id}",
-        method="put",
-        b={"is_study_interviewer": True, "is_study_admin": False},
-    )
+    grant_study_role(user.id, study.study.id, "interviewer")
     return str(user.id), authorize_for_access_token(name, f"pw_{name}")
 
 
@@ -410,11 +407,7 @@ def test_plain_study_admin_can_delete_old_interview_with_intakes(session_db):
     admin = create_test_user(
         "i409_plain_study_admin", "pw_i409_plain_study_admin", "i409_psa@test.de"
     )
-    req(
-        f"/api/study/{study.study.id}/permissions/{admin.id}",
-        method="put",
-        b={"is_study_interviewer": False, "is_study_admin": True},
-    )
+    grant_study_role(admin.id, study.study.id, "study_admin")
     admin_token = authorize_for_access_token(
         "i409_plain_study_admin", "pw_i409_plain_study_admin"
     )

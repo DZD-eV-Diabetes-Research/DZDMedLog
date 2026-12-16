@@ -24,6 +24,7 @@ from pathlib import Path
 import sqlalchemy as sa
 
 from utils import (
+    grant_study_role,
     req,
     create_test_study,
     create_test_user,
@@ -952,8 +953,6 @@ def test_validate_pattern_forbidden_for_non_study_admin():
 
 
 def test_validate_pattern_forbidden_for_study_viewer_but_allowed_for_study_admin():
-    from medlogserver.model.study_permission import StudyPermissonUpdate
-
     study_id, _ = _setup_study("probandid_redos_authz_study")
 
     pw = "redos-authz-pw-2"
@@ -967,11 +966,7 @@ def test_validate_pattern_forbidden_for_study_viewer_but_allowed_for_study_admin
     )
 
     # viewer-only permission -> still forbidden
-    req(
-        f"/api/study/{study_id}/permissions/{user.id}",
-        method="put",
-        b=dictyfy(StudyPermissonUpdate(is_study_viewer=1)),
-    )
+    grant_study_role(user.id, study_id, "viewer")
     req(
         "api/proband-external-id/validate-pattern",
         method="post",
@@ -981,11 +976,7 @@ def test_validate_pattern_forbidden_for_study_viewer_but_allowed_for_study_admin
     )
 
     # promote to study admin -> now allowed
-    req(
-        f"/api/study/{study_id}/permissions/{user.id}",
-        method="put",
-        b=dictyfy(StudyPermissonUpdate(is_study_admin=1)),
-    )
+    grant_study_role(user.id, study_id, "study_admin")
     res = req(
         "api/proband-external-id/validate-pattern",
         method="post",

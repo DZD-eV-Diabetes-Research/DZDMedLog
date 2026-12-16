@@ -49,7 +49,6 @@ class TargetRule:
     kind: str
     capabilities: FrozenSet[Capability]
     active: bool
-    removed: bool
 
     def matches(self, rule: AccessRule) -> bool:
         return (
@@ -71,19 +70,15 @@ def _parse_target(state: str, text: str) -> TargetRule:
     parts = text.split()
     kind = parts[0]
     capabilities = frozenset()
-    active = removed = False
+    active = False
     for part in parts[1:]:
         if part == "active":
             active = True
-        elif part == "removed":
-            removed = True
         else:
             capabilities = frozenset(
                 Capability(capability_key) for capability_key in part.split(",")
             )
-    return TargetRule(
-        state=state, kind=kind, capabilities=capabilities, active=active, removed=removed
-    )
+    return TargetRule(state=state, kind=kind, capabilities=capabilities, active=active)
 
 
 def _parse_targets() -> Dict[str, TargetRule]:

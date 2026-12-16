@@ -11,7 +11,7 @@ from fastapi import Depends
 import contextlib
 from typing import Optional
 from sqlmodel.ext.asyncio.session import AsyncSession
-from sqlmodel import Field, select, delete, Column, JSON, SQLModel
+from sqlmodel import Field, select, delete, SQLModel
 
 import uuid
 import datetime
@@ -75,7 +75,6 @@ class UserUpdate(UserBase, table=False):
 
 
 class UserUpdateByAdmin(UserUpdate, table=False):
-    roles: List[str] = Field(default=[], sa_column=Column(JSON))
     deactivated: bool = Field(default=False)
     is_email_verified: bool = Field(default=False)
 

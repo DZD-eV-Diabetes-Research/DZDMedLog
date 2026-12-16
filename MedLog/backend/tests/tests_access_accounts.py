@@ -1,7 +1,6 @@
 """Which accounts only administrators may change, in-process.
 
-The grants come from a fake CRUD and from the old roles of the user, so neither a server nor a
-database is needed.
+The grants come from a fake CRUD, so neither a server nor a database is needed.
 """
 
 import asyncio
@@ -13,12 +12,10 @@ import pytest
 
 from medlogserver.access.accounts import is_privileged_account
 from medlogserver.access.roles import GrantScope, GrantSource
-from medlogserver.config import Config
 from medlogserver.model.user import User
 
 pytestmark = pytest.mark.no_live_server
 
-ADMIN_ROLE_NAME = Config().ADMIN_ROLE_NAME
 LONG_AGO = datetime.datetime(2000, 1, 1)
 
 
@@ -30,19 +27,21 @@ class _StoredGrantsCRUD:
         return list(self.grants)
 
 
-def _stored_grant(role: str, scope: GrantScope, expires_at=None, study_id=None):
+def _stored_grant(
+    role: str, scope: GrantScope, expires_at=None, study_id=None, source=GrantSource.MANUAL
+):
     return SimpleNamespace(
         id=uuid.uuid4(),
         role=role,
         scope=scope,
-        source=GrantSource.MANUAL,
+        source=source,
         study_id=study_id,
         expires_at=expires_at,
     )
 
 
-def _user(roles=(), deactivated=False) -> User:
-    return User(id=uuid.uuid4(), user_name="target", roles=list(roles), deactivated=deactivated)
+def _user(deactivated=False) -> User:
+    return User(id=uuid.uuid4(), user_name="target", deactivated=deactivated)
 
 
 def _is_privileged(user: User, *stored_grants) -> bool:
@@ -50,8 +49,9 @@ def _is_privileged(user: User, *stored_grants) -> bool:
 
 
 @pytest.mark.parametrize("deactivated", [False, True])
-def test_account_with_old_admin_role_stays_privileged_when_deactivated(deactivated):
-    assert _is_privileged(_user(roles=[ADMIN_ROLE_NAME], deactivated=deactivated))
+def test_account_with_a_migrated_admin_grant_stays_privileged_when_deactivated(deactivated):
+    migrated = _stored_grant("admin", GrantScope.INSTANCE, source=GrantSource.LEGACY)
+    assert _is_privileged(_user(deactivated=deactivated), migrated)
 
 
 @pytest.mark.parametrize(

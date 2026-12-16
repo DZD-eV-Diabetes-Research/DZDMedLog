@@ -26,7 +26,6 @@ from utils import (
     create_test_user,
     get_access_token,
     get_medlogserver_base_url,
-    medlogserver_config,
     req,
 )
 
@@ -153,20 +152,6 @@ def list_audit_events(**filters: Any) -> List[Dict[str, Any]]:
 def utc_now() -> datetime.datetime:
     """Naive UTC, the way MedLog stores datetimes."""
     return datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
-
-
-def give_old_study_flags(actor: Actor, study_id: uuid.UUID, **flags: bool) -> None:
-    """Study rights through the old permission route (as admin)."""
-    req(f"api/study/{study_id}/permissions/{actor.user_id}", method="put", b=flags)
-
-
-def give_old_user_manager_role(actor: Actor) -> None:
-    """The user manager role in the old role storage (`user.roles`); no API sets it any more."""
-    set_user_columns_directly(actor, roles=[medlogserver_config.USERMANAGER_ROLE_NAME])
-
-
-def give_old_admin_role(actor: Actor) -> None:
-    set_user_columns_directly(actor, roles=[medlogserver_config.ADMIN_ROLE_NAME])
 
 
 def call(

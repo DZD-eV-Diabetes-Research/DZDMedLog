@@ -20,8 +20,6 @@ from access_test_helpers import (
     assert_status,
     call,
     create_actor,
-    give_old_study_flags,
-    give_old_user_manager_role,
     grant_role_directly,
     list_audit_events,
     set_user_columns_directly,
@@ -60,10 +58,10 @@ def world():
     actors = {"admin": admin_actor()}
     for label in (
         "user_manager",
-        "user_manager_old",
+        "user_manager_legacy",
         "coordinator",
         "study_admin",
-        "study_admin_old",
+        "study_admin_legacy",
         "study_admin_of_d",
         "interviewer",
         "viewer",
@@ -72,11 +70,15 @@ def world():
     ):
         actors[label] = create_actor(label)
     grant_role_directly(actors["user_manager"], "user_manager", scope="instance")
-    give_old_user_manager_role(actors["user_manager_old"])
+    grant_role_directly(
+        actors["user_manager_legacy"], "user_manager", scope="instance", source="legacy"
+    )
     grant_role_directly(actors["coordinator"], "study_coordinator", scope="instance")
     grant_role_directly(actors["study_admin"], "study_admin", study_id=study_a)
     grant_role_directly(actors["study_admin"], "viewer", study_id=study_b)
-    give_old_study_flags(actors["study_admin_old"], study_a, is_study_admin=True)
+    grant_role_directly(
+        actors["study_admin_legacy"], "study_admin", study_id=study_a, source="legacy"
+    )
     grant_role_directly(actors["study_admin_of_d"], "study_admin", study_id=study_d)
     grant_role_directly(actors["interviewer"], "interviewer", study_id=study_a)
     grant_role_directly(actors["viewer"], "viewer", study_id=study_a)
@@ -126,7 +128,7 @@ def _sees_study(actor: Actor, study_id) -> bool:
         ("user_manager", "study_admin", "study_a"),
         ("coordinator", "interviewer", "study_a"),
         ("study_admin", "viewer", "study_a"),
-        ("study_admin_old", "viewer", "study_a"),
+        ("study_admin_legacy", "viewer", "study_a"),
     ],
 )
 def test_nobody_grants_rights_to_themselves(world, actor_label, role, scope_key):
@@ -147,11 +149,11 @@ def test_nobody_grants_rights_to_themselves(world, actor_label, role, scope_key)
     [
         ("study_admin", "study_admin", "study_a"),
         ("study_admin", "viewer", "study_a"),
-        ("study_admin_old", "interviewer", "study_a"),
+        ("study_admin_legacy", "interviewer", "study_a"),
         ("study_admin_of_d", "viewer", "study_d"),
         ("coordinator", "exporter", "study_b"),
         ("user_manager", "interviewer", "study_b"),
-        ("user_manager_old", "interviewer", "study_b"),
+        ("user_manager_legacy", "interviewer", "study_b"),
         ("admin", "viewer", "study_b"),
     ],
 )
@@ -198,7 +200,7 @@ def test_grant_with_expiry_and_reason_is_stored_as_given(world):
         ("viewer", "study_a", "missing_capability"),
         ("exporter_all", "study_a", "missing_capability"),
         ("study_admin", "study_b", "missing_capability"),  # only viewer on B
-        ("study_admin_old", "study_b", "not_found"),
+        ("study_admin_legacy", "study_b", "not_found"),
         ("nobody", "study_a", "not_found"),
     ],
 )
@@ -222,7 +224,7 @@ def test_granting_a_study_role_needs_access_manage_on_that_study(
 
 
 @pytest.mark.parametrize(
-    "actor_label", ["study_admin", "coordinator", "user_manager", "user_manager_old"]
+    "actor_label", ["study_admin", "coordinator", "user_manager", "user_manager_legacy"]
 )
 def test_only_admin_grants_all_studies_and_instance_roles(world, actor_label):
     target = create_actor("global-target")
@@ -394,7 +396,7 @@ def test_grants_outside_the_callers_reach_are_not_revealed_on_revoke(world):
     actors = world.actors
     hidden = [
         ("study_admin", grant_on_b),  # only viewer on B: grants on B stay hidden
-        ("study_admin_old", grant_on_b),
+        ("study_admin_legacy", grant_on_b),
         ("coordinator", instance_grant),
         ("study_admin", uuid.uuid4()),
         ("admin", uuid.uuid4()),
@@ -444,7 +446,7 @@ def test_grant_list_shows_each_caller_the_grants_it_may_see(world):
     expected = {
         "admin": {"on_a", "on_b", "all_studies", "instance"},
         "user_manager": {"on_a", "on_b", "all_studies", "instance"},
-        "user_manager_old": {"on_a", "on_b", "all_studies", "instance"},
+        "user_manager_legacy": {"on_a", "on_b", "all_studies", "instance"},
         "study_admin": {"on_a", "all_studies"},
         "coordinator": {"on_a", "on_b", "all_studies"},
         "interviewer": set(),
@@ -542,7 +544,7 @@ def test_every_grant_change_writes_one_audit_event(world):
     "actor_label, study_key, expected",
     [
         ("study_admin", "study_a", 200),
-        ("study_admin_old", "study_a", 200),
+        ("study_admin_legacy", "study_a", 200),
         ("coordinator", "study_a", 200),
         ("user_manager", "study_a", 200),
         ("admin", "study_a", 200),
@@ -631,10 +633,10 @@ def test_study_access_list_of_an_open_study_has_a_row_for_every_logged_in_user(
     [
         ("admin", True),
         ("user_manager", True),
-        ("user_manager_old", True),
+        ("user_manager_legacy", True),
         ("coordinator", True),
         ("study_admin", True),
-        ("study_admin_old", True),
+        ("study_admin_legacy", True),
         ("study_admin_of_d", True),
         ("viewer", False),
         ("interviewer", False),

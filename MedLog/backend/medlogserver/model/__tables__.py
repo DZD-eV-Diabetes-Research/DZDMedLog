@@ -2,7 +2,6 @@ from medlogserver.model.event import Event
 from medlogserver.model.intake import Intake
 from medlogserver.model.interview import Interview
 from medlogserver.model.study import Study
-from medlogserver.model.study_permission import StudyPermisson
 from medlogserver.model.user_session import UserSession
 from medlogserver.model.user_auth import UserAuth
 from medlogserver.model.user import User
@@ -33,7 +32,6 @@ all_tables = [
     Intake,
     Interview,
     Study,
-    StudyPermisson,
     UserAuth,
     User,
     UserSession,

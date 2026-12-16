@@ -29,7 +29,6 @@ from medlogserver.access.guards import InHandlerCheck
 from medlogserver.access.mode import AccessManagementMode, get_break_glass_max_days
 from medlogserver.access.resolver import EffectiveAccess, as_naive_utc
 from medlogserver.access.roles import ROLES, GrantScope, GrantSource, RoleDefinition, RoleKey
-from medlogserver.config import Config
 from medlogserver.db.access_grant import AccessGrantCRUD, GrantVisibility
 from medlogserver.db.study import StudyCRUD
 from medlogserver.db.user import UserCRUD
@@ -38,7 +37,6 @@ from medlogserver.model.access_grant import AccessAuditEvent, AccessGrant, Audit
 from medlogserver.model.api_only.access import AccessGrantCreate
 from medlogserver.model.user import User
 
-config = Config()
 
 
 def may_grant_in_scope(
@@ -194,23 +192,18 @@ async def _load_active_target(user_crud: UserCRUD, user_id: uuid.UUID) -> User:
 
 async def permanent_admin_ids(
     grant_crud: AccessGrantCRUD,
-    user_crud: UserCRUD,
     now: datetime.datetime,
     excluding_grant_id: Optional[uuid.UUID] = None,
     excluding_user_id: Optional[uuid.UUID] = None,
 ) -> set:
-    """Active accounts that stay administrators for good: a stored admin grant without
-    expiry, or the admin role in the old role storage. Expiring admin grants do not count:
-    they end without anybody acting."""
-    stored = await grant_crud.list_ids_of_active_users_holding(
+    """Active accounts that stay administrators for good: an admin grant without expiry.
+    Expiring admin grants do not count: they end without anybody acting."""
+    admin_ids = await grant_crud.list_ids_of_active_users_holding(
         RoleKey.ADMIN,
         GrantScope.INSTANCE,
         now,
         only_without_expiry=True,
         excluding_grant_id=excluding_grant_id,
-    )
-    admin_ids = stored | await user_crud.list_ids_of_active_users_with_role_string(
-        config.ADMIN_ROLE_NAME
     )
     if excluding_user_id is not None:
         admin_ids.discard(uuid.UUID(str(excluding_user_id)))
@@ -218,12 +211,12 @@ async def permanent_admin_ids(
 
 
 async def _revoking_leaves_no_admin(
-    grant_crud: AccessGrantCRUD, user_crud: UserCRUD, grant: AccessGrant, now: datetime.datetime
+    grant_crud: AccessGrantCRUD, grant: AccessGrant, now: datetime.datetime
 ) -> bool:
     """Whether revoking the admin grant takes away the last administrator. Administrators
     without end count first; an admin grant with an end only matters when there are none, and
     then only as the last admin grant of any kind."""
-    if await permanent_admin_ids(grant_crud, user_crud, now, excluding_grant_id=grant.id):
+    if await permanent_admin_ids(grant_crud, now, excluding_grant_id=grant.id):
         return False
     if grant.expires_at is None:
         return True
@@ -298,7 +291,7 @@ async def create_manual_grant(
     expires_at = as_naive_utc(request.expires_at)
     assert_expiry_fits_source(GrantSource.MANUAL, expires_at, now)
     if request.role == RoleKey.ADMIN and expires_at is not None:
-        if not await permanent_admin_ids(grant_crud, user_crud, now):
+        if not await permanent_admin_ids(grant_crud, now):
             raise _last_admin_refusal(
                 "Die Rolle Administration kann nur mit Ablaufdatum vergeben werden, wenn eine "
                 "andere aktive Administration ohne Ablaufdatum besteht."
@@ -391,7 +384,7 @@ async def revoke_grant(
     if (
         grant.role == RoleKey.ADMIN
         and not target.deactivated
-        and await _revoking_leaves_no_admin(grant_crud, user_crud, grant, now)
+        and await _revoking_leaves_no_admin(grant_crud, grant, now)
     ):
         raise _last_admin_refusal("Diese Rolle Administration kann nicht entzogen werden.")
     event = await _grant_audit_event(

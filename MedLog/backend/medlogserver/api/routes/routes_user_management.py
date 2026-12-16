@@ -24,7 +24,6 @@ from medlogserver.api.paginator import (
     create_query_params_class,
     QueryParamsInterface,
 )
-from medlogserver.model.user_role import UserRoleApiRead
 from medlogserver.db.user import (
     User,
     UserCRUD,
@@ -271,7 +270,7 @@ async def set_user_deactivated(
     now = get_now_datetime_witout_timezone()
     if activation.deactivated:
         assert_not_deactivating_own_account(check.context.user_id, target.id)
-        await assert_not_deactivating_the_last_admin(grant_crud, user_crud, target, now)
+        await assert_not_deactivating_the_last_admin(grant_crud, target, now)
         event = account_audit_event(check.context, AuditAction.USER_DEACTIVATED, target)
     else:
         event = account_audit_event(
@@ -336,30 +335,6 @@ async def set_user_password(
             user_auth_update=user_auth_update, id_=user_auth_pw.id
         )
     return user
-
-
-@fast_api_user_manage_router.get(
-    "/role",
-    response_model=List[UserRoleApiRead],
-    name="Get Roles",
-    description=f"List available roles",
-    dependencies=[Security(login_only)],
-)
-async def list_roles() -> List[UserRoleApiRead]:
-    return [
-        UserRoleApiRead(
-            role_name=config.ADMIN_ROLE_NAME,
-            description="The admin role enables the user to access and edit all studies.",
-            has_admin_permissions=True,
-            has_usermanager_permissions=True,
-        ),
-        UserRoleApiRead(
-            role_name=config.USERMANAGER_ROLE_NAME,
-            description="The user manager role allows a user to edit all user allocation for all studies.",
-            has_admin_permissions=False,
-            has_usermanager_permissions=True,
-        ),
-    ]
 
 
 # Available regardless of API_TOKEN_MANAGEMENT_ENABLED, so a user manager can still clean

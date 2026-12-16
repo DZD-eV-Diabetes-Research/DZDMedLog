@@ -70,11 +70,11 @@ class Instance:
         async with get_async_session_context() as session:
             return await work(session)
 
-    def add_user(self, name: str, deactivated: bool = False, roles=None):
+    def add_user(self, name: str, deactivated: bool = False):
         from medlogserver.model.user import User
 
         async def insert(session):
-            user = User(user_name=name, deactivated=deactivated, roles=roles or [])
+            user = User(user_name=name, deactivated=deactivated)
             session.add(user)
             await session.commit()
             await session.refresh(user)

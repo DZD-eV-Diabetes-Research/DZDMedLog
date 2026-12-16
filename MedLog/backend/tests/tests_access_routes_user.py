@@ -24,9 +24,6 @@ from access_test_helpers import (
     assert_status,
     call,
     create_actor,
-    give_old_study_flags,
-    give_old_admin_role,
-    give_old_user_manager_role,
     grant_role_directly,
     list_audit_events,
     login_status,
@@ -70,12 +67,12 @@ def world():
         "nobody",
     ):
         actors[label] = create_actor(label)
-    give_old_user_manager_role(actors["user_manager"])
+    grant_role_directly(actors["user_manager"], "user_manager", scope="instance")
     grant_role_directly(actors["user_manager_by_grant"], "user_manager", scope="instance")
     grant_role_directly(actors["coordinator"], "study_coordinator", scope="instance")
     grant_role_directly(actors["exporter_all"], "exporter", scope="all_studies")
-    give_old_study_flags(actors["study_admin"], study.study.id, is_study_admin=True)
-    give_old_study_flags(actors["interviewer"], study.study.id, is_study_interviewer=True)
+    grant_role_directly(actors["study_admin"], "study_admin", study_id=study.study.id)
+    grant_role_directly(actors["interviewer"], "interviewer", study_id=study.study.id)
     yield World(study_id=study.study.id, actors=actors)
 
 
@@ -83,13 +80,13 @@ def _create_target(world: World, kind: str) -> Actor:
     """A fresh account of the given kind, with a known password and one login token."""
     target = create_actor(f"target-{kind}")
     if kind == INTERVIEWER:
-        give_old_study_flags(target, world.study_id, is_study_interviewer=True)
+        grant_role_directly(target, "interviewer", study_id=world.study_id)
     elif kind == EXPORTER:
         grant_role_directly(target, "exporter", study_id=world.study_id)
     elif kind == SECOND_ADMIN:
-        give_old_admin_role(target)
+        grant_role_directly(target, "admin", scope="instance")
     elif kind == SECOND_USER_MANAGER:
-        give_old_user_manager_role(target)
+        grant_role_directly(target, "user_manager", scope="instance")
     elif kind == COORDINATOR:
         grant_role_directly(target, "study_coordinator", scope="instance")
     elif kind == EXPORTER_ALL:
@@ -220,7 +217,7 @@ def test_user_bodies_refuse_rights_and_account_id_fields(world, actor_label, fie
     for account in (target, own):
         stored = _stored_user(account)
         assert stored["display_name"] != "Refused Change"
-        assert (stored["roles"], stored["deactivated"]) == ([], False)
+        assert stored["deactivated"] is False
         assert_refused(call(account, "get", "api/user"), "missing_capability", "user.read")
         assert_refused(
             call(account, "get", "api/debug/worker/job"), "missing_capability", "system.manage"
@@ -277,7 +274,7 @@ def _user_manager_and_privileged_target(world: World, kind: str, purpose: str):
     if kind != "user_manager_itself":
         return world.actors["user_manager"], _create_target(world, kind)
     user_manager = create_actor(f"user-manager-{purpose}")
-    give_old_user_manager_role(user_manager)
+    grant_role_directly(user_manager, "user_manager", scope="instance")
     return user_manager, user_manager
 
 
@@ -394,7 +391,7 @@ def test_user_manager_can_not_revoke_tokens_of_privileged_accounts(world):
 
 
 def test_login_only_routes_admit_users_without_grants(world):
-    paths = ["api/user/me", "api/config/event-types", "api/health/report", "api/role"]
+    paths = ["api/user/me", "api/config/event-types", "api/health/report", "api/access/catalog"]
     for path in paths:
         assert_status(call(world.actors["nobody"], "get", path), 200, path)
         assert call(ANONYMOUS, "get", path).status_code == 401, path

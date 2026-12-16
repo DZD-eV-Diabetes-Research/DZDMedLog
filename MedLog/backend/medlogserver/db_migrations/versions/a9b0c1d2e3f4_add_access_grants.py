@@ -565,6 +565,11 @@ def _backfill_grants() -> None:
     if bind.execute(sa.select(sa.func.count()).select_from(grant_t)).scalar():
         # already filled (re-run on a database that has grants)
         return
+    has_roles = _has_column("user", "roles")
+    has_study_permissions = _has_table("study_permission")
+    if not (has_roles or has_study_permissions):
+        # built from models without the old storage (revision b0c1d2e3f4a5): nothing to copy
+        return
     settings = _load_settings()
     log.info(
         "Access migration uses ADMIN_ROLE_NAME='%s', USERMANAGER_ROLE_NAME='%s', OIDC providers %s",
@@ -578,8 +583,8 @@ def _backfill_grants() -> None:
             sa.select(
                 user_t.c.id,
                 user_t.c.user_name,
-                user_t.c.roles,
                 user_t.c.last_oidc_login_at,
+                *([user_t.c.roles] if has_roles else []),
             ).order_by(user_t.c.user_name)
         ).all()
     }
@@ -590,9 +595,9 @@ def _backfill_grants() -> None:
         ).all()
     }
     backfill = _Backfill(settings, _oidc_evidence(bind, users.values()))
-    if _has_column("user", "roles"):
+    if has_roles:
         backfill.user_roles(users.values())
-    if _has_table("study_permission"):
+    if has_study_permissions:
         rows = bind.execute(
             sa.select(permission_t).order_by(permission_t.c.user_id, permission_t.c.study_id)
         ).all()

@@ -14,32 +14,6 @@ from statics import (
 )
 
 
-def test_endpoint_role_list():
-    """Test GET /api/role endpoint"""
-    # List available roles
-    response = req("api/role", method="get")
-
-    # Should be a list of roles
-    assert isinstance(response, list)
-
-    # Each role should have required fields
-    for role in response:
-        dict_must_contain(
-            role,
-            required_keys=["role_name", "description"],
-            exception_dict_identifier="role item",
-        )
-
-    # Should contain at least admin and user manager roles
-    role_names = [role["role_name"] for role in response]
-    print("role_names", role_names)
-    from medlogserver.config import Config
-
-    config = Config()
-    assert config.ADMIN_ROLE_NAME in role_names
-    assert config.USERMANAGER_ROLE_NAME in role_names
-
-
 def test_endpoint_user_crud():
     """Test user CRUD operations"""
     # Create test user data

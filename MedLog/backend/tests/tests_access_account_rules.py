@@ -14,12 +14,10 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from access_instance import Instance, assert_reason, utc_now
 from isolated_db import isolated_database, isolated_db  # noqa: F401
 from medlogserver.access.mode import AccessManagementMode
-from medlogserver.config import Config
 from medlogserver.model.access_grant import AccessAuditEvent
 
 pytestmark = pytest.mark.no_live_server
 
-ADMIN_ROLE_NAME = Config().ADMIN_ROLE_NAME
 OLD_PASSWORD = "old-password-4711"
 NEW_PASSWORD = "new-password-4711"
 
@@ -40,7 +38,7 @@ def sqlite_database(request, tmp_path, monkeypatch):
         ("none", False),
         ("deactivated_permanent", False),
         ("expired", False),
-        ("old_role", True),
+        ("legacy_grant", True),
         ("permanent", True),
     ],
 )
@@ -59,8 +57,9 @@ def test_last_permanent_admin_can_not_be_deactivated(
     elif other_admin == "expired":
         instance.add_user("other")
         instance.grant("other", "admin", expires_at=utc_now() - datetime.timedelta(hours=1))
-    elif other_admin == "old_role":
-        instance.add_user("other", roles=[ADMIN_ROLE_NAME])
+    elif other_admin == "legacy_grant":
+        instance.add_user("other")
+        instance.grant("other", "admin", source="legacy")
     elif other_admin == "permanent":
         instance.add_user("other")
         instance.grant("other", "admin")

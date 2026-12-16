@@ -3,6 +3,7 @@ import json
 import datetime
 
 from utils import (
+    grant_study_role,
     req,
     dict_must_contain,
     create_test_study,
@@ -298,11 +299,8 @@ def _create_interview_with_token(study_id, event_id, proband_id, access_token):
 
 
 def _grant_study_permission(study_id, user_id, is_interviewer=False, is_admin=False):
-    req(
-        f"/api/study/{study_id}/permissions/{user_id}",
-        method="put",
-        b={"is_study_interviewer": is_interviewer, "is_study_admin": is_admin},
-    )
+    role = "study_admin" if is_admin else "interviewer" if is_interviewer else "viewer"
+    grant_study_role(user_id, study_id, role)
 
 
 def test_endpoint_delete_interview_non_owner_interviewer_is_blocked():

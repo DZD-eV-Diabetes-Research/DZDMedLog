@@ -25,8 +25,6 @@ from access_test_helpers import (
     assert_status,
     call,
     create_actor,
-    give_old_study_flags,
-    give_old_user_manager_role,
     grant_role_directly,
     intake_body,
     pretend_interview_was_entered_hours_ago,
@@ -103,11 +101,11 @@ def world():
     ):
         actors[label] = create_actor(label)
     for study in ("A", "D"):
-        give_old_study_flags(actors["study_admin"], studies[study].id, is_study_admin=True)
-        give_old_study_flags(actors["interviewer"], studies[study].id, is_study_interviewer=True)
-    give_old_study_flags(actors["interviewer2"], studies["A"].id, is_study_interviewer=True)
-    give_old_study_flags(actors["viewer"], studies["A"].id, is_study_viewer=True)
-    give_old_user_manager_role(actors["user_manager"])
+        grant_role_directly(actors["study_admin"], "study_admin", study_id=studies[study].id)
+        grant_role_directly(actors["interviewer"], "interviewer", study_id=studies[study].id)
+    grant_role_directly(actors["interviewer2"], "interviewer", study_id=studies["A"].id)
+    grant_role_directly(actors["viewer"], "viewer", study_id=studies["A"].id)
+    grant_role_directly(actors["user_manager"], "user_manager", scope="instance")
     grant_role_directly(actors["exporter"], "exporter", study_id=studies["A"].id)
     grant_role_directly(actors["exporter_all"], "exporter", scope="all_studies")
     grant_role_directly(actors["coordinator"], "study_coordinator", scope="instance")
@@ -348,7 +346,7 @@ def test_intake_list_of_interview_from_other_study_answers_404(world, actor_labe
 def test_intake_of_other_study_or_other_interview_answers_404(world, actor_label):
     actor = world.actors[actor_label]
     study = _study("cross", 1)
-    give_old_study_flags(world.actors["interviewer"], study.id, is_study_interviewer=True)
+    grant_role_directly(world.actors["interviewer"], "interviewer", study_id=study.id)
     owner = world.actors["interviewer"]
     first = _enter_interview(owner, study, unique_name("P"))["id"]
     second = _enter_interview(owner, study, unique_name("P"))["id"]
@@ -398,8 +396,8 @@ def test_intake_list_filter_with_interview_of_other_study_returns_nothing(world)
 def _fresh_study_with_interviewers(world):
     study = _study("delete", 1)
     for label in ("interviewer", "interviewer2"):
-        give_old_study_flags(world.actors[label], study.id, is_study_interviewer=True)
-    give_old_study_flags(world.actors["study_admin"], study.id, is_study_admin=True)
+        grant_role_directly(world.actors[label], "interviewer", study_id=study.id)
+    grant_role_directly(world.actors["study_admin"], "study_admin", study_id=study.id)
     return study
 
 
@@ -540,12 +538,3 @@ def test_open_study_lets_every_user_record_data_including_user_manager_and_coord
         )
     finally:
         req(f"api/study/{study.id}", method="patch", b={"no_permissions": False})
-
-
-def test_study_permission_row_without_any_flag_gives_no_access_to_interviews(world):
-    study = world.studies["A"]
-    actor = create_actor("no-flags")
-    give_old_study_flags(
-        actor, study.id, is_study_viewer=False, is_study_interviewer=False, is_study_admin=False
-    )
-    assert_not_found(call(actor, "get", f"api/study/{study.id}/interview"))

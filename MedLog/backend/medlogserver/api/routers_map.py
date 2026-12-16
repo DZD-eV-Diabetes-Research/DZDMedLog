@@ -58,16 +58,6 @@ def mount_fast_api_routers(fastapi_app: FastAPI):
         fast_api_study_router, tags=["Study"], prefix=API_ENDPOINTS_PREFIX
     )
 
-    from medlogserver.api.routes.routes_study_permission import (
-        fast_api_permissions_router,
-    )
-
-    fastapi_app.include_router(
-        fast_api_permissions_router,
-        tags=["Study Permissions"],
-        prefix=API_ENDPOINTS_PREFIX,
-    )
-
     ### Event
 
     from medlogserver.api.routes.routes_event import fast_api_event_router

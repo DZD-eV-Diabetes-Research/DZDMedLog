@@ -4,6 +4,7 @@ import datetime
 
 
 from utils import (
+    grant_study_role,
     req,
     dict_must_contain,
     list_contains_dict_that_must_contain,
@@ -642,11 +643,8 @@ def test_create_intake_with_end_and_start_option_update_issue_228():
 def _grant_study_permission_intake(
     study_id, user_id, is_interviewer=False, is_admin=False
 ):
-    req(
-        f"/api/study/{study_id}/permissions/{user_id}",
-        method="put",
-        b={"is_study_interviewer": is_interviewer, "is_study_admin": is_admin},
-    )
+    role = "study_admin" if is_admin else "interviewer" if is_interviewer else "viewer"
+    grant_study_role(user_id, study_id, role)
 
 
 def _create_interview_as_user(study_id, event_id, proband_id, access_token):
@@ -813,11 +811,7 @@ def test_viewer_gets_403_not_401_on_create_intake():
     )
     viewer_token = authorize_for_access_token("intake_viewer_302", "pw_intake_viewer_302")
     # Grant viewer-only access (no interviewer flag)
-    req(
-        f"/api/study/{study_id}/permissions/{viewer.id}",
-        method="put",
-        b={"is_study_viewer": True, "is_study_interviewer": False, "is_study_admin": False},
-    )
+    grant_study_role(viewer.id, study_id, "viewer")
 
     from medlogserver.model.intake import (
         IntakeCreateAPI,

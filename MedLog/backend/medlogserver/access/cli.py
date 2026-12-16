@@ -160,7 +160,7 @@ async def grant_role(arguments: argparse.Namespace, output: TextIO) -> None:
                 file=output,
             )
             return
-        await _warn_if_no_permanent_admin_remains(arguments, grant_crud, user_crud, now, output)
+        await _warn_if_no_permanent_admin_remains(arguments, grant_crud, now, output)
         grant = AccessGrant(
             user_id=user.id,
             role=arguments.role,
@@ -197,13 +197,13 @@ async def _reactivate(user: User, user_crud, grant_crud, audit_crud, now) -> Non
 
 
 async def _warn_if_no_permanent_admin_remains(
-    arguments: argparse.Namespace, grant_crud, user_crud, now, output: TextIO
+    arguments: argparse.Namespace, grant_crud, now, output: TextIO
 ) -> None:
     """Through the API an admin grant with an end needs another admin without one. The
     command line is the way out of a lockout, so it only warns."""
     if arguments.role != RoleKey.ADMIN or arguments.expires is None:
         return
-    if not await permanent_admin_ids(grant_crud, user_crud, now):
+    if not await permanent_admin_ids(grant_crud, now):
         print(
             "Warning: no active administrator without an end remains. Give somebody the "
             "admin role without --expires before this grant ends.",

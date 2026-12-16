@@ -22,8 +22,6 @@ from access_test_helpers import (
     assert_status,
     call,
     create_actor,
-    give_old_study_flags,
-    give_old_user_manager_role,
     grant_role_directly,
     unique_name,
     utc_now,
@@ -51,8 +49,8 @@ def world():
         "exporter_all",
         "coordinator",
         "user_manager",
-        "old_user_manager",
-        "old_study_admin",
+        "legacy_user_manager",
+        "legacy_study_admin",
         "study_admin_of_deactivated",
     ):
         actors[label] = create_actor(label)
@@ -78,8 +76,12 @@ def world():
     grant_role_directly(
         actors["study_admin_of_deactivated"], "study_admin", study_id=deactivated_study
     )
-    give_old_user_manager_role(actors["old_user_manager"])
-    give_old_study_flags(actors["old_study_admin"], study_a, is_study_admin=True)
+    grant_role_directly(
+        actors["legacy_user_manager"], "user_manager", scope="instance", source="legacy"
+    )
+    grant_role_directly(
+        actors["legacy_study_admin"], "study_admin", study_id=study_a, source="legacy"
+    )
     req(f"api/study/{deactivated_study}", method="patch", b={"deactivated": True})
     yield World(study_a, study_b, deactivated_study, actors)
 
@@ -143,15 +145,16 @@ def test_my_access_reports_all_studies_and_instance_roles(world):
     assert ("study_coordinator", "instance", "manual") in _roles_of(study_a)
 
 
-def test_rights_from_the_old_storage_are_reported_as_legacy_without_grant_id(world):
-    user_manager = _my_access(world.actors["old_user_manager"])
+def test_migrated_grants_of_unclear_origin_are_reported_as_legacy(world):
+    user_manager = _my_access(world.actors["legacy_user_manager"])
     [role] = user_manager["instance"]["roles"]
-    assert (role["role"], role["source"], role["grant_id"]) == ("user_manager", "legacy", None)
+    assert (role["role"], role["source"]) == ("user_manager", "legacy")
+    assert role["grant_id"]
     assert "user.manage" in user_manager["instance"]["capabilities"]
 
-    study_admin = _my_access(world.actors["old_study_admin"])["studies"][str(world.study_a)]
+    study_admin = _my_access(world.actors["legacy_study_admin"])["studies"][str(world.study_a)]
     assert _roles_of(study_admin) == {("study_admin", "study", "legacy")}
-    assert study_admin["roles"][0]["grant_id"] is None
+    assert study_admin["roles"][0]["grant_id"]
     assert "access.manage" in study_admin["capabilities"]
 
 
@@ -200,8 +203,8 @@ def test_rights_on_an_open_study_are_reported_as_open_access(
         ("study_admin", True),
         ("coordinator", True),
         ("user_manager", True),
-        ("old_user_manager", True),
-        ("old_study_admin", True),
+        ("legacy_user_manager", True),
+        ("legacy_study_admin", True),
         ("admin", True),
     ],
 )

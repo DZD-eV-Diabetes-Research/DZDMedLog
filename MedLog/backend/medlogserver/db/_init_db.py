@@ -10,7 +10,6 @@ import gc
 from medlogserver.db._engine import db_engine
 from medlogserver.db._session import get_async_session_context
 from medlogserver.model.study import Study
-from medlogserver.model.study_permission import StudyPermisson
 from medlogserver.model.event import Event
 from medlogserver.db.user import (
     User,

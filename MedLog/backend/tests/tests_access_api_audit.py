@@ -24,8 +24,6 @@ from access_test_helpers import (
     assert_status,
     call,
     create_actor,
-    give_old_study_flags,
-    give_old_user_manager_role,
     grant_role_directly,
     list_audit_events,
     unique_name,
@@ -73,7 +71,7 @@ def world():
         "viewer",
         "exporter_all",
         "user_manager",
-        "user_manager_old",
+        "user_manager_legacy",
         "nobody",
     ):
         actors[label] = create_actor(label)
@@ -82,10 +80,12 @@ def world():
     grant_role_directly(actors["coordinator"], "study_coordinator", scope="instance")
     grant_role_directly(actors["interviewer"], "interviewer", study_id=study_a)
     grant_role_directly(actors["exporter"], "exporter", study_id=study_a)
-    give_old_study_flags(actors["viewer"], study_a, is_study_viewer=True)
+    grant_role_directly(actors["viewer"], "viewer", study_id=study_a)
     grant_role_directly(actors["exporter_all"], "exporter", scope="all_studies")
     grant_role_directly(actors["user_manager"], "user_manager", scope="instance")
-    give_old_user_manager_role(actors["user_manager_old"])
+    grant_role_directly(
+        actors["user_manager_legacy"], "user_manager", scope="instance", source="legacy"
+    )
     # One event on A and one on B, so that a study filter has something to show.
     for study_id in (study_a, study_b):
         assert_status(
@@ -263,7 +263,7 @@ def _items(response: requests.Response) -> list[dict]:
     return assert_status(response, 200)["items"]
 
 
-@pytest.mark.parametrize("reader", ["admin", "user_manager", "user_manager_old"])
+@pytest.mark.parametrize("reader", ["admin", "user_manager", "user_manager_legacy"])
 def test_audit_log_filters_by_study_user_action_and_time(world, audited_history, reader):
     actor = world.actors[reader]
     study_1, user_x = audited_history["study_1"], audited_history["user_x"]

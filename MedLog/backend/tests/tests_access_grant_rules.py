@@ -11,11 +11,9 @@ from access_instance import Instance, assert_reason, utc_now
 from isolated_db import isolated_database, isolated_db  # noqa: F401
 from medlogserver.access.grants import assert_expiry_fits_source
 from medlogserver.access.mode import AccessManagementMode
-from medlogserver.config import Config
 
 pytestmark = pytest.mark.no_live_server
 
-ADMIN_ROLE_NAME = Config().ADMIN_ROLE_NAME
 
 
 @pytest.fixture
@@ -33,7 +31,7 @@ def sqlite_database(request, tmp_path, monkeypatch):
     [
         ("none", False),
         ("permanent", True),
-        ("old_role", True),
+        ("legacy_grant", True),
         ("deactivated_permanent", False),
         ("expiring", False),
     ],
@@ -48,8 +46,9 @@ def test_admin_grant_with_expiry_needs_another_permanent_admin(
     if other_admin == "permanent":
         instance.add_user("other")
         instance.grant("other", "admin")
-    elif other_admin == "old_role":
-        instance.add_user("other", roles=[ADMIN_ROLE_NAME])
+    elif other_admin == "legacy_grant":
+        instance.add_user("other")
+        instance.grant("other", "admin", source="legacy")
     elif other_admin == "deactivated_permanent":
         instance.add_user("other", deactivated=True)
         instance.grant("other", "admin")
@@ -78,7 +77,7 @@ def test_admin_grant_with_expiry_needs_another_permanent_admin(
         ("expired", False),
         ("expiring", False),
         ("permanent", True),
-        ("old_role", True),
+        ("legacy_grant", True),
         ("own_config_grant", True),
     ],
 )
@@ -101,8 +100,9 @@ def test_last_permanent_admin_can_not_give_up_the_admin_role(
     elif other_admin == "permanent":
         instance.add_user("other")
         instance.grant("other", "admin")
-    elif other_admin == "old_role":
-        instance.add_user("other", roles=[ADMIN_ROLE_NAME])
+    elif other_admin == "legacy_grant":
+        instance.add_user("other")
+        instance.grant("other", "admin", source="legacy")
     elif other_admin == "own_config_grant":
         instance.grant("last-admin", "admin", source="config")
 

@@ -44,7 +44,7 @@ def test_user_create_with_no_password():
     }
     res = req("api/user", "post", b=user_init_data, tolerated_error_codes=[409])
     if "id" in res:
-        dict_must_contain(res, user_init_data, required_keys=["created_at", "roles", "id"])
+        dict_must_contain(res, user_init_data, required_keys=["created_at", "id"])
 
 
 def test_user_list_with_deactivted():

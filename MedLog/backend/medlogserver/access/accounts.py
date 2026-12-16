@@ -27,7 +27,6 @@ from medlogserver.access.resolver import (
     is_grant_expired,
 )
 from medlogserver.db.access_grant import AccessGrantCRUD
-from medlogserver.db.user import UserCRUD
 from medlogserver.model._base_model import get_now_datetime_witout_timezone
 from medlogserver.model.user import User
 
@@ -85,9 +84,9 @@ def assert_not_deactivating_own_account(caller_id: uuid.UUID, target_id: uuid.UU
 
 
 async def assert_not_deactivating_the_last_admin(
-    grant_crud: AccessGrantCRUD, user_crud: UserCRUD, target: User, now: datetime.datetime
+    grant_crud: AccessGrantCRUD, target: User, now: datetime.datetime
 ) -> None:
-    admins = await permanent_admin_ids(grant_crud, user_crud, now)
+    admins = await permanent_admin_ids(grant_crud, now)
     if uuid.UUID(str(target.id)) in admins and len(admins) == 1:
         raise errors.last_admin(
             "Dieses Konto ist die letzte aktive Administration und kann nicht deaktiviert "
