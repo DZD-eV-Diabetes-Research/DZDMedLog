@@ -385,8 +385,8 @@ class Config(BaseSettings):
         le=30,
         description=(
             "In ACCESS_MANAGEMENT_MODE `idp`: the longest an emergency grant of an "
-            "administrator (through the API or the `medlogserver access grant` command) may "
-            "run, in days."
+            "administrator (through the API or the command `python ./main.py access grant` "
+            "inside the container) may run, in days."
         ),
         examples=[7],
     )
@@ -395,7 +395,10 @@ class Config(BaseSettings):
         description=(
             "Deprecated, use ACCESS_MANAGEMENT_MODE. `true` means `idp`; `false` means "
             "`mixed` when any OIDC provider has a mapping, else `ui`. Ignored when "
-            "ACCESS_MANAGEMENT_MODE is set."
+            "ACCESS_MANAGEMENT_MODE is set. Unlike before, `true` (`idp`) no longer only "
+            "hides the controls in the web client: the API also refuses manual grants, "
+            "except emergency grants. Use ACCESS_MANAGEMENT_MODE `mixed` to keep accepting "
+            "manual grants through the API."
         ),
         examples=[True],
     )
@@ -460,9 +463,16 @@ class Config(BaseSettings):
     ] = Field(
         default="admin",
         description=(
-            "Username for the built-in administrator account created on first startup. "
+            "User name of the built-in local administrator account. "
             "Must be between 3 and 128 characters. "
-            "This account always has full admin privileges regardless of role mappings."
+            "At every start the account is created if it is missing and holds the `admin` "
+            "role from the configuration, which can not be revoked and does not depend on "
+            "any role mapping. While the account is deactivated it has no rights; startup "
+            "does not reactivate it, the command `python ./main.py access grant --user NAME "
+            "--role admin --reason '...' --reactivate` inside the container does. An OIDC login that results in this user name is refused, so an "
+            "account of the same name at the identity provider can not log into it. After "
+            "a change of this setting the previous account keeps its login and other "
+            "grants, but loses the `admin` role from the configuration."
         ),
         examples=["admin", "medlog-admin"],
     )
@@ -484,7 +494,10 @@ class Config(BaseSettings):
             "Deprecated. Name of the OIDC group that gives the `admin` role at every login, in "
             "every ACCESS_MANAGEMENT_MODE, and the old role name that the upgrade translated "
             "into the `admin` role. Prefer an explicit ROLE_MAPPING entry such as "
-            '`{"my-admins": ["admin"]}`. Setting it explicitly gives a deprecation warning.'
+            '`{"my-admins": ["admin"]}`. Setting it explicitly gives a deprecation warning. '
+            "When upgrading: keep the old value unchanged until the first start of the new "
+            "version has migrated the rights, because the migration reads it to decide which "
+            "stored roles were admin roles; move to role keys in ROLE_MAPPING only afterwards."
         ),
         examples=["medlog-admin", "app-admin"],
     )
@@ -495,7 +508,10 @@ class Config(BaseSettings):
             "login, in every ACCESS_MANAGEMENT_MODE, and the old role name that the upgrade "
             "translated into the `user_manager` role. Prefer an explicit ROLE_MAPPING entry such "
             'as `{"my-user-managers": ["user_manager"]}`. Setting it explicitly gives a '
-            "deprecation warning."
+            "deprecation warning. When upgrading: keep the old value unchanged until the first "
+            "start of the new version has migrated the rights, because the migration reads it "
+            "to decide which stored roles were user manager roles; move to role keys in "
+            "ROLE_MAPPING only afterwards."
         ),
         examples=["medlog-user-manager", "user-admin"],
     )
@@ -690,9 +706,10 @@ class Config(BaseSettings):
         ENABLED: bool = Field(
             default=False,
             description=(
-                "Has no effect: every provider in AUTH_OIDC_PROVIDERS is active, its login "
-                "button shown and its groups synced, whatever this value. Kept so existing "
-                "configurations keep starting. Remove a provider from the list to switch it off."
+                "Only adds the origin of the provider's CONFIGURATION_ENDPOINT to the CORS "
+                "allow list. Login and group sync apply to every provider in "
+                "AUTH_OIDC_PROVIDERS, whatever this value. Remove a provider from the list to "
+                "switch it off."
             ),
         )
         PROVIDER_DISPLAY_NAME: str = Field(
@@ -893,7 +910,11 @@ class Config(BaseSettings):
                 "A study display name as top-level key and the old flags is_study_viewer, "
                 "is_study_interviewer, is_study_admin are still accepted and translated, with a "
                 "warning (the flags of one group become the role of the highest flag). "
-                "Any other value stops the server at startup."
+                "Any other value stops the server at startup. "
+                "When upgrading: keep an old mapping unchanged until the first start of the new "
+                "version has migrated the rights, because the migration reads it to record "
+                "which provider may later update or take back the study rights it gave; move to "
+                "study keys and role keys only afterwards."
             ),
             examples=[
                 dedent("""{
@@ -1072,6 +1093,16 @@ class Config(BaseSettings):
             return [
                 "DISABLE_UI_PERMISSION_MANAGEMENT is deprecated and ignored, because "
                 "ACCESS_MANAGEMENT_MODE is set. Remove DISABLE_UI_PERMISSION_MANAGEMENT."
+            ]
+        if self.DISABLE_UI_PERMISSION_MANAGEMENT:
+            # The old flag only hid the controls in the web client; idp mode also closes the
+            # API, so operators who relied on API access must learn about it here.
+            return [
+                "DISABLE_UI_PERMISSION_MANAGEMENT is deprecated and now means "
+                "ACCESS_MANAGEMENT_MODE=idp. Unlike before, idp mode also refuses manual grants "
+                "through the API, except emergency grants. Set ACCESS_MANAGEMENT_MODE=idp to "
+                "keep this, or ACCESS_MANAGEMENT_MODE=mixed to keep accepting manual grants "
+                "through the API (the web client then shows the controls for managing rights)."
             ]
         return [
             "DISABLE_UI_PERMISSION_MANAGEMENT is deprecated. Replace it with "

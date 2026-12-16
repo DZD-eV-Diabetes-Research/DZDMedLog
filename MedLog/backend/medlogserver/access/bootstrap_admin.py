@@ -36,8 +36,8 @@ async def ensure_bootstrap_admin(config: Config, user_crud, grant_crud) -> User:
         # the way back in.
         log.warning(
             f"The administrator account '{admin.user_name}' (ADMIN_USER_NAME) is deactivated "
-            f"and can not log in. To reactivate it run: medlogserver access grant --user "
-            f"{admin.user_name} --role admin --reason '<why>' --reactivate"
+            f"and can not log in. To reactivate it run inside the container: python ./main.py "
+            f"access grant --user {admin.user_name} --role admin --reason '<why>' --reactivate"
         )
     return admin
 

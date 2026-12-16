@@ -198,3 +198,5 @@ def test_startup_does_not_reactivate_a_deactivated_bootstrap_admin(sqlite_databa
         record.getMessage() for record in caplog.records if "deactivated" in record.getMessage()
     ]
     assert "--reactivate" in warning
+    # The Docker image has no `medlogserver` console script; only main.py runs there.
+    assert "python ./main.py access grant" in warning

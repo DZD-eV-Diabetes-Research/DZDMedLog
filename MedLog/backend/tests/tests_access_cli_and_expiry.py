@@ -416,6 +416,22 @@ def test_access_commands_are_reachable_through_main():
     assert "--reason" in completed.stdout and "--reactivate" in completed.stdout
 
 
+def test_break_glass_instructions_name_the_command_that_works_in_the_container():
+    """The Docker image runs `python ./main.py` and installs no `medlogserver` console script.
+    An operator locked out of every admin account copies the command from these texts."""
+    from medlogserver.config import Config
+
+    descriptions = {name: field.description or "" for name, field in Config.model_fields.items()}
+    reference = (BACKEND_DIR.parent.parent / "docs" / "configuration.md").read_text(
+        encoding="utf-8"
+    )
+
+    for name in ("ACCESS_BREAK_GLASS_MAX_DAYS", "ADMIN_USER_NAME"):
+        assert "python ./main.py access grant" in descriptions[name], name
+    for text in [*descriptions.values(), reference]:
+        assert "medlogserver access" not in text
+
+
 # ── grant expiry job ──────────────────────────────────────────────────────────
 
 

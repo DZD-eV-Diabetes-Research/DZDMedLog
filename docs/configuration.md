@@ -463,7 +463,7 @@ ACCESS_MANAGEMENT_MODE: idp
 
 ## `ACCESS_BREAK_GLASS_MAX_DAYS`
 
-In ACCESS_MANAGEMENT_MODE `idp`: the longest an emergency grant of an administrator (through the API or the `medlogserver access grant` command) may run, in days.
+In ACCESS_MANAGEMENT_MODE `idp`: the longest an emergency grant of an administrator (through the API or the command `python ./main.py access grant` inside the container) may run, in days.
 
 | Property | Value |
 |---|---|
@@ -483,7 +483,7 @@ ACCESS_BREAK_GLASS_MAX_DAYS: 7
 
 ## `DISABLE_UI_PERMISSION_MANAGEMENT`
 
-Deprecated, use ACCESS_MANAGEMENT_MODE. `true` means `idp`; `false` means `mixed` when any OIDC provider has a mapping, else `ui`. Ignored when ACCESS_MANAGEMENT_MODE is set.
+Deprecated, use ACCESS_MANAGEMENT_MODE. `true` means `idp`; `false` means `mixed` when any OIDC provider has a mapping, else `ui`. Ignored when ACCESS_MANAGEMENT_MODE is set. Unlike before, `true` (`idp`) no longer only hides the controls in the web client: the API also refuses manual grants, except emergency grants. Use ACCESS_MANAGEMENT_MODE `mixed` to keep accepting manual grants through the API.
 
 | Property | Value |
 |---|---|
@@ -570,7 +570,7 @@ SQL_DATABASE_URL: postgresql+psycopg://user:pass@localhost:5432/mydb
 
 ## `ADMIN_USER_NAME`
 
-Username for the built-in administrator account created on first startup. Must be between 3 and 128 characters. This account always has full admin privileges regardless of role mappings.
+User name of the built-in local administrator account. Must be between 3 and 128 characters. At every start the account is created if it is missing and holds the `admin` role from the configuration, which can not be revoked and does not depend on any role mapping. While the account is deactivated it has no rights; startup does not reactivate it, the command `python ./main.py access grant --user NAME --role admin --reason '...' --reactivate` inside the container does. An OIDC login that results in this user name is refused, so an account of the same name at the identity provider can not log into it. After a change of this setting the previous account keeps its login and other grants, but loses the `admin` role from the configuration.
 
 | Property | Value |
 |---|---|
@@ -629,7 +629,7 @@ ADMIN_USER_EMAIL: admin@example.com
 
 ## `ADMIN_ROLE_NAME`
 
-Deprecated. Name of the OIDC group that gives the `admin` role at every login, in every ACCESS_MANAGEMENT_MODE, and the old role name that the upgrade translated into the `admin` role. Prefer an explicit ROLE_MAPPING entry such as `{"my-admins": ["admin"]}`. Setting it explicitly gives a deprecation warning.
+Deprecated. Name of the OIDC group that gives the `admin` role at every login, in every ACCESS_MANAGEMENT_MODE, and the old role name that the upgrade translated into the `admin` role. Prefer an explicit ROLE_MAPPING entry such as `{"my-admins": ["admin"]}`. Setting it explicitly gives a deprecation warning. When upgrading: keep the old value unchanged until the first start of the new version has migrated the rights, because the migration reads it to decide which stored roles were admin roles; move to role keys in ROLE_MAPPING only afterwards.
 
 | Property | Value |
 |---|---|
@@ -656,7 +656,7 @@ ADMIN_ROLE_NAME: app-admin
 
 ## `USERMANAGER_ROLE_NAME`
 
-Deprecated. Name of the OIDC group that gives the `user_manager` role at every login, in every ACCESS_MANAGEMENT_MODE, and the old role name that the upgrade translated into the `user_manager` role. Prefer an explicit ROLE_MAPPING entry such as `{"my-user-managers": ["user_manager"]}`. Setting it explicitly gives a deprecation warning.
+Deprecated. Name of the OIDC group that gives the `user_manager` role at every login, in every ACCESS_MANAGEMENT_MODE, and the old role name that the upgrade translated into the `user_manager` role. Prefer an explicit ROLE_MAPPING entry such as `{"my-user-managers": ["user_manager"]}`. Setting it explicitly gives a deprecation warning. When upgrading: keep the old value unchanged until the first start of the new version has migrated the rights, because the migration reads it to decide which stored roles were user manager roles; move to role keys in ROLE_MAPPING only afterwards.
 
 | Property | Value |
 |---|---|
@@ -1058,7 +1058,7 @@ List of OpenID Connect (OIDC) provider configurations for federated authenticati
 
 ### `AUTH_OIDC_PROVIDERS[*].ENABLED`
 
-Has no effect: every provider in AUTH_OIDC_PROVIDERS is active, its login button shown and its groups synced, whatever this value. Kept so existing configurations keep starting. Remove a provider from the list to switch it off.
+Only adds the origin of the provider's CONFIGURATION_ENDPOINT to the CORS allow list. Login and group sync apply to every provider in AUTH_OIDC_PROVIDERS, whatever this value. Remove a provider from the list to switch it off.
 
 | Property | Value |
 |---|---|
@@ -1396,7 +1396,7 @@ ROLE_MAPPING:
 
 ### `AUTH_OIDC_PROVIDERS[*].STUDY_PERMISSION_MAPPING`
 
-Maps OIDC groups to roles on single studies. The top-level key is the study key (shown in the study settings); each inner key is an OIDC group name; the value is a list of study role keys: viewer, interviewer, exporter, study_admin. A study display name as top-level key and the old flags is_study_viewer, is_study_interviewer, is_study_admin are still accepted and translated, with a warning (the flags of one group become the role of the highest flag). Any other value stops the server at startup.
+Maps OIDC groups to roles on single studies. The top-level key is the study key (shown in the study settings); each inner key is an OIDC group name; the value is a list of study role keys: viewer, interviewer, exporter, study_admin. A study display name as top-level key and the old flags is_study_viewer, is_study_interviewer, is_study_admin are still accepted and translated, with a warning (the flags of one group become the role of the highest flag). Any other value stops the server at startup. When upgrading: keep an old mapping unchanged until the first start of the new version has migrated the rights, because the migration reads it to record which provider may later update or take back the study rights it gave; move to study keys and role keys only afterwards.
 
 | Property | Value |
 |---|---|

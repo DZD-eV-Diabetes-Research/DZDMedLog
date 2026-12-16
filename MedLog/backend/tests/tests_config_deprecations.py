@@ -233,8 +233,9 @@ def test_dev_scripts_configure_oidc_without_deprecated_settings(script):
 
 @pytest.mark.parametrize("enabled", [True, False, None], ids=["true", "false", "unset"])
 def test_providers_count_whether_or_not_they_are_marked_enabled(enabled):
-    """`ENABLED` has no effect. The live suite's provider has no `ENABLED` key and its logins
-    work, see `tests_oidc_mapping.py::test_oidc_provider_without_enabled_flag_keeps_working`."""
+    """`ENABLED` only narrows the CORS origins, never the mapping. The live suite's provider
+    has no `ENABLED` key and its logins work, see
+    `tests_oidc_mapping.py::test_oidc_provider_without_enabled_flag_keeps_working`."""
     settings = {} if enabled is None else {"ENABLED": enabled}
     configuration = config([provider(ROLE_MAPPING={"admins": ["admin"]}, **settings)])
     assert configuration.resolve_access_management_mode() == "mixed"

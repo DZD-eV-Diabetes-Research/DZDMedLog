@@ -114,6 +114,21 @@ def test_old_permission_management_setting_names_its_replacement(settings, expec
         assert expected_warning in warning
 
 
+def test_old_setting_true_warns_that_the_api_now_refuses_manual_grants_too():
+    """The old flag only hid the controls in the web client while the API kept accepting
+    grants. Its translation `idp` closes the API as well, so the warning must not promise
+    unchanged behaviour and must name `mixed` as the way to keep the API open."""
+    [warning] = [
+        warning
+        for warning in _config(disable_ui=True).get_config_deprecation_warnings()
+        if "DISABLE_UI_PERMISSION_MANAGEMENT" in warning
+    ]
+    assert "keeps the current behaviour" not in warning
+    assert "refuses manual grants through the API" in warning
+    assert "emergency grants" in warning
+    assert "ACCESS_MANAGEMENT_MODE=mixed" in warning
+
+
 @pytest.mark.parametrize(
     "providers",
     [
