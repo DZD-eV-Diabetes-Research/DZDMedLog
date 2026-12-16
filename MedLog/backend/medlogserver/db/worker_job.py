@@ -15,6 +15,7 @@ import contextlib
 from typing import Optional
 from sqlmodel.ext.asyncio.session import AsyncSession
 from sqlmodel import Field, select, delete, Column, JSON, SQLModel, col, func
+import sqlalchemy as sa
 from sqlalchemy.sql.operators import is_, is_not, or_, and_
 
 import uuid
@@ -50,6 +51,45 @@ def is_export_job_of_study(job: WorkerJob, study_id: uuid.UUID) -> bool:
     return job_study_id is not None and str(job_study_id) == str(study_id)
 
 
+def _export_jobs_of_study_condition(study_id: uuid.UUID):
+    """SQL condition for the export jobs of one study.
+
+    `task_params` is JSON stored as plain text, and JSON queries differ between SQLite and
+    PostgreSQL. An export job's parameters hold no other id than its study id, so a text match
+    on the quoted id finds exactly the jobs `is_export_job_of_study` accepts.
+    """
+    return sa.and_(
+        col(WorkerJob.task_name).in_(EXPORT_TASK_NAMES),
+        # Compared as plain text: the JSON column type would encode the pattern as JSON.
+        sa.type_coerce(WorkerJob.task_params, sa.Text).like(f'%"{study_id}"%'),
+    )
+
+
+def _job_state_condition(state: WorkerJobState):
+    """SQL condition that matches the jobs for which `WorkerJob.get_state` returns `state`,
+    so a state filter can run before the database paginates."""
+    has_no_error = col(WorkerJob.last_error).is_(None)
+    if state == WorkerJobState.FAILED:
+        return col(WorkerJob.last_error).is_not(None)
+    if state == WorkerJobState.QUEUED:
+        return sa.and_(
+            has_no_error,
+            col(WorkerJob.run_started_at).is_(None),
+            col(WorkerJob.run_finished_at).is_(None),
+        )
+    if state == WorkerJobState.RUNNING:
+        return sa.and_(
+            has_no_error,
+            col(WorkerJob.run_started_at).is_not(None),
+            col(WorkerJob.run_finished_at).is_(None),
+        )
+    return sa.and_(
+        has_no_error,
+        col(WorkerJob.run_started_at).is_not(None),
+        col(WorkerJob.run_finished_at).is_not(None),
+    )
+
+
 class WorkerJobCRUD(
     create_crud_base(
         table_model=WorkerJob,
@@ -74,6 +114,38 @@ class WorkerJobCRUD(
                 raise raise_exception_if_none
             return None
         return job
+
+    def _query_export_jobs_of_study(
+        self, study_id: uuid.UUID, filter_job_state: Optional[WorkerJobState]
+    ):
+        query = select(WorkerJob).where(_export_jobs_of_study_condition(study_id))
+        if filter_job_state is not None:
+            query = query.where(_job_state_condition(filter_job_state))
+        return query
+
+    async def list_export_jobs_of_study(
+        self,
+        study_id: uuid.UUID,
+        filter_job_state: Optional[WorkerJobState] = None,
+        pagination: Optional[QueryParamsInterface] = None,
+    ) -> List[WorkerJob]:
+        """The export jobs of this study. Study and state are filtered in the database
+        before it paginates: a page over all worker jobs of the instance would mostly hold
+        jobs of other studies and come back short or empty."""
+        query = self._query_export_jobs_of_study(study_id, filter_job_state)
+        if pagination:
+            query = pagination.append_to_query(query)
+        return list((await self.session.exec(query)).all())
+
+    async def count_export_jobs_of_study(
+        self,
+        study_id: uuid.UUID,
+        filter_job_state: Optional[WorkerJobState] = None,
+    ) -> int:
+        query = self._query_export_jobs_of_study(study_id, filter_job_state)
+        return (
+            await self.session.exec(select(func.count()).select_from(query.subquery()))
+        ).one()
 
     async def create(
         self,

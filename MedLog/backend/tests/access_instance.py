@@ -85,17 +85,41 @@ class Instance:
         self.users[name] = self._run(self._in_session(insert))
         return self.users[name]
 
-    def add_study(self):
+    def add_study(self, display_name: str = "Rules study"):
         from medlogserver.model.study import Study
 
         async def insert(session):
-            study = Study(display_name="Rules study")
+            study = Study(display_name=display_name)
             session.add(study)
             await session.commit()
             return study.id
 
         self.study_id = self._run(self._in_session(insert))
         return self.study_id
+
+    def add_worker_job(
+        self,
+        task_name: str,
+        task_params: dict,
+        tags: list,
+        created_at: datetime.datetime,
+        last_error: Optional[str] = None,
+    ) -> uuid.UUID:
+        from medlogserver.model.worker_job import WorkerJob
+
+        async def insert(session):
+            job = WorkerJob(
+                task_name=task_name,
+                task_params=task_params,
+                tags=tags,
+                created_at=created_at,
+                last_error=last_error,
+            )
+            session.add(job)
+            await session.commit()
+            return job.id
+
+        return self._run(self._in_session(insert))
 
     def grant(
         self,

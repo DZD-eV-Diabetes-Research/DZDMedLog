@@ -119,14 +119,11 @@ async def list_export_jobs(
     worker_job_crud: WorkerJobCRUD = Depends(WorkerJobCRUD.get_crud),
     pagination: QueryParamsInterface = Depends(ExportJobQueryParams),
 ) -> PaginatedResponse[ExportJob]:
-    result_items = await worker_job_crud.list(
-        filter_tags=["export", str(study_id)],
-        filter_job_state=filter_job_state,
-        pagination=pagination,
+    result_items = await worker_job_crud.list_export_jobs_of_study(
+        study_id, filter_job_state=filter_job_state, pagination=pagination
     )
-    total_count = await worker_job_crud.count(
-        filter_tags=["export", str(study_id)],
-        filter_job_state=filter_job_state,
+    total_count = await worker_job_crud.count_export_jobs_of_study(
+        study_id, filter_job_state=filter_job_state
     )
     export_jobs: List[ExportJob] = []
     for job in result_items:
