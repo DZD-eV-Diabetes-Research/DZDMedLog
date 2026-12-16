@@ -6,6 +6,9 @@ login. Every change is written to the audit log with actor kind `cli`.
 
 * `access grant`: give an instance role (break-glass). In `idp` mode only with `--expires`,
   at most `ACCESS_BREAK_GLASS_MAX_DAYS` ahead, like an emergency grant through the API.
+  With `--reactivate` on the account that holds the admin role from the configuration
+  (`ADMIN_USER_NAME`) it only reactivates the account: that role never ends and covers every
+  instance role, so no grant is added and no `--expires` is needed, also in `idp` mode.
 * `access list`: the stored grants of one account.
 * `access report`: manual grants on studies that an OpenID Connect provider maps. Grants made
   before the provider was tracked per grant can not be told apart from manual ones; review
@@ -55,13 +58,18 @@ def add_access_commands(subparsers) -> None:
         type=_parse_datetime,
         help=(
             "End of the grant, ISO 8601 (e.g. 2026-12-24T18:00, UTC unless an offset is "
-            "given). Required in idp mode, at most ACCESS_BREAK_GLASS_MAX_DAYS days ahead."
+            "given). Required in idp mode, at most ACCESS_BREAK_GLASS_MAX_DAYS days ahead, "
+            "unless --reactivate only reactivates the account from ADMIN_USER_NAME."
         ),
     )
     grant.add_argument(
         "--reactivate",
         action="store_true",
-        help="Reactivate the account if it is deactivated.",
+        help=(
+            "Reactivate the account if it is deactivated. On the account that holds the admin "
+            "role from the configuration (ADMIN_USER_NAME) this only reactivates it: no grant "
+            "is added and --expires is not needed."
+        ),
     )
 
     listing = commands.add_parser("list", help="Show the stored grants of an account.")
@@ -134,11 +142,16 @@ async def grant_role(arguments: argparse.Namespace, output: TextIO) -> None:
 
     now = get_now_datetime_witout_timezone()
     mode = get_access_management_mode()
-    _assert_expiry_allowed(arguments.expires, mode, now)
     async with get_async_session_context() as session:
         user_crud = UserCRUD(session)
         grant_crud = AccessGrantCRUD(session)
         user = await _load_user(user_crud, arguments.user)
+        if arguments.reactivate and await _holds_config_admin_grant(grant_crud, user):
+            await _only_reactivate_config_admin(
+                arguments, user, user_crud, grant_crud, AccessAuditEventCRUD(session), now, output
+            )
+            return
+        _assert_expiry_allowed(arguments.expires, mode, now)
         if user.deactivated and not arguments.reactivate:
             raise CommandRefused(
                 f"The account '{user.user_name}' is deactivated. Add --reactivate to "
@@ -147,7 +160,9 @@ async def grant_role(arguments: argparse.Namespace, output: TextIO) -> None:
         if user.deactivated:
             # Before looking at the grants: a deactivated administrator still holds the admin
             # grant, and reactivating the account is what ends the lockout then.
-            await _reactivate(user, user_crud, grant_crud, AccessAuditEventCRUD(session), now)
+            await _reactivate(
+                user, arguments.reason, user_crud, grant_crud, AccessAuditEventCRUD(session), now
+            )
             print(f"Reactivated the account '{user.user_name}'.", file=output)
         same_grant = await grant_crud.find_same_grant(
             user.id, arguments.role, GrantScope.INSTANCE, None, GrantSource.MANUAL
@@ -181,11 +196,39 @@ async def grant_role(arguments: argparse.Namespace, output: TextIO) -> None:
     print(f"Granted {arguments.role} to '{user.user_name}' (grant {grant.id}{ends}).", file=output)
 
 
-async def _reactivate(user: User, user_crud, grant_crud, audit_crud, now) -> None:
+async def _holds_config_admin_grant(grant_crud, user: User) -> bool:
+    config_admin_grant = await grant_crud.find_same_grant(
+        user.id, RoleKey.ADMIN, GrantScope.INSTANCE, None, GrantSource.CONFIG
+    )
+    return config_admin_grant is not None
+
+
+async def _only_reactivate_config_admin(
+    arguments: argparse.Namespace, user: User, user_crud, grant_crud, audit_crud, now, output
+) -> None:
+    """The admin role from the configuration never ends and covers every instance role. A
+    further grant would add nothing but an expiring copy, and idp mode would ask for an end
+    the operator has no use for. Reactivating the account is all that ends the lockout."""
+    if arguments.expires is not None:
+        print("Note: --expires is not used, no grant is added.", file=output)
+    if user.deactivated:
+        await _reactivate(user, arguments.reason, user_crud, grant_crud, audit_crud, now)
+        print(f"Reactivated the account '{user.user_name}'.", file=output)
+    else:
+        print(f"The account '{user.user_name}' is active.", file=output)
+    print(
+        f"'{user.user_name}' holds admin from the configuration (ADMIN_USER_NAME) without an "
+        "end: no grant is added.",
+        file=output,
+    )
+
+
+async def _reactivate(user: User, reason: str, user_crud, grant_crud, audit_crud, now) -> None:
     audit_crud.add_to_transaction(
         audit_event_without_user(
             AuditActorKind.CLI,
             AuditAction.USER_REACTIVATED,
+            reason=reason,
             target_user_id=user.id,
             details={
                 "user_name": user.user_name,

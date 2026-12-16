@@ -463,7 +463,7 @@ ACCESS_MANAGEMENT_MODE: idp
 
 ## `ACCESS_BREAK_GLASS_MAX_DAYS`
 
-In ACCESS_MANAGEMENT_MODE `idp`: the longest an emergency grant of an administrator (through the API or the command `python ./main.py access grant` inside the container) may run, in days. The command needs `--expires` with the end of the grant in this mode, also when it reactivates an account with `--reactivate`.
+In ACCESS_MANAGEMENT_MODE `idp`: the longest an emergency grant of an administrator (through the API or the command `python ./main.py access grant` inside the container) may run, in days.
 
 | Property | Value |
 |---|---|
@@ -570,7 +570,7 @@ SQL_DATABASE_URL: postgresql+psycopg://user:pass@localhost:5432/mydb
 
 ## `ADMIN_USER_NAME`
 
-User name of the built-in local administrator account. Must be between 3 and 128 characters. At every start the account is created if it is missing and holds the `admin` role from the configuration, which can not be revoked and does not depend on any role mapping. While the account is deactivated it has no rights; startup does not reactivate it, the command `python ./main.py access grant --user NAME --role admin --reason '...' --reactivate` inside the container does (in ACCESS_MANAGEMENT_MODE `idp` with `--expires`, see ACCESS_BREAK_GLASS_MAX_DAYS). An OIDC login that results in this user name is refused, so an account of the same name at the identity provider can not log into it. After a change of this setting the previous account keeps its login and other grants, but loses the `admin` role from the configuration.
+User name of the built-in local administrator account. Must be between 3 and 128 characters. At every start the account is created if it is missing and holds the `admin` role from the configuration, which can not be revoked and does not depend on any role mapping. While the account is deactivated it has no rights; startup does not reactivate it, the command `python ./main.py access grant --user NAME --role admin --reason '...' --reactivate` inside the container does. An OIDC login that results in this user name is refused, so an account of the same name at the identity provider can not log into it. After a change of this setting the previous account keeps its login and other grants, but loses the `admin` role from the configuration.
 
 | Property | Value |
 |---|---|

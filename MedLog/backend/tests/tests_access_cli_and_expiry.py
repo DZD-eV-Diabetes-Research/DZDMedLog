@@ -224,6 +224,65 @@ def test_cli_reactivates_a_deactivated_admin_who_still_holds_the_role(sqlite_dat
     assert [event.action for event in instance.audit_events()] == [AuditAction.USER_REACTIVATED]
 
 
+
+@pytest.mark.parametrize("role", ["admin", "user_manager"])
+def test_cli_reactivate_of_the_config_admin_in_idp_mode_needs_no_end_and_adds_no_grant(
+    sqlite_database, monkeypatch, role
+):
+    instance = Instance(monkeypatch, AccessManagementMode.IDP)
+    instance.add_user("admin", deactivated=True)
+    config_grant_id = instance.grant("admin", "admin", source="config")
+
+    exit_code, output, errors = run_access_command(
+        *grant_arguments("admin", role, "--reactivate")
+    )
+
+    assert exit_code == 0, errors
+    assert "Reactivated the account 'admin'" in output and "no grant is added" in output
+    assert instance.stored_user("admin").deactivated is False
+    assert [grant.id for grant in grants_of(instance, "admin")] == [config_grant_id]
+    [reactivation] = instance.audit_events()
+    assert reactivation.action == AuditAction.USER_REACTIVATED
+    assert reactivation.actor_kind == AuditActorKind.CLI and reactivation.actor_user_id is None
+    assert reactivation.reason == "Zugang verloren"
+    assert access_of(instance, "admin").has_global(Capability.ACCESS_GRANT_GLOBAL)
+
+
+def test_cli_reactivate_of_an_active_config_admin_changes_nothing(sqlite_database, monkeypatch):
+    instance = Instance(monkeypatch, AccessManagementMode.IDP)
+    instance.add_user("admin")
+    config_grant_id = instance.grant("admin", "admin", source="config")
+
+    exit_code, output, errors = run_access_command(
+        *grant_arguments("admin", "admin", "--reactivate")
+    )
+
+    assert exit_code == 0, errors
+    assert "is active" in output
+    assert [grant.id for grant in grants_of(instance, "admin")] == [config_grant_id]
+    assert instance.audit_events() == []
+
+
+def test_cli_reactivate_in_idp_mode_needs_an_end_for_an_account_without_config_admin_grant(
+    sqlite_database, monkeypatch
+):
+    """Reactivating brings back every stored grant, here a manual admin grant without an end.
+    In idp mode that is only allowed as a break-glass grant with an end."""
+    instance = Instance(monkeypatch, AccessManagementMode.IDP)
+    instance.add_user("locked_out", deactivated=True)
+    manual_grant_id = instance.grant("locked_out", "admin")
+
+    exit_code, output, errors = run_access_command(
+        *grant_arguments("locked_out", "admin", "--reactivate")
+    )
+
+    assert exit_code == 1
+    assert "--expires" in errors
+    assert instance.stored_user("locked_out").deactivated is True
+    assert [grant.id for grant in grants_of(instance, "locked_out")] == [manual_grant_id]
+    assert instance.audit_events() == []
+
+
 def test_cli_names_an_unknown_user(sqlite_database, monkeypatch):
     Instance(monkeypatch)
 
