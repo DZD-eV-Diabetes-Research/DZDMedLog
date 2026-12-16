@@ -42,3 +42,47 @@ def test_logout_with_a_managed_api_token_records_its_revocation(sqlite_database,
     assert event.actor_token_id == token_id
     assert event.target_user_id == owner.id
     assert event.details == {"user_name": "owner", "token_id": str(token_id), "via": "logout"}
+
+
+def test_export_started_with_an_export_token_names_the_token_in_the_audit_log(
+    sqlite_database, monkeypatch
+):
+    from medlogserver.access.resolver import TokenPreset, TokenScope
+
+    instance = Instance(monkeypatch)
+    owner = instance.add_user("exporter")
+    study_id = instance.add_study()
+    instance.grant("exporter", "exporter", scope="study")
+    token_id, plain_token = instance.add_managed_api_token(
+        "exporter", TokenScope(preset=TokenPreset.EXPORT)
+    )
+
+    response = instance.client.post(f"/api/study/{study_id}/export", headers=_bearer(plain_token))
+
+    assert response.status_code == 200, response.text
+    (event,) = _events_with_action(instance, "export_created")
+    assert event.actor_user_id == owner.id
+    assert event.actor_token_id == token_id
+    assert event.study_id == study_id
+
+
+def test_account_change_made_with_a_full_token_names_the_token_in_the_audit_log(
+    sqlite_database, monkeypatch
+):
+    instance = Instance(monkeypatch)
+    admin = instance.add_user("admin")
+    instance.grant("admin", "admin")
+    target = instance.add_user("target")
+    token_id, plain_token = instance.add_managed_api_token("admin")
+
+    response = instance.client.put(
+        f"/api/user/{target.id}/deactivated",
+        json={"deactivated": True},
+        headers=_bearer(plain_token),
+    )
+
+    assert response.status_code == 200, response.text
+    (event,) = instance.audit_events()
+    assert event.target_user_id == target.id
+    assert event.actor_user_id == admin.id
+    assert event.actor_token_id == token_id
