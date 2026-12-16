@@ -8,7 +8,8 @@ Rule kinds:
 * `RequireGlobal(capability)`: instance capability.
 * `RequireAnyStudy(capability)`: capability on at least one study.
 * `public`: no login.
-* `login_only`: any logged in user, no capability.
+* `login_only`: any logged in user, no capability. A token whose preset only reads or exports
+  may only read here (`token_scope.py`).
 * `in_handler(capabilities)`: the requirement depends on the body or has alternatives. The handler
   checks it through the injected `InHandlerCheck`. The route registry test asserts that the
   handler calls the checker (`handler_calls_in_handler_check`).
@@ -29,13 +30,20 @@ import textwrap
 from typing import Callable, Dict, FrozenSet, Iterable, Iterator, List, Optional, Tuple
 import uuid
 
-from fastapi import Depends, FastAPI, Path
+from fastapi import Depends, FastAPI, Path, Request
 from fastapi.routing import APIRoute
 
 from medlogserver.access.capabilities import CAPABILITIES, Capability, CapabilityScope
 from medlogserver.access.context import AccessContext, get_access_context
 from medlogserver.access import errors
 from medlogserver.access.resolver import StudyAccess
+from medlogserver.access.token_scope import (
+    assert_token_may_use_route_without_capability,
+    raise_if_token_scope_hides_study,
+    raise_if_token_scope_withholds_any_study_capability,
+    raise_if_token_scope_withholds_global_capability,
+    raise_if_token_scope_withholds_study_capability,
+)
 from medlogserver.log import get_logger
 
 log = get_logger()
@@ -97,11 +105,13 @@ def check_study_capability(
     """Raise the uniform error unless the context holds `capability` on `study_id`."""
     study_access = context.access.study(study_id)
     if study_access is None or not study_access.can_view():
+        raise_if_token_scope_hides_study(context, study_id)
         raise errors.study_not_found(study_id)
     name = context.study_name(study_id)
     held = capability in study_access.capabilities
     if not held and capability not in study_access.suppressed_by_deactivation:
         # Without the capability, reactivating the study would not help: say what is missing.
+        raise_if_token_scope_withholds_study_capability(context, capability, study_id)
         raise errors.missing_capability(capability, name)
     if not held or (active and study_access.deactivated):
         raise errors.study_deactivated(name)
@@ -110,6 +120,7 @@ def check_study_capability(
 
 def check_global_capability(context: AccessContext, capability: Capability) -> None:
     if not context.access.has_global(capability):
+        raise_if_token_scope_withholds_global_capability(context, capability)
         raise errors.missing_capability(capability)
 
 
@@ -118,6 +129,7 @@ def check_any_study_capability(context: AccessContext, capability: Capability) -
         return
     if context.access.has_any_study_only_suppressed(capability):
         raise errors.capability_only_on_deactivated_studies(capability)
+    raise_if_token_scope_withholds_any_study_capability(context, capability)
     raise errors.missing_capability(capability)
 
 
@@ -178,8 +190,11 @@ class _Public(AccessRule):
 class _LoginOnly(AccessRule):
     kind = AccessRuleKind.LOGIN_ONLY
 
-    async def __call__(self, context: AccessContext = Depends(get_access_context)) -> AccessContext:
+    async def __call__(
+        self, request: Request, context: AccessContext = Depends(get_access_context)
+    ) -> AccessContext:
         # Loading the context authenticates the request (401 otherwise).
+        assert_token_may_use_route_without_capability(context, request.method)
         return context
 
 

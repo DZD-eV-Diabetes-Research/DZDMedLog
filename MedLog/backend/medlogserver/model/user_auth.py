@@ -150,7 +150,8 @@ class _UserAuthBase(BaseTable, table=False):
         default=None,
     )
     scope: Optional[str] = Field(
-        default=None, description="Placeholder for future use."
+        default=None,
+        description="The scope of a managed API token as JSON, e.g. `{\"preset\": \"read\", \"studies\": [\"*\"]}` (see `access/token_scope.py`). `None` means the full rights of the owner, as for tokens created before presets existed.",
     )
     revoked: Optional[bool] = Field(
         default=False, description="Is the authentikation valid or revoked."

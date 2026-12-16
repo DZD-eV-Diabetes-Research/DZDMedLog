@@ -3,6 +3,10 @@
 Guards depend on `get_access_context`. It loads the inputs of the resolver once per request
 (grants of the user, study states, token scope) and caches the result for the request, FastAPI
 resolves a dependency only once per request.
+
+A request with a managed API token gets the rights of the token owner, limited by the token
+scope (`token_scope.py`). Without a scope, or with a token from a token login endpoint, the
+request has the full rights of the user.
 """
 
 from dataclasses import dataclass, field
@@ -10,7 +14,7 @@ import datetime
 from typing import Any, Dict, List, Optional
 import uuid
 
-from fastapi import Depends
+from fastapi import Depends, Request
 
 from medlogserver.access.resolver import (
     EffectiveAccess,
@@ -19,13 +23,15 @@ from medlogserver.access.resolver import (
     TokenScope,
     resolve,
 )
-from medlogserver.api.auth.security import get_current_user
+from medlogserver.access.token_scope import read_stored_token_scope
+from medlogserver.api.auth.security import (
+    get_current_user,
+    get_managed_api_token_of_request,
+)
 from medlogserver.db.access_grant import AccessGrantCRUD
 from medlogserver.db.study import StudyCRUD
 from medlogserver.model._base_model import get_now_datetime_witout_timezone
 from medlogserver.model.user import User
-
-
 
 @dataclass
 class AccessContext:
@@ -37,6 +43,11 @@ class AccessContext:
     study_names: Dict[uuid.UUID, Optional[str]] = field(default_factory=dict)
     # the managed API token of the request, if any (audit, token presets)
     token_auth_id: Optional[uuid.UUID] = None
+    # The scope of that token and the rights of the user without it, both only set when the
+    # scope restricts. Refusals compare the two to say that the token, not the user, lacks
+    # a right.
+    token_scope: Optional[TokenScope] = None
+    access_without_token_scope: Optional[EffectiveAccess] = None
 
     def study_name(self, study_id: uuid.UUID) -> Optional[str]:
         return self.study_names.get(study_id)
@@ -73,7 +84,7 @@ async def load_access_context(
     decides what they still allow.
     """
     study_rows = await study_crud.list_access_states()
-    access = resolve(
+    resolver_inputs = dict(
         user_active=not user.deactivated,
         grants=await load_grants_of_user(grant_crud, user),
         studies=[
@@ -83,25 +94,39 @@ async def load_access_context(
             for study in study_rows
         ],
         now=now or get_now_datetime_witout_timezone(),
-        token_scope=token_scope,
     )
+    access = resolve(**resolver_inputs)
+    access_without_token_scope = None
+    if token_scope is not None and not token_scope.is_unrestricted():
+        access_without_token_scope = access
+        access = resolve(**resolver_inputs, token_scope=token_scope)
+    else:
+        token_scope = None
     return AccessContext(
         user_id=user.id,
         user=user,
         access=access,
         study_names={study.id: study.display_name for study in study_rows},
         token_auth_id=token_auth_id,
+        token_scope=token_scope,
+        access_without_token_scope=access_without_token_scope,
     )
 
 
 async def get_access_context(
+    request: Request,
     user: User = Depends(get_current_user),
     grant_crud: AccessGrantCRUD = Depends(AccessGrantCRUD.get_crud),
     study_crud: StudyCRUD = Depends(StudyCRUD.get_crud),
 ) -> AccessContext:
-    """The access context of the request, resolved once per request.
-
-    Token presets are not applied yet: every token acts with the full rights of its
-    user, as before.
-    """
-    return await load_access_context(grant_crud, study_crud, user)
+    """The access context of the request, resolved once per request."""
+    token = get_managed_api_token_of_request(request)
+    if token is None:
+        return await load_access_context(grant_crud, study_crud, user)
+    return await load_access_context(
+        grant_crud,
+        study_crud,
+        user,
+        token_scope=read_stored_token_scope(token),
+        token_auth_id=token.id,
+    )

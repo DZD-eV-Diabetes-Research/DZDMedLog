@@ -48,6 +48,13 @@ class TokenPreset(StrEnum):
     EXPORT = "export"
 
 
+TOKEN_PRESET_LABELS: Dict[TokenPreset, str] = {
+    TokenPreset.FULL: "Vollzugriff",
+    TokenPreset.READ: "Nur lesen",
+    TokenPreset.EXPORT: "Nur Datenexport",
+}
+
+
 TOKEN_PRESET_STUDY_CAPABILITIES: Dict[TokenPreset, Optional[FrozenSet[Capability]]] = {
     TokenPreset.FULL: None,  # no limit
     TokenPreset.READ: frozenset({Capability.STUDY_VIEW, Capability.DATA_READ}),
@@ -365,6 +372,8 @@ __all__ = [
     "StudyState",
     "TokenScope",
     "TokenPreset",
+    "TOKEN_PRESET_LABELS",
+    "TOKEN_PRESET_STUDY_CAPABILITIES",
     "RoleAssignment",
     "StudyAccess",
     "EffectiveAccess",

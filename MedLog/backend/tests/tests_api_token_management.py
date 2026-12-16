@@ -28,7 +28,7 @@ import uuid
 
 import pytest
 import requests
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials
 
 from utils import (
@@ -555,7 +555,9 @@ class _FakeUserCRUD:
         return self.user
 
 
-def _authenticate_user(monkeypatch, last_oidc_login_at, max_age_days=30, token=None):
+def _authenticate_user(
+    monkeypatch, last_oidc_login_at, max_age_days=30, token=None, request=None
+):
     from medlogserver.api.auth import security
     from medlogserver.model.user import User
 
@@ -567,7 +569,7 @@ def _authenticate_user(monkeypatch, last_oidc_login_at, max_age_days=30, token=N
     )
     return asyncio.run(
         security.get_current_user(
-            request=None,
+            request=request or Request({"type": "http"}),
             user_session_crud=None,
             user_auth_crud=_FakeUserAuthCRUD(user_auth),
             user_crud=_FakeUserCRUD(user),
@@ -593,6 +595,17 @@ def test_oidc_login_age_does_not_affect_other_users_or_a_disabled_check(monkeypa
     assert _authenticate_user(monkeypatch, None).user_name == "oidc-age-user"
     # check disabled
     assert _authenticate_user(monkeypatch, _days_ago(400), max_age_days=None)
+
+
+def test_login_check_tells_the_access_context_which_managed_token_is_used(monkeypatch):
+    """The access context applies the scope of the token it finds on the request."""
+    from medlogserver.api.auth.security import get_managed_api_token_of_request
+
+    token = _managed_token()
+    request = Request({"type": "http"})
+    _authenticate_user(monkeypatch, last_oidc_login_at=None, token=token, request=request)
+    assert get_managed_api_token_of_request(request).id == token[0].id
+    assert get_managed_api_token_of_request(Request({"type": "http"})) is None
 
 
 # ── In-process: hashing and logging ──────────────────────────────────────────

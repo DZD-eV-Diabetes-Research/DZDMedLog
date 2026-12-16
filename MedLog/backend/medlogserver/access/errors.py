@@ -11,6 +11,7 @@ Rules:
 * no `study.view` on the study: 404, as if the study did not exist
 * `study.view`, but a capability is missing: 403 `missing_capability`
 * the capability exists, but the study is deactivated: 403 `study_deactivated`
+* the user holds the right, but the API token of the request does not: 403 `token_scope`
 * a missing right never answers 401, the client treats 401 as "log in again"
 """
 
@@ -23,6 +24,7 @@ from fastapi import HTTPException, Request, status
 from fastapi.responses import JSONResponse
 
 from medlogserver.access.capabilities import CAPABILITIES, Capability
+from medlogserver.access.resolver import TOKEN_PRESET_LABELS, TokenPreset
 from medlogserver.access.roles import roles_providing
 
 
@@ -37,6 +39,7 @@ class DenialReason(StrEnum):
     SELF_ACTION = "self_action"
     LAST_ADMIN = "last_admin"
     PRIVILEGED_TARGET = "privileged_target"
+    TOKEN_SCOPE = "token_scope"
 
 
 class AccessDenied(Exception):
@@ -51,6 +54,7 @@ class AccessDenied(Exception):
         roles_providing_it: Optional[List[str]] = None,
         study_deactivated: Optional[bool] = None,
         window_ends_at: Optional[datetime.datetime] = None,
+        token_preset: Optional[str] = None,
     ):
         super().__init__(detail)
         self.detail = detail
@@ -60,6 +64,7 @@ class AccessDenied(Exception):
         self.roles_providing_it = roles_providing_it
         self.study_deactivated = study_deactivated
         self.window_ends_at = window_ends_at
+        self.token_preset = token_preset
 
     def to_body(self) -> Dict[str, Any]:
         body: Dict[str, Any] = {"detail": self.detail, "reason": str(self.reason)}
@@ -71,6 +76,8 @@ class AccessDenied(Exception):
             body["study_deactivated"] = self.study_deactivated
         if self.window_ends_at is not None:
             body["window_ends_at"] = self.window_ends_at.isoformat()
+        if self.token_preset is not None:
+            body["token_preset"] = self.token_preset
         return body
 
 
@@ -177,4 +184,69 @@ def last_admin(detail: str) -> AccessDenied:
     """The action would leave the instance without an active administrator."""
     return AccessDenied(
         detail=detail, reason=DenialReason.LAST_ADMIN, status_code=status.HTTP_409_CONFLICT
+    )
+
+
+# Said with every token refusal: a token can not be widened, only replaced.
+_NEW_TOKEN_HINT = (
+    "Ein Token mit passender Voreinstellung können Sie in der Token-Verwaltung von MedLog "
+    "neu anlegen."
+)
+
+
+def capability_withheld_by_token_preset(
+    preset: TokenPreset, capability: Capability, study_name: Optional[str] = None
+) -> AccessDenied:
+    """The user holds the capability, but the preset of the API token excludes it."""
+    where = f" in der Studie „{study_name}“" if study_name else ""
+    return AccessDenied(
+        detail=(
+            f"Dieses API-Token hat die Voreinstellung „{TOKEN_PRESET_LABELS[preset]}“ und "
+            f"erlaubt das Recht „{CAPABILITIES[capability].label}“{where} nicht. "
+            f"{_NEW_TOKEN_HINT}"
+        ),
+        reason=DenialReason.TOKEN_SCOPE,
+        missing_capability=capability,
+        token_preset=str(preset),
+    )
+
+
+def study_outside_token_scope(preset: TokenPreset, study_name: Optional[str]) -> AccessDenied:
+    """The user has access to the study, but the API token is limited to other studies."""
+    name = f"„{study_name}“" if study_name else "diese Studie"
+    return AccessDenied(
+        detail=(
+            f"Dieses API-Token ist auf ausgewählte Studien beschränkt, {name} gehört nicht "
+            f"dazu. {_NEW_TOKEN_HINT}"
+        ),
+        reason=DenialReason.TOKEN_SCOPE,
+        token_preset=str(preset),
+    )
+
+
+def capability_outside_token_studies(preset: TokenPreset, capability: Capability) -> AccessDenied:
+    """The user holds the capability in some study, but none of them is in the study list of
+    the API token."""
+    return AccessDenied(
+        detail=(
+            "Dieses API-Token ist auf ausgewählte Studien beschränkt. In keiner davon haben Sie "
+            f"das Recht „{CAPABILITIES[capability].label}“. {_NEW_TOKEN_HINT}"
+        ),
+        reason=DenialReason.TOKEN_SCOPE,
+        missing_capability=capability,
+        token_preset=str(preset),
+    )
+
+
+def account_change_refused_for_token_preset(preset: TokenPreset) -> AccessDenied:
+    """A change that needs no capability (the own profile or password) with a token whose
+    preset only reads or exports."""
+    return AccessDenied(
+        detail=(
+            f"Dieses API-Token hat die Voreinstellung „{TOKEN_PRESET_LABELS[preset]}“ und darf "
+            "Ihr Konto nicht ändern. Dafür braucht es ein Token mit Vollzugriff oder eine "
+            "Anmeldung im Browser."
+        ),
+        reason=DenialReason.TOKEN_SCOPE,
+        token_preset=str(preset),
     )

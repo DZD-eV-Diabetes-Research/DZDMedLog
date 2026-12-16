@@ -205,7 +205,20 @@ async def get_current_user(
     )
     if user_auth.is_managed_api_token:
         _raise_if_oidc_login_too_old_for_managed_api_token(user)
+        request.state.managed_api_token = user_auth
     return user
+
+
+def get_managed_api_token_of_request(request: Request) -> Optional[UserAuth]:
+    """The managed API token that authenticated this request, if any.
+
+    Set by `get_current_user`, so it is only known after that dependency ran. The access
+    context reads it from the request instead of depending on the login check a second time:
+    that would validate the token twice, and tests that override `get_current_user` would
+    still run the real login check. Tokens from the token login endpoints are not managed
+    tokens and carry no scope.
+    """
+    return getattr(request.state, "managed_api_token", None)
 
 
 def _raise_if_oidc_login_too_old_for_managed_api_token(user: User):
