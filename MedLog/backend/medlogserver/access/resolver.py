@@ -17,8 +17,8 @@ Evaluation:
 6. On a deactivated study, capabilities marked `blocked_when_study_deactivated` are moved from
    `capabilities` to `suppressed_by_deactivation`.
 7. A token scope intersects the result: the preset limits the capabilities, a study list limits
-   every source to those studies. Without token scope the request has the full rights of the
-   user.
+   every source to those studies. A preset other than `full` and a study list both remove the
+   instance capabilities. Without token scope the request has the full rights of the user.
 """
 
 from dataclasses import dataclass, field
@@ -286,13 +286,15 @@ def resolve(
     if token_scope is not None and not token_scope.is_unrestricted():
         preset_capabilities = TOKEN_PRESET_STUDY_CAPABILITIES[token_scope.preset]
         token_studies = token_scope.studies
-        if token_scope.preset != TokenPreset.FULL:
-            instance_capabilities = set()
         if preset_capabilities is not None:
             all_studies_capabilities &= preset_capabilities
         if token_studies is not None:
             # a token limited to some studies does not reach "all studies"
             all_studies_capabilities = set()
+        if token_scope.preset != TokenPreset.FULL or token_studies is not None:
+            # A study list says "this script works in these studies": rights over the whole
+            # instance (users, grants, new studies) would reach beyond them.
+            instance_capabilities = set()
 
     study_results: Dict[uuid.UUID, StudyAccess] = {}
     for study_id, study in studies.items():

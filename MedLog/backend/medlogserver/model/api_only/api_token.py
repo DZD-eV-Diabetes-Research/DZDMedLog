@@ -81,7 +81,8 @@ class ApiTokenCreate(MedLogBaseApiModel):
         description=(
             "Limit the token to these studies. Omit it or send `null` for every study the owner "
             "can access, also studies added later. Only studies the owner can see are accepted. "
-            "If the owner loses access to a study, the token loses it too."
+            "If the owner loses access to a study, the token loses it too. A token limited to "
+            "studies never carries instance rights such as user management, whatever its preset."
         ),
     )
 

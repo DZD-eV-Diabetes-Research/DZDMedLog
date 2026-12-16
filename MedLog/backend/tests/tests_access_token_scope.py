@@ -197,6 +197,16 @@ def test_token_limited_to_studies_says_why_another_study_of_its_owner_is_refused
     assert "„Studie B“" in refused.json()["detail"]
 
 
+def test_token_limited_to_studies_loses_the_instance_rights_of_its_owner():
+    client = _client(
+        _managed_token(TokenScope(preset=TokenPreset.FULL, studies=frozenset({STUDY_A})))
+    )
+    refused = client.get("/api/user")
+    _assert_token_refusal(refused, TokenPreset.FULL)
+    assert refused.json()["missing_capability"] == Capability.USER_READ
+    assert "ganze Instanz" in refused.json()["detail"]
+
+
 def test_token_does_not_reveal_studies_its_owner_can_not_see():
     grants = [_stored_grant(RoleKey.INTERVIEWER, study_id=STUDY_A)]
     client = _client(

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MedLog REST API",
-    "version": "1.0.13b2.post1.dev24+gfb6effb61.d20261216"
+    "version": "1.0.13b2.post1.dev25+g0c0544a96.d20261216"
   },
   "paths": {
     "/api/health": {
@@ -6482,7 +6482,7 @@
               }
             ],
             "title": "Study Ids",
-            "description": "Limit the token to these studies. Omit it or send `null` for every study the owner can access, also studies added later. Only studies the owner can see are accepted. If the owner loses access to a study, the token loses it too."
+            "description": "Limit the token to these studies. Omit it or send `null` for every study the owner can access, also studies added later. Only studies the owner can see are accepted. If the owner loses access to a study, the token loses it too. A token limited to studies never carries instance rights such as user management, whatever its preset."
           }
         },
         "type": "object",

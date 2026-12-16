@@ -98,7 +98,7 @@ A token never has more rights than you have at the moment it is used: if you los
 | `export` | like `read`, and create and download exports. |
 
 - `read` and `export` never carry instance rights such as user management, access management or administration, and they can not change your profile or password.
-- `study_ids` limits the token to these studies. Omit it for every study you can access, also studies added later. Only studies you can see are accepted, any other id answers `422`. A `full` token limited to studies keeps your instance rights.
+- `study_ids` limits the token to these studies. Omit it for every study you can access, also studies added later. Only studies you can see are accepted, any other id answers `422`. A token limited to studies never carries instance rights, whatever its preset: it works only inside those studies.
 - A request the token does not allow, although you could do it in the browser, answers `403` with `"reason": "token_scope"` and a German explanation.
 - Tokens created before presets existed, and login tokens, have all your rights.
 - Creating a token is recorded in the audit log with its name, preset and studies.

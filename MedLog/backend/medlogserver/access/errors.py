@@ -238,6 +238,20 @@ def capability_outside_token_studies(preset: TokenPreset, capability: Capability
     )
 
 
+def instance_capability_withheld_by_token_studies(capability: Capability) -> AccessDenied:
+    """The user holds the instance capability, but the API token is limited to studies."""
+    return AccessDenied(
+        detail=(
+            "Dieses API-Token ist auf ausgewählte Studien beschränkt und hat deshalb keine "
+            f"Rechte für die ganze Instanz wie „{CAPABILITIES[capability].label}“. "
+            f"{_NEW_TOKEN_HINT}"
+        ),
+        reason=DenialReason.TOKEN_SCOPE,
+        missing_capability=capability,
+        token_preset=str(TokenPreset.FULL),
+    )
+
+
 def account_change_refused_for_token_preset(preset: TokenPreset) -> AccessDenied:
     """A change that needs no capability (the own profile or password) with a token whose
     preset only reads or exports."""

@@ -549,12 +549,12 @@ def test_restricted_token_never_carries_instance_capabilities(preset):
     assert capabilities(access, STUDY_A) <= EXPORTER_CAPS
 
 
-def test_full_token_limited_to_studies_keeps_instance_capabilities():
+def test_full_token_limited_to_studies_loses_instance_capabilities():
     access = run(
         grant(RoleKey.ADMIN, scope=GrantScope.INSTANCE),
         token=TokenScope(preset=TokenPreset.FULL, studies=frozenset({STUDY_A})),
     )
-    assert access.instance_capabilities == INSTANCE_CAPABILITIES
+    assert access.instance_capabilities == frozenset()
     assert capabilities(access, STUDY_A) == set(STUDY_CAPABILITIES)
     assert access.study(STUDY_B) is None
 

@@ -105,7 +105,10 @@ def raise_if_token_scope_withholds_global_capability(
     owner_access = context.access_without_token_scope
     if owner_access is None or not owner_access.has_global(capability):
         return
-    raise errors.capability_withheld_by_token_preset(context.token_scope.preset, capability)
+    token_scope = context.token_scope
+    if token_scope.preset == TokenPreset.FULL:
+        raise errors.instance_capability_withheld_by_token_studies(capability)
+    raise errors.capability_withheld_by_token_preset(token_scope.preset, capability)
 
 
 def raise_if_token_scope_withholds_any_study_capability(
