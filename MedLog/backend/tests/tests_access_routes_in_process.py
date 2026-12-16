@@ -430,10 +430,11 @@ def _export_job(state: WorkerJobState, result_path) -> SimpleNamespace:
     )
 
 
-@pytest.mark.parametrize("case", ["queued", "finished", "audit_write_fails"])
+@pytest.mark.parametrize("case", ["queued", "finished", "audit_write_fails", "file_missing"])
 def test_export_download_is_never_served_without_its_audit_entry(case, tmp_path):
     export_file = tmp_path / "export.csv"
-    export_file.write_text("proband,drug\nsecret-proband,x\n")
+    if case != "file_missing":
+        export_file.write_text("proband,drug\nsecret-proband,x\n")
     state = WorkerJobState.QUEUED if case == "queued" else WorkerJobState.SUCCESS
     job = _export_job(state, export_file)
     audit_crud = _FailingAuditCRUD() if case == "audit_write_fails" else _RecordingAuditCRUD()
@@ -453,6 +454,11 @@ def test_export_download_is_never_served_without_its_audit_entry(case, tmp_path)
         assert response.status_code == 200, response.text
         assert "secret-proband" in response.text
         assert [event.action for event in audit_crud.events] == ["export_downloaded"]
+    elif case == "file_missing":
+        # A cleaned up export cache must not leave a download in the log that never happened.
+        assert response.status_code == 404, response.text
+        assert "nicht mehr vorhanden" in response.json()["detail"]
+        assert audit_crud.events == []
     else:
         assert response.status_code == 500
         assert "secret-proband" not in response.text

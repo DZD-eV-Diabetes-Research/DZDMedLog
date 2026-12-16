@@ -1,5 +1,6 @@
 from typing import Annotated, Sequence, List, Type, Optional, Literal
 import json
+import pathlib
 from datetime import datetime, timedelta, timezone
 import uuid
 from pydantic import BaseModel
@@ -53,6 +54,12 @@ fast_api_export_router: APIRouter = APIRouter()
 exception_export_job_not_finished = HTTPException(
     status_code=status.HTTP_425_TOO_EARLY,
     detail="Export job is not finished yet. Try again later.",
+)
+
+
+exception_export_file_missing = HTTPException(
+    status_code=status.HTTP_404_NOT_FOUND,
+    detail="Die Exportdatei ist nicht mehr vorhanden. Bitte erstellen Sie einen neuen Export.",
 )
 
 
@@ -190,8 +197,8 @@ async def get_export(
     response_class=FileResponse,
     description=(
         "Download the export file. The job must be in state `SUCCESS`. Answers `404` for a "
-        "job of another study and for worker jobs that are no export. Every download is "
-        "recorded in the audit log."
+        "job of another study, for worker jobs that are no export and when the export file "
+        "was cleaned up. Every download is recorded in the audit log."
     ),
     responses={
         **http_exception_to_resp_desc(exception_export_job_not_finished),
@@ -213,6 +220,11 @@ async def download_export(
             status_code=status.HTTP_425_TOO_EARLY,
             detail="Export job is not finished.",
         )
+    # The export cache can be cleaned up while the job still says SUCCESS. FileResponse
+    # only notices that when it sends the file, after the event below is stored, so a
+    # download that can not happen would be recorded.
+    if not pathlib.Path(worker_job.last_result).is_file():
+        raise exception_export_file_missing
     media_type = (
         "text/csv" if worker_job.task_params["format_"] == "csv" else "application/json"
     )
