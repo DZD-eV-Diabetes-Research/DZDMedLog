@@ -617,6 +617,62 @@ def test_migration_without_oidc_provider_makes_user_roles_manual(migration_db, m
     assert event.details["oidc_providers"] == []
 
 
+def _provider(name: str, study_permission_mapping: dict) -> dict:
+    return {
+        "PROVIDER_DISPLAY_NAME": name,
+        "CONFIGURATION_ENDPOINT": "http://idp.invalid/.well-known/openid-configuration",
+        "CLIENT_ID": "client",
+        "CLIENT_SECRET": "secret",
+        "STUDY_PERMISSION_MAPPING": study_permission_mapping,
+    }
+
+
+def test_migration_lets_providers_with_a_new_form_study_mapping_reconcile_legacy_grants(
+    migration_db, monkeypatch
+):
+    """Operators may already write the study key and role keys before the first start."""
+    engine = migration_db
+    _migrate("upgrade", REVISION_BEFORE)
+    ids = _seed(engine)
+    monkeypatch.setenv(
+        "AUTH_OIDC_PROVIDERS",
+        json.dumps(
+            [
+                _provider("Key Interviewer", {"studie-ae": {"group": ["interviewer"]}}),
+                _provider("Name Study Admin", {MAPPED_STUDY: {"group": ["study_admin"]}}),
+                _provider("Name Viewer", {MAPPED_STUDY: {"group": ["viewer"]}}),
+                _provider("Other Study", {"studie-ae-2": {"group": ["study_admin"]}}),
+            ]
+        ),
+    )
+
+    _migrate("upgrade", REVISION)
+
+    migrated = [event for event in _audit_events(engine) if event.action == "migrated"]
+
+    def providers_of_legacy_grant(user_name, role):
+        user_id = ids["users"][user_name]
+        return next(
+            event.details["oidc_providers"]
+            for event in migrated
+            if event.target_user_id == user_id and event.role == role and event.source == "legacy"
+        )
+
+    # a role key counts for the migrated role and every role below it
+    assert providers_of_legacy_grant("o-viewer", "viewer") == [
+        "key-interviewer",
+        "name-study-admin",
+        "name-viewer",
+    ]
+    assert providers_of_legacy_grant("o-stale-viewer", "interviewer") == [
+        "key-interviewer",
+        "name-study-admin",
+    ]
+    assert providers_of_legacy_grant("o-both-owned", "study_admin") == ["name-study-admin"]
+    # the key of the second study does not cover the first one, and the other way round
+    assert providers_of_legacy_grant("o-unmapped-study", "interviewer") == ["other-study"]
+
+
 def test_migrated_schema_enforces_grant_uniqueness_and_scope(migration_db):
     engine = migration_db
     _migrate("upgrade", REVISION_BEFORE)

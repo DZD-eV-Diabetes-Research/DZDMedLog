@@ -13,9 +13,13 @@ import sqlalchemy as sa
 
 from tests_access_migration import (  # noqa: F401  migration_db is a fixture
     ADMIN_ROLE_NAME,
+    BOTH_SLUGS,
+    MAPPED_STUDY,
+    PROVIDER_SLUG,
     REVISION as GRANTS_REVISION,
     REVISION_BEFORE as OLD_STORAGE_REVISION,
     _alembic_config,
+    _audit_events,
     _columns,
     _grants,
     _migrate,
@@ -34,7 +38,9 @@ def _has_old_storage(engine) -> bool:
     return inspector.has_table("study_permission") or "roles" in _columns(engine, "user")
 
 
-def _insert_grant(engine, user_id, role, scope, expires_at=None) -> None:
+def _insert_grant(
+    engine, user_id, role, scope, expires_at=None, study_id=None, source="manual"
+) -> None:
     tables = _tables(engine)
     with engine.begin() as connection:
         connection.execute(
@@ -43,7 +49,8 @@ def _insert_grant(engine, user_id, role, scope, expires_at=None) -> None:
                 user_id=user_id,
                 role=role,
                 scope=scope,
-                source="manual",
+                study_id=study_id,
+                source=source,
                 expires_at=expires_at,
                 granted_at=datetime.datetime(2026, 12, 16),
             )
@@ -99,6 +106,39 @@ def test_downgrade_restores_the_old_rights_so_upgrading_again_gives_the_same_gra
     _migrate("downgrade", OLD_STORAGE_REVISION)
     _migrate("upgrade", GRANTS_REVISION)
     assert set(_grants(engine)) == grants_before
+
+
+def test_downgrade_round_trip_loses_a_manual_viewer_next_to_a_provider_interviewer(
+    migration_db,
+):
+    """The old storage can not hold a manual viewer next to a provider owned flag."""
+    engine = migration_db
+    _migrate("upgrade", OLD_STORAGE_REVISION)
+    ids = _seed(engine)
+    _migrate("upgrade", REVISION)
+    user_id = ids["users"]["p-none"]
+    study_id = ids["studies"][MAPPED_STUDY]
+    _insert_grant(engine, user_id, "viewer", "study", study_id=study_id)
+    _insert_grant(
+        engine, user_id, "interviewer", "study", study_id=study_id, source=f"oidc:{PROVIDER_SLUG}"
+    )
+
+    _migrate("downgrade", OLD_STORAGE_REVISION)
+    _migrate("upgrade", GRANTS_REVISION)
+
+    grants_of_user = {
+        (role, source)
+        for user_name, role, _, _, source in _grants(engine)
+        if user_name == "p-none"
+    }
+    assert grants_of_user == {("interviewer", "legacy")}
+    legacy_event = next(
+        event
+        for event in _audit_events(engine)
+        if event.action == "migrated" and event.target_user_id == user_id
+    )
+    # the mapping still covers the study, so the next login takes the grant over again
+    assert legacy_event.details["oidc_providers"] == BOTH_SLUGS
 
 
 def test_upgrade_skips_what_a_schema_built_from_the_models_never_had(migration_db):

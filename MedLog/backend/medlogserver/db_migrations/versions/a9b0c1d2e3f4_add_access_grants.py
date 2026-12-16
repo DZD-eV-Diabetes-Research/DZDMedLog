@@ -41,7 +41,10 @@ Rows without any flag and rows of missing users or studies are skipped.
 
 Every created grant gets one `migrated` audit event. For `legacy` grants `details`
 lists the providers whose mapping covers the role or study, so a later sync knows
-which providers may reconcile it.
+which providers may reconcile it. A study mapping covers a study grant in the old form
+(display name, the exact flag) and in the new form (study key or display name, a role
+key equal to or above the migrated role), because operators may already have rewritten
+the mapping when they start the new version.
 
 Downgrade drops the new tables and columns. The old rights were never changed, so
 they are complete again afterwards. Grants created after the upgrade are lost.
@@ -88,6 +91,10 @@ FLAG_ROLE = {
 }
 # highest first
 FLAG_ORDER = ("is_study_admin", "is_study_interviewer", "is_study_viewer")
+# The study roles a new-form mapping may name for a migrated flag, lowest first. A higher
+# role holds every right of a lower one, so the sync replaces the lower legacy grant when
+# the provider gives the higher role.
+STUDY_ROLE_RANK = {"viewer": 0, "interviewer": 1, "study_admin": 2}
 
 SOURCE_MANUAL = "manual"
 SOURCE_LEGACY = "legacy"
@@ -228,14 +235,37 @@ class _Settings:
             "oidc_providers": self.provider_slugs(),
         }
 
-    def providers_mapping_study_flag(self, display_name: Optional[str], flag: str):
+    def providers_mapping_study_flag(self, study, flag: str, study_keys: Set[str]) -> List[str]:
+        """The providers whose STUDY_PERMISSION_MAPPING covers `flag` on `study`."""
         return [
             slug
             for slug, study_mapping in self.providers
             if any(
-                flag in flags for flags in (study_mapping.get(display_name or "") or {}).values()
+                _reference_names_study(reference, study, study_keys)
+                and any(
+                    _mapping_value_covers_flag(value, flag)
+                    for values in (groups or {}).values()
+                    for value in values or []
+                )
+                for reference, groups in study_mapping.items()
             )
         ]
+
+
+def _reference_names_study(reference: str, study, study_keys: Set[str]) -> bool:
+    # Same order as the sync at login: a reference that is the key of some study means that
+    # study, even if it is also the display name of another one.
+    if reference == study.key:
+        return True
+    return reference == study.display_name and reference not in study_keys
+
+
+def _mapping_value_covers_flag(value: str, flag: str) -> bool:
+    # An old flag counts only as itself: the old sync set exactly the flags it named.
+    if value == flag:
+        return True
+    rank = STUDY_ROLE_RANK.get(value)
+    return rank is not None and rank >= STUDY_ROLE_RANK[FLAG_ROLE[flag]]
 
 
 def _load_settings() -> _Settings:
@@ -444,6 +474,7 @@ class _Backfill:
                 )
 
     def study_permissions(self, rows, users, studies) -> None:
+        study_keys = {study.key for study in studies.values()}
         for row in rows:
             user = users.get(row.user_id)
             study = studies.get(row.study_id)
@@ -473,7 +504,7 @@ class _Backfill:
                     study=study,
                     source=source,
                     origin=f"study_permission: {flag}",
-                    providers=self.settings.providers_mapping_study_flag(study.display_name, flag),
+                    providers=self.settings.providers_mapping_study_flag(study, flag, study_keys),
                 )
 
     def write(self, bind) -> None:

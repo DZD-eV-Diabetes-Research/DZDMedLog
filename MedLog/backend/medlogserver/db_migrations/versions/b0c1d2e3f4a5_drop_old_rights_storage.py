@@ -11,9 +11,15 @@ the previous version finds the rights it can express:
 * an unexpired study grant of `viewer`, `interviewer` or `study_admin` sets the flag of the
   role and the flags below it in the `study_permission` row of user and study,
 * flags of grants from an identity provider (`oidc:*`) or of unclear origin (`legacy`) are
-  listed in `oidc_managed_permissions`, so that upgrading again gives the same grants: the own
-  flag of such a role unless a manual grant has the same role, a lower flag only if no manual
-  grant sets it.
+  listed in `oidc_managed_permissions`, so that upgrading again gives the same grants (with
+  one exception, see below): the own flag of such a role unless a manual grant has the same
+  role, a lower flag only if no manual grant sets it. Grants of a provider come back as
+  `legacy`; the next login of the person takes them over as `oidc:<slug>` grants again.
+
+  The exception: a manual `viewer` grant next to a provider grant of a higher study role is
+  lost. The old storage holds it as a viewer flag next to a provider owned flag, and
+  revision `a9b0c1d2e3f4` drops such a viewer flag, so upgrading again gives only the
+  provider grant.
 
 Other grants (exporter, study coordination, grants on all studies) have no old form; they
 are logged and stay only in `access_grant`, which the downgrade of `a9b0c1d2e3f4` drops.
