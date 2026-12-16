@@ -141,8 +141,12 @@ BUILTIN_ROLES: List[RoleDefinition] = [
     RoleDefinition(
         key=RoleKey.USER_MANAGER,
         label="Benutzerverwaltung",
+        # Holds no data capability itself, but can create accounts and give them any study
+        # role, so the description must not promise more than that: the boundary is the
+        # audit log, not prevention (#426 review, decision 2).
         description=(
-            "Benutzerkonten verwalten, Zugriff auf alle Studien vergeben. Keine Daten, kein Export."
+            "Benutzerkonten verwalten, Zugriff auf alle Studien vergeben. Selbst keine "
+            "Datenrechte; jede Vergabe steht im Audit-Log."
         ),
         allowed_scopes=_INSTANCE_ROLE_SCOPES,
         study_capabilities=frozenset({Capability.STUDY_VIEW, Capability.ACCESS_MANAGE}),
