@@ -312,6 +312,26 @@ def test_user_manager_has_no_data_and_no_export():
     assert not access.has_global(Capability.ACCESS_GRANT_GLOBAL)
 
 
+def test_roles_giving_study_access_without_data_rights_point_to_the_history():
+    # Such a role can still hand data rights to other accounts, so its description must say
+    # where that shows up instead of promising that it has nothing to do with data. The UI
+    # calls the audit log "Verlauf".
+    roles_without_data_rights = [
+        role
+        for role in BUILTIN_ROLES
+        if Capability.ACCESS_MANAGE in role.capabilities()
+        and Capability.DATA_READ not in role.capabilities()
+    ]
+    assert {role.key for role in roles_without_data_rights} == {
+        RoleKey.STUDY_COORDINATOR,
+        RoleKey.USER_MANAGER,
+    }
+    for role in roles_without_data_rights:
+        assert role.description.endswith(
+            "Selbst keine Datenrechte; jede Vergabe steht im Verlauf."
+        ), role.key
+
+
 def test_open_study_access_applies_to_user_manager_and_coordinator_too():
     for role in (RoleKey.USER_MANAGER, RoleKey.STUDY_COORDINATOR):
         access = run(grant(role, scope=GrantScope.INSTANCE))

@@ -15,6 +15,7 @@ A user can hold zero or more of the following roles.
 |---|---|---|
 | Admin | `medlog-admin` | Full access to everything. Implicit full access to all studies without needing an explicit study permission. Can manage users, studies, and all data. |
 | User manager | `medlog-user-manager` | Can create, change and deactivate user accounts (accounts with rights beyond single studies only an admin changes) and give any study role on any study, study admin included. Sees all studies, but holds no data rights itself. Cannot give instance roles. See the note on delegation below. |
+| Study coordinator | `study_coordinator` | Can create, clone and configure studies and give any study role on any study to other accounts, study admin included. Sees all studies, but holds no data rights itself. Cannot create or change user accounts and cannot give instance roles. See the note on delegation below. |
 
 A user with no global role is a plain user. They can only access studies where they hold an explicit study permission.
 
@@ -55,7 +56,7 @@ Study permissions can be set:
 | Revoke API tokens of other users | no | no | yes | yes |
 | Access all studies without explicit permission | no | no | sees the studies, no data | yes |
 
-**Delegation by user managers.** "No data rights" describes the user manager's own account, not a barrier. A user manager can create an account with a password, or set the password of an account that holds only study grants and does not log in through the identity provider, and give that account any study role, study admin included. Nothing in the access model stops a user manager from reaching study data that way. What stands in the way is the audit log: every account change and every grant is recorded with who did it. Give the role only to people you would also trust with the data, and review the audit log for grants a user manager gave to accounts it created.
+**Delegation by user managers and study coordinators.** "No data rights" describes the role holder's own account, not a barrier. Nobody can give rights to their own account, but a study coordinator can give any study role, study admin included, to any other account. A user manager can additionally create an account with a password, or set the password of an account that holds only study grants and does not log in through the identity provider, and give that account any study role. Nothing in the access model stops either role from reaching study data that way. What stands in the way is the audit log, shown as "Verlauf" in the UI: every account change and every grant is recorded with who did it. Give these roles only to people you would also trust with the data, and review the audit log for grants they gave, above all to accounts a user manager created.
 
 ---
 

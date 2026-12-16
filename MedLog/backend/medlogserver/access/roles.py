@@ -128,9 +128,12 @@ BUILTIN_ROLES: List[RoleDefinition] = [
     RoleDefinition(
         key=RoleKey.STUDY_COORDINATOR,
         label="Studienkoordination",
+        # Holds no data capability itself, but can give any study role on any study to other
+        # accounts. The description must not promise more than that: the boundary is the
+        # history ("Verlauf", the audit log), not prevention (#426 review, decisions 2 and 12).
         description=(
             "Studien anlegen, klonen und einrichten, Zugriff auf alle Studien vergeben. "
-            "Keine Daten."
+            "Selbst keine Datenrechte; jede Vergabe steht im Verlauf."
         ),
         allowed_scopes=_INSTANCE_ROLE_SCOPES,
         study_capabilities=frozenset(
@@ -141,12 +144,11 @@ BUILTIN_ROLES: List[RoleDefinition] = [
     RoleDefinition(
         key=RoleKey.USER_MANAGER,
         label="Benutzerverwaltung",
-        # Holds no data capability itself, but can create accounts and give them any study
-        # role, so the description must not promise more than that: the boundary is the
-        # audit log, not prevention (#426 review, decision 2).
+        # Same boundary as the study coordinator, and wider: it can also create the accounts
+        # it gives study roles to. "Verlauf" is the UI's name for the audit log.
         description=(
             "Benutzerkonten verwalten, Zugriff auf alle Studien vergeben. Selbst keine "
-            "Datenrechte; jede Vergabe steht im Audit-Log."
+            "Datenrechte; jede Vergabe steht im Verlauf."
         ),
         allowed_scopes=_INSTANCE_ROLE_SCOPES,
         study_capabilities=frozenset({Capability.STUDY_VIEW, Capability.ACCESS_MANAGE}),
