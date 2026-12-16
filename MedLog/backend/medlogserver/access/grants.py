@@ -237,12 +237,12 @@ async def lock_admin_grants(grant_crud: AccessGrantCRUD) -> None:
     await grant_crud.lock_grants_of_role_until_commit(RoleKey.ADMIN, GrantScope.INSTANCE)
 
 
-async def _revoking_leaves_no_admin(
+async def revoking_admin_grant_leaves_no_admin(
     grant_crud: AccessGrantCRUD, grant: AccessGrant, now: datetime.datetime
 ) -> bool:
     """Whether revoking the admin grant takes away the last administrator. Administrators
     without end count first; an admin grant with an end only matters when there are none, and
-    then only as the last admin grant of any kind."""
+    then only as the last admin grant of any kind. Call after `lock_admin_grants`."""
     if await permanent_admin_ids(grant_crud, now, excluding_grant_id=grant.id):
         return False
     if grant.expires_at is None:
@@ -428,7 +428,7 @@ async def revoke_grant(
     target = await user_crud.get(grant.user_id, show_deactivated=True)
     if grant.role == RoleKey.ADMIN and not target.deactivated:
         await lock_admin_grants(grant_crud)
-        if await _revoking_leaves_no_admin(grant_crud, grant, now):
+        if await revoking_admin_grant_leaves_no_admin(grant_crud, grant, now):
             raise _last_admin_refusal("Diese Rolle Administration kann nicht entzogen werden.")
     event = await _grant_audit_event(
         context, AuditAction.GRANT_REVOKED, grant, target, study_crud, reason

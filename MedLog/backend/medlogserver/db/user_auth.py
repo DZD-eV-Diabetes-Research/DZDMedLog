@@ -274,28 +274,33 @@ class UserAuthCRUD(
         await self.session.refresh(user_auth)
         return user_auth
 
-    async def delete_password_logins_and_grants_with_audit_events(
+    async def delete_password_logins_managed_tokens_and_grants_with_audit_events(
         self,
         password_login_ids: List[uuid.UUID],
+        managed_api_token_ids: List[uuid.UUID],
         grant_ids: List[uuid.UUID],
         events_for_applied_changes: Callable[
-            [Set[uuid.UUID], Set[uuid.UUID]], List[AccessAuditEvent]
+            [Set[uuid.UUID], Set[uuid.UUID], Set[uuid.UUID]], List[AccessAuditEvent]
         ],
     ) -> None:
-        """Delete password logins and grants of one account and store the audit events, in one
-        transaction. The sessions of the logins go with them (they refer to the login), and so
-        do the API tokens of the token login derived from them, which would no longer
-        authenticate anyway.
+        """Delete password logins, managed API tokens and grants of one account and store the
+        audit events, in one transaction. The sessions of the logins go with them (they refer
+        to the login), and so do the API tokens of the token login derived from them, which
+        would no longer authenticate anyway.
 
         A parallel request may have deleted some rows first, so `events_for_applied_changes`
-        gets the ids of the logins and grants this call really deleted.
+        gets the ids of the logins, managed tokens and grants this call really deleted.
         """
         deleted_login_ids: Set[uuid.UUID] = set()
+        deleted_token_ids: Set[uuid.UUID] = set()
         deleted_grant_ids: Set[uuid.UUID] = set()
-        if password_login_ids:
+        if password_login_ids or managed_api_token_ids:
             await self.session.exec(
-                delete(UserSession).where(UserSession.user_auth_id.in_(password_login_ids))
+                delete(UserSession).where(
+                    UserSession.user_auth_id.in_(password_login_ids + managed_api_token_ids)
+                )
             )
+        if password_login_ids:
             await self.session.exec(
                 delete(UserAuth).where(
                     UserAuth.auth_source_type == AllowedAuthSchemeType.api_token,
@@ -311,12 +316,25 @@ class UserAuthCRUD(
                 .returning(UserAuth.id)
             )
             deleted_login_ids = set(result.scalars().all())
+        if managed_api_token_ids:
+            result = await self.session.execute(
+                delete(UserAuth)
+                .where(
+                    UserAuth.id.in_(managed_api_token_ids),
+                    UserAuth.auth_source_type == AllowedAuthSchemeType.api_token,
+                    col(UserAuth.api_token_source_user_auth_id).is_(None),
+                )
+                .returning(UserAuth.id)
+            )
+            deleted_token_ids = set(result.scalars().all())
         if grant_ids:
             result = await self.session.execute(
                 delete(AccessGrant).where(AccessGrant.id.in_(grant_ids)).returning(AccessGrant.id)
             )
             deleted_grant_ids = set(result.scalars().all())
-        for event in events_for_applied_changes(deleted_login_ids, deleted_grant_ids):
+        for event in events_for_applied_changes(
+            deleted_login_ids, deleted_token_ids, deleted_grant_ids
+        ):
             self.session.add(event)
         await self.session.commit()
 

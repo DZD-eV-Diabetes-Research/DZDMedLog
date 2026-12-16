@@ -864,10 +864,11 @@ class Config(BaseSettings):
                 "An OIDC login uses the existing account with the same user name. If that "
                 "account has a password, never logged in via OIDC and was not created in "
                 "advance for OIDC (`expected_auth_source` `oidc`), the first OIDC login takes "
-                "it over: its password and its manually given roles beyond single studies "
-                "(scope `instance` and `all_studies`) are removed and recorded in the audit "
-                "log; its study roles stay. The roles from the provider's groups apply right "
-                "after."
+                "it over: its password, its managed API tokens and its manually given roles "
+                "beyond single studies (scope `instance` and `all_studies`) are removed and "
+                "recorded in the audit log; its study roles stay. A manual admin role stays "
+                "if the instance would otherwise have no active administrator. The roles from "
+                "the provider's groups apply right after."
             ),
         )
         AUTO_CREATE_STUDY_FROM_MAPPING: bool = Field(

@@ -24,6 +24,7 @@ from medlogserver.access.audit import own_account_audit_event
 from medlogserver.access.errors import user_name_reserved_for_configured_admin
 from medlogserver.access.first_oidc_login import (
     audit_events_of_removed_local_access,
+    keep_grant_of_last_admin,
     plan_first_oidc_login_into_local_account,
 )
 from medlogserver.access.guards import public
@@ -510,31 +511,44 @@ async def auth_oidc_callback(
 async def _remove_local_access_at_first_oidc_login(
     user: User, provider_slug: str, user_auth_crud: UserAuthCRUD, grant_crud: AccessGrantCRUD
 ) -> None:
-    """The first OIDC login into a local account with a password removes that password and
-    the account's manual rights beyond single studies (see `access/first_oidc_login.py`).
-    Runs before the group sync, which then gives the rights of the identity provider."""
+    """The first OIDC login into a local account with a password removes that password, the
+    account's managed API tokens and its manual rights beyond single studies (see
+    `access/first_oidc_login.py`). Runs before the group sync, which then gives the rights of
+    the identity provider."""
     removal = plan_first_oidc_login_into_local_account(
         user,
-        await user_auth_crud.list_by_user_id(
-            user.id, filter_auth_source_type=AllowedAuthSchemeType.basic
-        ),
+        await user_auth_crud.list_by_user_id(user.id),
         await grant_crud.list_by_user(user.id),
     )
     if not removal.removes_anything():
         return
+    # Locks the admin grants until the removal below commits: both use the request's session.
+    removal = await keep_grant_of_last_admin(
+        removal, grant_crud, datetime.now(tz=timezone.utc).replace(tzinfo=None)
+    )
+    if removal.kept_admin_grants:
+        log.warning(
+            f"First OIDC login through '{provider_slug}' into the local account "
+            f"'{user.user_name}': keeping its manual admin grant, because the instance would "
+            f"have no active administrator without it. Revoke it once somebody else is "
+            f"administrator."
+        )
     log.warning(
         f"First OIDC login through '{provider_slug}' into the local account '{user.user_name}': "
-        f"removing its password login and {len(removal.grants)} manual grant(s) beyond single "
-        f"studies."
+        f"removing its password login, {len(removal.managed_api_tokens)} managed API token(s) "
+        f"and {len(removal.grants)} manual grant(s) beyond single studies."
     )
-    await user_auth_crud.delete_password_logins_and_grants_with_audit_events(
+
+    def events_for_applied_changes(removed_login_ids, revoked_token_ids, revoked_grant_ids):
+        return audit_events_of_removed_local_access(
+            user, provider_slug, removal, removed_login_ids, revoked_token_ids, revoked_grant_ids
+        )
+
+    await user_auth_crud.delete_password_logins_managed_tokens_and_grants_with_audit_events(
         password_login_ids=[login.id for login in removal.password_logins],
+        managed_api_token_ids=[token.id for token in removal.managed_api_tokens],
         grant_ids=[grant.id for grant in removal.grants],
-        events_for_applied_changes=lambda removed_login_ids, revoked_grant_ids: (
-            audit_events_of_removed_local_access(
-                user, provider_slug, removal, removed_login_ids, revoked_grant_ids
-            )
-        ),
+        events_for_applied_changes=events_for_applied_changes,
     )
 
 

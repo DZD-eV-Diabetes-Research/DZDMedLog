@@ -2,8 +2,10 @@
 
 An OIDC login finds its account by user name. A local account with a password that never
 logged in through OIDC and was not pre-registered for it may have been created by somebody else
-under the name of a future OIDC user. Its first OIDC login removes the password and the manual
-grants beyond single studies, then the group sync gives the rights of the identity provider.
+under the name of a future OIDC user. Its first OIDC login removes the password, the managed API
+tokens and the manual grants beyond single studies, then the group sync gives the rights of the
+identity provider. A manual admin grant stays when the instance would have no administrator
+without it.
 
 In-process on a throwaway database: the real callback runs with a stand-in for the provider.
 """
@@ -160,8 +162,28 @@ def grants_of_alice(instance: Instance) -> set:
     return instance._run(instance._in_session(query))
 
 
+def add_stored_oidc_login(instance: Instance, provider_slug: str) -> None:
+    from medlogserver.model.user_auth import AllowedAuthSchemeType, UserAuth
+
+    async def insert(session):
+        session.add(
+            UserAuth(
+                user_id=instance.users[USER_NAME].id,
+                auth_source_type=AllowedAuthSchemeType.oidc,
+                oidc_provider_slug=provider_slug,
+            )
+        )
+        await session.commit()
+
+    instance._run(instance._in_session(insert))
+
+
 def local_account_with_admin_and_study_grant(monkeypatch):
     instance = Instance(monkeypatch)
+    # Another administrator, so removing the admin grant of alice does not leave the instance
+    # without one (that case has its own test).
+    instance.add_user("other_admin")
+    instance.grant("other_admin", "admin")
     instance.add_user(USER_NAME)
     instance.add_password(USER_NAME, PASSWORD)
     instance.add_study()
@@ -275,3 +297,68 @@ def test_oidc_login_into_local_account_without_password_removes_nothing(
 
     assert grants_of_alice(instance) == {("admin", "instance", "manual")}
     assert instance.audit_events() == []
+
+
+def test_first_oidc_login_into_local_account_revokes_its_managed_api_tokens(
+    isolated_db, monkeypatch
+):
+    instance, _, _ = local_account_with_admin_and_study_grant(monkeypatch)
+    token_id = instance.add_api_token(USER_NAME)
+
+    provider_slug = log_in_through_provider(monkeypatch, groups=[])
+
+    assert token_id not in instance.api_token_ids(USER_NAME)
+    revocation_events = [
+        event for event in instance.audit_events() if event.action == "token_revoked"
+    ]
+    assert len(revocation_events) == 1
+    revocation_event = revocation_events[0]
+    assert revocation_event.actor_kind == "oidc_sync"
+    assert revocation_event.target_user_id == instance.users[USER_NAME].id
+    assert revocation_event.details["token_id"] == str(token_id)
+    assert revocation_event.details["name"] == "rules test"
+    assert revocation_event.details["provider"] == provider_slug
+    assert revocation_event.details["reason"] == "first_oidc_login_into_local_account"
+
+
+def test_oidc_login_into_account_with_a_stored_oidc_login_removes_nothing(
+    isolated_db, monkeypatch
+):
+    # An account that logged in through OIDC before `last_oidc_login_at` was recorded: only
+    # its stored OIDC login shows it. A password on it was set by an administrator on purpose.
+    instance, _, _ = local_account_with_admin_and_study_grant(monkeypatch)
+    token_id = instance.add_api_token(USER_NAME)
+    add_stored_oidc_login(instance, build_provider().get_provider_name_slug())
+
+    log_in_through_provider(monkeypatch, groups=[])
+
+    assert instance.password_is_valid(USER_NAME, PASSWORD)
+    assert token_id in instance.api_token_ids(USER_NAME)
+    assert grants_of_alice(instance) == {
+        ("admin", "instance", "manual"),
+        ("interviewer", "study", "manual"),
+    }
+    assert instance.audit_events() == []
+
+
+def test_first_oidc_login_of_the_last_active_admin_keeps_the_admin_grant(
+    isolated_db, monkeypatch
+):
+    instance = Instance(monkeypatch)
+    # A deactivated administrator does not count as one.
+    instance.add_user("deactivated_admin", deactivated=True)
+    instance.grant("deactivated_admin", "admin")
+    instance.add_user(USER_NAME)
+    instance.add_password(USER_NAME, PASSWORD)
+    admin_grant_id = instance.grant(USER_NAME, "admin")
+    instance.grant(USER_NAME, "exporter", scope="all_studies")
+
+    log_in_through_provider(monkeypatch, groups=[])
+
+    assert not instance.password_is_valid(USER_NAME, PASSWORD)
+    assert grants_of_alice(instance) == {("admin", "instance", "manual")}
+    assert admin_grant_id in instance.grant_ids()
+    revoked_roles = {
+        event.role for event in instance.audit_events() if event.action == "grant_revoked"
+    }
+    assert revoked_roles == {"exporter"}

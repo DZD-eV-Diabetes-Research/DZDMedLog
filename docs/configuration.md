@@ -1322,7 +1322,7 @@ USER_GROUPS_CLAIM: cognito:groups
 
 ### `AUTH_OIDC_PROVIDERS[*].AUTO_CREATE_AUTHORIZED_USER`
 
-If True, a new MedLog user account is created automatically on the first login via this OIDC provider when no matching local account exists. If False, only users that already have a local account can log in via OIDC. An OIDC login uses the existing account with the same user name. If that account has a password, never logged in via OIDC and was not created in advance for OIDC (`expected_auth_source` `oidc`), the first OIDC login takes it over: its password and its manually given roles beyond single studies (scope `instance` and `all_studies`) are removed and recorded in the audit log; its study roles stay. The roles from the provider's groups apply right after.
+If True, a new MedLog user account is created automatically on the first login via this OIDC provider when no matching local account exists. If False, only users that already have a local account can log in via OIDC. An OIDC login uses the existing account with the same user name. If that account has a password, never logged in via OIDC and was not created in advance for OIDC (`expected_auth_source` `oidc`), the first OIDC login takes it over: its password, its managed API tokens and its manually given roles beyond single studies (scope `instance` and `all_studies`) are removed and recorded in the audit log; its study roles stay. A manual admin role stays if the instance would otherwise have no active administrator. The roles from the provider's groups apply right after.
 
 | Property | Value |
 |---|---|
