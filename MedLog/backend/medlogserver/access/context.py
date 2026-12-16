@@ -25,6 +25,7 @@ from medlogserver.access.resolver import (
 )
 from medlogserver.access.token_scope import read_stored_token_scope
 from medlogserver.api.auth.security import (
+    get_api_token_id_of_request,
     get_current_user,
     get_managed_api_token_of_request,
 )
@@ -41,10 +42,11 @@ class AccessContext:
     access: EffectiveAccess
     # display names, for messages
     study_names: Dict[uuid.UUID, Optional[str]] = field(default_factory=dict)
-    # the managed API token of the request, if any (audit, token presets)
+    # The API token of the request, managed token or login token, for the audit log. `None`
+    # in a browser session.
     token_auth_id: Optional[uuid.UUID] = None
-    # The scope of that token and the rights of the user without it, both only set when the
-    # scope restricts. Refusals compare the two to say that the token, not the user, lacks
+    # The scope of a managed token and the rights of the user without it, both only set when
+    # the scope restricts. Refusals compare the two to say that the token, not the user, lacks
     # a right.
     token_scope: Optional[TokenScope] = None
     access_without_token_scope: Optional[EffectiveAccess] = None
@@ -120,13 +122,14 @@ async def get_access_context(
     study_crud: StudyCRUD = Depends(StudyCRUD.get_crud),
 ) -> AccessContext:
     """The access context of the request, resolved once per request."""
-    token = get_managed_api_token_of_request(request)
-    if token is None:
-        return await load_access_context(grant_crud, study_crud, user)
+    managed_token = get_managed_api_token_of_request(request)
     return await load_access_context(
         grant_crud,
         study_crud,
         user,
-        token_scope=read_stored_token_scope(token),
-        token_auth_id=token.id,
+        # Only managed tokens carry a scope, a login token has the full rights of its user.
+        token_scope=(
+            read_stored_token_scope(managed_token) if managed_token is not None else None
+        ),
+        token_auth_id=get_api_token_id_of_request(request),
     )

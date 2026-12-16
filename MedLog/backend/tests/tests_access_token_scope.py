@@ -98,6 +98,7 @@ def _client(token: UserAuth | None, grants=OWNER_GRANTS) -> TestClient:
     async def logged_in_user(request: Request):
         if token is not None:
             request.state.managed_api_token = token
+            request.state.api_token_id = token.id
         return user
 
     app.dependency_overrides[get_current_user] = logged_in_user

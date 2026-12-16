@@ -102,6 +102,7 @@ A token never has more rights than you have at the moment it is used: if you los
 - A request the token does not allow, although you could do it in the browser, answers `403` with `"reason": "token_scope"` and a German explanation.
 - Tokens created before presets existed, and login tokens, have all your rights.
 - Creating a token is recorded in the audit log with its name, preset and studies, and so is revoking it, also through `POST /api/auth/logout`.
+- Audited actions done with a token, login tokens included, carry the token's `id` in `actor_token_id`. Actions done in the browser carry none.
 
 ### What the token list shows
 

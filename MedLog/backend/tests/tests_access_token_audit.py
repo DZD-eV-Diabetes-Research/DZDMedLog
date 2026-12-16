@@ -1,4 +1,5 @@
-"""Audit events of actions done with a managed API token name that token.
+"""Audit events of actions done with an API token name that token, managed token or login
+token; actions done in a browser session name none.
 
 In-process on a throwaway database, with the real login check: requests carry the plain token
 as `Authorization: Bearer`. See `access_instance.py`.
@@ -86,3 +87,62 @@ def test_account_change_made_with_a_full_token_names_the_token_in_the_audit_log(
     assert event.target_user_id == target.id
     assert event.actor_user_id == admin.id
     assert event.actor_token_id == token_id
+
+
+def _deactivate(client, target, **request_options):
+    return client.put(
+        f"/api/user/{target.id}/deactivated", json={"deactivated": True}, **request_options
+    )
+
+
+def _add_admin_with_password(instance: Instance):
+    admin = instance.add_user("admin")
+    instance.grant("admin", "admin")
+    instance.add_password("admin", "admin-password")
+    return admin
+
+
+def test_account_change_made_with_a_login_token_names_the_token_in_the_audit_log(
+    sqlite_database, monkeypatch
+):
+    instance = Instance(monkeypatch)
+    admin = _add_admin_with_password(instance)
+    target = instance.add_user("target")
+    login = instance.client.post(
+        "/api/auth/basic/login/token",
+        data={"username": "admin", "password": "admin-password"},
+    )
+    assert login.status_code == 200, login.text
+    (login_token_id,) = instance.api_token_ids("admin")
+
+    response = _deactivate(
+        instance.client, target, headers=_bearer(login.json()["access_token"])
+    )
+
+    assert response.status_code == 200, response.text
+    (event,) = instance.audit_events()
+    assert event.actor_user_id == admin.id
+    assert event.actor_token_id == login_token_id
+
+
+def test_account_change_made_in_a_browser_session_names_no_token_in_the_audit_log(
+    sqlite_database, monkeypatch
+):
+    instance = Instance(monkeypatch)
+    admin = _add_admin_with_password(instance)
+    target = instance.add_user("target")
+    login = instance.client.post(
+        "/api/auth/basic/login/session",
+        json={"username": "admin", "password": "admin-password"},
+        follow_redirects=False,
+    )
+    assert login.status_code == 303, login.text
+    # The session cookie is marked secure, the test client would not send it over http.
+    session_cookie = "; ".join(f"{name}={value}" for name, value in login.cookies.items())
+
+    response = _deactivate(instance.client, target, headers={"Cookie": session_cookie})
+
+    assert response.status_code == 200, response.text
+    (event,) = instance.audit_events()
+    assert event.actor_user_id == admin.id
+    assert event.actor_token_id is None

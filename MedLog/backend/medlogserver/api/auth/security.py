@@ -67,6 +67,7 @@ async def get_current_user_auth(
 ) -> UserAuth:
     user_auth: UserAuth | None = None
     user_session: UserSession | None = None
+    api_token_id: uuid.UUID | None = None
     if api_token:
         # api tokens are not session based
         token = api_token.credentials
@@ -78,6 +79,7 @@ async def get_current_user_auth(
         # santiy check
         assert user_auth_token.auth_source_type == AllowedAuthSchemeType.api_token
         user_auth = user_auth_token
+        api_token_id = user_auth_token.id
         if user_auth_token.is_managed_api_token:
             if not config.API_TOKEN_MANAGEMENT_ENABLED:
                 # Disabling the feature must also lock out the tokens created while it was on.
@@ -148,6 +150,8 @@ async def get_current_user_auth(
             await sync_grants_after_token_refresh(
                 oauth_client, refresh, user_auth_crud.session
             )
+    # A login token is replaced by its login above, so its own id has to be kept here.
+    request.state.api_token_id = api_token_id
     return user_auth
 
 
@@ -208,6 +212,16 @@ async def get_current_user(
         _raise_if_oidc_login_too_old_for_managed_api_token(user)
         request.state.managed_api_token = user_auth
     return user
+
+
+def get_api_token_id_of_request(request: Request) -> Optional[uuid.UUID]:
+    """The id of the API token that authenticated this request, managed token or login
+    token, `None` for a browser session.
+
+    Set by `get_current_user_auth`. Audit events name it: a login token has the full rights
+    of its user, so an action done with it must not look like one done in the browser.
+    """
+    return getattr(request.state, "api_token_id", None)
 
 
 def get_managed_api_token_of_request(request: Request) -> Optional[UserAuth]:
