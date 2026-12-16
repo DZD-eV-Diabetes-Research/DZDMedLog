@@ -45,7 +45,7 @@ STUDIES = [
 NAMES = {STUDY_A: "Studie A", STUDY_B: "Studie B", DEACTIVATED_STUDY: "Alte Studie"}
 
 
-def _context(*grants) -> AccessContext:
+def _context(*grants, studies=STUDIES) -> AccessContext:
     user_id = uuid.uuid4()
     access = resolve(
         user_active=True,
@@ -53,7 +53,7 @@ def _context(*grants) -> AccessContext:
             GrantInput(role=role, scope=scope, source=GrantSource.MANUAL, study_id=study_id)
             for role, scope, study_id in grants
         ],
-        studies=STUDIES,
+        studies=studies,
         now=NOW,
     )
     return AccessContext(user_id=user_id, user=None, access=access, study_names=NAMES)
@@ -257,6 +257,27 @@ def test_any_study_route_ignores_capabilities_suppressed_by_deactivation(client_
         .status_code
         == 403
     )
+
+
+def test_any_study_route_counts_an_all_studies_grant_even_when_every_study_is_deactivated(
+    client_for,
+):
+    # Deliberate: an all-studies grant also covers studies created later, so it counts for
+    # "any study" whatever the state of the existing studies. The same role given on the
+    # single study is bound to that study and blocked by its deactivation.
+    only_deactivated_studies = [StudyState(DEACTIVATED_STUDY, deactivated=True)]
+    all_studies_interviewer = _context(
+        (RoleKey.INTERVIEWER, GrantScope.ALL_STUDIES, None), studies=only_deactivated_studies
+    )
+    assert client_for(all_studies_interviewer).post("/api/drug/custom").status_code == 200
+
+    study_interviewer = _context(
+        (RoleKey.INTERVIEWER, GrantScope.STUDY, DEACTIVATED_STUDY),
+        studies=only_deactivated_studies,
+    )
+    response = client_for(study_interviewer).post("/api/drug/custom")
+    assert response.status_code == 403
+    assert response.json()["reason"] == "study_deactivated"
 
 
 def test_public_route_needs_no_login(client_for):
