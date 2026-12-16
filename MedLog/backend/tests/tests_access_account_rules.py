@@ -155,6 +155,23 @@ def _patch_study(field: str):
     return action
 
 
+def _create_study(instance: Instance):
+    client = instance.as_user("admin", raise_server_exceptions=False)
+    return (
+        lambda: client.post("/api/study", json={"display_name": "Neue Studie"}),
+        lambda: "Neue Studie" not in instance.study_display_names(),
+    )
+
+
+def _clone_study(instance: Instance):
+    study_id = instance.add_study()
+    client = instance.as_user("admin", raise_server_exceptions=False)
+    return (
+        lambda: client.post(f"/api/study/{study_id}/clone", json={"display_name": "Klon"}),
+        lambda: "Klon" not in instance.study_display_names(),
+    )
+
+
 def _create_export(instance: Instance):
     study_id = instance.add_study()
     client = instance.as_user("admin", raise_server_exceptions=False)
@@ -221,6 +238,8 @@ def _change_write_fails(monkeypatch):
         _revoke_token,
         _patch_study("deactivated"),
         _patch_study("no_permissions"),
+        _create_study,
+        _clone_study,
         _create_export,
         _create_own_token,
         _revoke_own_token,

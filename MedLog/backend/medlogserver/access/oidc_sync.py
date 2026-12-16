@@ -217,7 +217,8 @@ async def resolve_mapped_studies(
 
     With `auto_create_studies`, a reference that matches no study creates one, but only when
     these groups give a role on it (the first login that needs it): a reference that is a
-    valid key becomes the key, any other one the display name (the key is then derived)."""
+    valid key becomes the key, any other one the display name (the key is then derived). The
+    creation is recorded as a `study_created` audit event."""
     studies = await list_study_reference_targets(study_crud)
     references = list(mapping.study_roles_by_reference)
     matches, matched_by_display_name, unmatched = match_study_references(references, studies)
@@ -246,7 +247,12 @@ async def resolve_mapped_studies(
             study_create = StudyCreate(display_name=reference, key=reference)
         else:
             study_create = StudyCreate(display_name=reference)
-        study = await study_crud.create(study_create)
+        creation_event = AccessAuditEvent(
+            actor_kind=AuditActorKind.OIDC_SYNC,
+            action=AuditAction.STUDY_CREATED,
+            details={"provider": mapping.provider_slug},
+        )
+        study = await study_crud.create_with_audit_event(study_create, creation_event)
         log.info(
             f"AUTO_CREATE_STUDY_FROM_MAPPING: created study '{study.display_name}' with key "
             f"'{study.key}' for OIDC provider '{mapping.provider_name}'"

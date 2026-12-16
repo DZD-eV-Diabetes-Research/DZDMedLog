@@ -111,6 +111,9 @@ class AuditAction:
     PASSWORD_SET = "password_set"
     TOKEN_CREATED = "token_created"
     TOKEN_REVOKED = "token_revoked"
+    # Created through the API, as a clone, or from the OpenID Connect study mapping. Records
+    # whether the study started open (`no_permissions`), which gives every user data access.
+    STUDY_CREATED = "study_created"
     STUDY_KEY_CHANGED = "study_key_changed"
     STUDY_OPEN_ACCESS_CHANGED = "study_open_access_changed"
     STUDY_DEACTIVATED = "study_deactivated"

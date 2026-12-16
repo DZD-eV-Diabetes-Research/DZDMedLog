@@ -14,6 +14,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from isolated_db import isolated_db  # noqa: F401
+from medlogserver.model.access_grant import AccessAuditEvent, AuditAction, AuditActorKind
 from medlogserver.model.study import (
     Study,
     StudyApiRead,
@@ -27,6 +28,10 @@ from medlogserver.model.study import (
 )
 
 pytestmark = pytest.mark.no_live_server
+
+
+def creation_event() -> AccessAuditEvent:
+    return AccessAuditEvent(actor_kind=AuditActorKind.SYSTEM, action=AuditAction.STUDY_CREATED)
 
 
 SLUG_EXAMPLES = [
@@ -117,7 +122,9 @@ def test_new_studies_get_unique_keys_on_every_insert_path(isolated_db):
             explicit = Study(id=uuid.uuid4(), display_name="Eigener Schlüssel", key="eigen")
             session.add(explicit)
             await session.commit()
-            clone = await crud.clone(first, new_display_name="Größe Studie!")
+            clone = await crud.clone(
+                first, new_display_name="Größe Studie!", audit_event=creation_event()
+            )
             return first.key, second.key, explicit.key, clone.key
 
     assert asyncio.run(scenario()) == (
@@ -171,17 +178,29 @@ def test_key_collision_found_only_by_the_database_is_reported_as_a_key_conflict(
             other = await crud.create(StudyCreate(display_name="Andere", key="andere"))
             with pytest.raises(HTTPException) as conflict:
                 if case == "taken_key":
-                    await crud.create_unless_name_or_key_taken(
-                        StudyCreate(display_name="Neu", key="vorhanden"), conflicts
+                    await crud.create_with_audit_event(
+                        StudyCreate(display_name="Neu", key="vorhanden"),
+                        creation_event(),
+                        conflicts,
                     )
                 elif case == "taken_name":
-                    await crud.create_unless_name_or_key_taken(
-                        StudyCreate(display_name="Vorhanden", key="neu"), conflicts
+                    await crud.create_with_audit_event(
+                        StudyCreate(display_name="Vorhanden", key="neu"),
+                        creation_event(),
+                        conflicts,
                     )
                 elif case == "clone_with_taken_key":
-                    await crud.clone(existing, "Klon", new_key="vorhanden", conflicts=conflicts)
+                    await crud.clone(
+                        existing,
+                        "Klon",
+                        creation_event(),
+                        new_key="vorhanden",
+                        conflicts=conflicts,
+                    )
                 elif case == "clone_with_taken_name":
-                    await crud.clone(existing, "Andere", new_key="klon", conflicts=conflicts)
+                    await crud.clone(
+                        existing, "Andere", creation_event(), new_key="klon", conflicts=conflicts
+                    )
                 elif case == "rename_to_taken_key":
                     await crud.update_unless_name_or_key_taken(
                         other.id, StudyUpdate(key="vorhanden"), conflicts

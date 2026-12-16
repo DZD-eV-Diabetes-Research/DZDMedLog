@@ -15,6 +15,7 @@ from uuid import UUID
 from medlogserver.config import Config
 from medlogserver.log import get_logger
 from medlogserver.model._base_model import MedLogBaseModel, BaseTable, TimestampModel
+from medlogserver.model.access_grant import AccessAuditEvent
 from medlogserver.model.study import (
     Study,
     StudyCreate,
@@ -132,17 +133,51 @@ class StudyCRUD(
                 raise exceptions.key_taken
         raise error
 
-    async def create_unless_name_or_key_taken(
-        self, study_create: StudyCreate, conflicts: "NameOrKeyConflict"
+    def _add_creation_audit_event(
+        self, audit_event: AccessAuditEvent, new_study: Study
+    ) -> None:
+        """Stage the audit event of a study creation, completed with the study's id, key and
+        open access flag. Call it after the study row was flushed: a derived key is only
+        known then (see `_fill_study_key`)."""
+        audit_event.study_id = new_study.id
+        audit_event.details = {
+            **(audit_event.details or {}),
+            "study_key": new_study.key,
+            "no_permissions": new_study.no_permissions,
+        }
+        self.session.add(audit_event)
+
+    async def _rollback_and_raise_conflict(
+        self,
+        error: IntegrityError,
+        display_name: Optional[str],
+        key: Optional[str],
+        conflicts: Optional["NameOrKeyConflict"],
+    ) -> None:
+        if conflicts is None:
+            await self.session.rollback()
+            raise error
+        await self._raise_name_or_key_conflict(error, display_name, key, conflicts)
+
+    async def create_with_audit_event(
+        self,
+        study_create: StudyCreate,
+        audit_event: AccessAuditEvent,
+        conflicts: Optional["NameOrKeyConflict"] = None,
     ) -> Study:
-        """Create a study; a taken name or a taken explicit key raises the matching
-        exception of `conflicts`. Without an explicit key one is derived from the name."""
+        """Create a study and the audit event of its creation in one transaction.
+
+        Without an explicit key one is derived from the name. A taken name or a taken
+        explicit key raises the matching exception of `conflicts`, or without `conflicts`
+        the database error."""
         new_study = Study.model_validate(study_create)
         self.session.add(new_study)
         try:
+            await self.session.flush()
+            self._add_creation_audit_event(audit_event, new_study)
             await self.session.commit()
         except IntegrityError as error:
-            await self._raise_name_or_key_conflict(
+            await self._rollback_and_raise_conflict(
                 error, study_create.display_name, study_create.key, conflicts
             )
         await self.session.refresh(new_study)
@@ -167,6 +202,7 @@ class StudyCRUD(
         self,
         source_study: Study,
         new_display_name: str,
+        audit_event: AccessAuditEvent,
         conflicts: Optional["NameOrKeyConflict"] = None,
         no_permissions: Optional[bool] = None,
         new_key: Optional[str] = None,
@@ -187,8 +223,9 @@ class StudyCRUD(
         accessible to instance admins until permissions are granted. The clone is always
         created as active, even when the source study is deactivated.
 
-        Study and events are written in a single transaction, so a name collision can not
-        leave a half-cloned study behind.
+        Study, events and `audit_event` (the record of the creation, completed like in
+        `create_with_audit_event`) are written in a single transaction, so a name collision
+        can not leave a half-cloned study behind.
         """
         cloned_setup = source_study.model_dump(
             include=set(StudyCreateAPI.model_fields.keys())
@@ -219,6 +256,7 @@ class StudyCRUD(
             # rejects. The flush stays inside the transaction, so a later failure still
             # rolls the study back together with its events.
             await self.session.flush()
+            self._add_creation_audit_event(audit_event, new_study)
             for source_event in source_events:
                 cloned_event_setup = source_event.model_dump(
                     include=set(EventCreateAPI.model_fields.keys())
@@ -232,10 +270,7 @@ class StudyCRUD(
         except IntegrityError as error:
             # source_study is expired after the failed flush: log with the id read before.
             log.error(f"Cloning study '{source_study_id}' failed: {error}")
-            if conflicts is None:
-                await self.session.rollback()
-                raise error
-            await self._raise_name_or_key_conflict(
+            await self._rollback_and_raise_conflict(
                 error, new_display_name, new_key, conflicts
             )
         await self.session.refresh(new_study)

@@ -245,7 +245,7 @@ def stored_grants_and_events(user_id):
     return run_in_session(query)
 
 
-def sync(user, groups, provider_mapping):
+def sync(user, groups, provider_mapping, auto_create_studies=False):
     from medlogserver.db.access_grant import AccessAuditEventCRUD, AccessGrantCRUD
     from medlogserver.db.study import StudyCRUD
 
@@ -257,7 +257,7 @@ def sync(user, groups, provider_mapping):
             grant_crud=AccessGrantCRUD(session),
             audit_crud=AccessAuditEventCRUD(session),
             study_crud=StudyCRUD(session),
-            auto_create_studies=False,
+            auto_create_studies=auto_create_studies,
             trigger="login",
         )
 
@@ -300,6 +300,43 @@ def test_sync_stores_grants_and_one_audit_event_per_changed_study(isolated_db):
     sync(user, ["exporters"], provider_mapping)
     assert sync(user, None, provider_mapping) is None
     assert len(stored_grants_and_events(user.id)[1]) == 3
+
+
+def stored_study_and_creation_events(study_key):
+    from sqlmodel import select
+
+    from medlogserver.model.access_grant import AccessAuditEvent
+    from medlogserver.model.study import Study
+
+    async def query(session):
+        study = (await session.exec(select(Study).where(Study.key == study_key))).one()
+        events = (
+            await session.exec(
+                select(AccessAuditEvent).where(AccessAuditEvent.action == "study_created")
+            )
+        ).all()
+        return study, list(events)
+
+    return run_in_session(query)
+
+
+def test_study_created_from_the_mapping_at_login_is_recorded_with_the_provider(isolated_db):
+    user, _ = add_user_and_study("first-mapped")
+    provider_mapping = mapping(study_permission_mapping={"neue-studie": {"leads": ["study_admin"]}})
+    sync(user, ["leads"], provider_mapping, auto_create_studies=True)
+
+    study, [event] = stored_study_and_creation_events("neue-studie")
+    assert event.actor_kind == "oidc_sync"
+    assert event.actor_user_id is None
+    assert event.study_id == study.id
+    assert event.details == {
+        "provider": PROVIDER,
+        "study_key": "neue-studie",
+        "no_permissions": study.no_permissions,
+    }
+    # The next login finds the study: nothing is created or recorded again.
+    sync(user, ["leads"], provider_mapping, auto_create_studies=True)
+    assert len(stored_study_and_creation_events("neue-studie")[1]) == 1
 
 
 def test_parallel_syncs_of_the_same_user_store_and_record_each_change_once(isolated_db):

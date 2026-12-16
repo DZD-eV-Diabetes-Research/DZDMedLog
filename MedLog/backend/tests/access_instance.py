@@ -190,6 +190,16 @@ class Instance:
 
         return self._run(self._in_session(query))
 
+    def study_display_names(self) -> set:
+        from sqlmodel import select
+
+        from medlogserver.model.study import Study
+
+        async def query(session):
+            return set((await session.exec(select(Study.display_name))).all())
+
+        return self._run(self._in_session(query))
+
     def export_job_ids(self) -> set:
         from sqlmodel import select
 

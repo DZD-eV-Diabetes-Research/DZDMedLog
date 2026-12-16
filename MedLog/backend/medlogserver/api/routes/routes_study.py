@@ -157,8 +157,10 @@ async def create_study(
     # break interview creation.
     assert_valid_proband_id_pattern(study.proband_external_id_pattern)
     study_create = StudyCreate(**study.model_dump(exclude_unset=True))
-    new_study = await study_crud.create_unless_name_or_key_taken(
-        study_create, _name_or_key_conflict(study.display_name, study.key)
+    new_study = await study_crud.create_with_audit_event(
+        study_create,
+        audit_event_by_user(check.context, AuditAction.STUDY_CREATED),
+        conflicts=_name_or_key_conflict(study.display_name, study.key),
     )
     return StudyApiRead.from_study(new_study)
 
@@ -244,9 +246,18 @@ async def clone_study(
             ),
         )
 
+    creation_event = audit_event_by_user(
+        check.context,
+        AuditAction.STUDY_CREATED,
+        details={
+            "cloned_from_study_id": str(source_study.id),
+            "cloned_from_study_key": source_study.key,
+        },
+    )
     cloned_study = await study_crud.clone(
         source_study=source_study,
         new_display_name=clone_request.display_name,
+        audit_event=creation_event,
         new_key=clone_request.key,
         conflicts=_name_or_key_conflict(clone_request.display_name, clone_request.key),
         no_permissions=no_permissions_of_clone,

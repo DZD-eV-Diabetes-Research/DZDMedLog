@@ -124,11 +124,16 @@ def _audit(actor: Actor, **query) -> requests.Response:
     return call(actor, "get", "api/access/audit", query=query)
 
 
+def _is_study_setting_event(event: dict) -> bool:
+    # Every study of these tests also has its `study_created` event, tested on its own.
+    return event["action"].startswith("study_") and event["action"] != "study_created"
+
+
 def _event_actions(study_id: uuid.UUID) -> list[tuple[str, dict]]:
     return [
         (event["action"], event["details"])
         for event in list_audit_events(study_id=study_id)
-        if event["action"].startswith("study_")
+        if _is_study_setting_event(event)
     ]
 
 
@@ -163,7 +168,7 @@ def test_study_setting_changes_write_one_audit_event_per_real_change(
     ]
     assert [details.get("no_permissions") for _, details in actions[:2]] == [True, False]
     for event in list_audit_events(study_id=study_id):
-        if event["action"].startswith("study_"):
+        if _is_study_setting_event(event):
             assert event["actor_user_id"] == study_admin.user_id
             assert event["actor_kind"] == "user"
 
