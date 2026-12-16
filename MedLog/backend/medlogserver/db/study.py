@@ -7,8 +7,6 @@ from dataclasses import dataclass
 from typing import Optional
 from sqlmodel.ext.asyncio.session import AsyncSession
 from sqlmodel import Field, select, delete, Column, JSON, SQLModel
-import sqlalchemy as sa
-from sqlalchemy import event as sa_event, orm as sa_orm
 from sqlalchemy.exc import IntegrityError
 
 import uuid
@@ -23,8 +21,6 @@ from medlogserver.model.study import (
     StudyCreate,
     StudyCreateAPI,
     StudyUpdate,
-    study_key_base,
-    unique_study_key,
 )
 from medlogserver.model.event import Event, EventCreate, EventCreateAPI
 from medlogserver.db._base_crud import create_crud_base
@@ -32,44 +28,6 @@ from medlogserver.api.paginator import QueryParamsInterface
 
 log = get_logger()
 config = Config()
-
-
-# A listener rather than a step in the StudyCRUD methods: it also covers the generic
-# `create` of the CRUD base (provisioning files) and several studies added in one flush.
-# It lives here and not next to the model because it queries the database. Every code path
-# that inserts studies goes through StudyCRUD, so importing this module registers it in
-# time; an insert without it fails loudly on the NOT NULL key column.
-@sa_event.listens_for(Study, "before_insert")
-def fill_missing_study_key(mapper, connection, target: Study) -> None:
-    """Give every new study without an explicit key a unique key derived from its name.
-
-    Not safe against two concurrent transactions creating names with the same slug: the
-    second one fails on the unique index. Rare (study creation is an admin action); a
-    retry gets the next number.
-    """
-    if target.key:
-        return
-    base = study_key_base(target.display_name)
-    study_table = Study.__table__
-    taken = set(
-        connection.execute(
-            sa.select(study_table.c.key).where(
-                sa.or_(
-                    study_table.c.key == base,
-                    study_table.c.key.like(f"{base}-%"),
-                )
-            )
-        ).scalars()
-    )
-    # Studies added in the same flush are not in the database yet, but have their key.
-    session = sa_orm.object_session(target)
-    if session is not None:
-        taken |= {
-            pending.key
-            for pending in session.new
-            if isinstance(pending, Study) and pending is not target and pending.key
-        }
-    target.key = unique_study_key(base, taken)
 
 
 @dataclass
@@ -180,7 +138,7 @@ class StudyCRUD(
     ) -> None:
         """Stage the audit event of a study creation, completed with the study's id, key and
         open access flag. Call it after the study row was flushed: a derived key is only
-        known then (see `fill_missing_study_key`)."""
+        known then (see `medlogserver.db.study_key.fill_missing_study_key`)."""
         audit_event.study_id = new_study.id
         audit_event.details = {
             **(audit_event.details or {}),

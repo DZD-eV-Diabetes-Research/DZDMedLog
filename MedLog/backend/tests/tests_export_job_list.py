@@ -8,16 +8,11 @@ import datetime
 import pytest
 
 from access_instance import Instance, utc_now
-from isolated_db import isolated_database, isolated_db  # noqa: F401
+from isolated_db import isolated_db  # noqa: F401
 
+# Runs on every database of `isolated_db`: the list matches the study id as text inside the
+# JSON parameters, and text matching on a JSON column is dialect specific.
 pytestmark = pytest.mark.no_live_server
-
-
-@pytest.fixture
-def sqlite_database(request, tmp_path, monkeypatch):
-    """One SQLite variant: the list does not depend on the database."""
-    with isolated_database("sqlite_fk_on", request, tmp_path, monkeypatch) as sqlite_database:
-        yield sqlite_database
 
 
 def _add_export_job(instance: Instance, study_id, created_at, last_error=None):
@@ -61,7 +56,7 @@ def _instance_with_older_jobs_of_other_studies(monkeypatch):
     return instance, study_id, job_ids
 
 
-def test_export_list_pages_through_the_exports_of_the_study_only(sqlite_database, monkeypatch):
+def test_export_list_pages_through_the_exports_of_the_study_only(isolated_db, monkeypatch):
     instance, study_id, job_ids = _instance_with_older_jobs_of_other_studies(monkeypatch)
     client = instance.as_user("exporter")
 
@@ -81,7 +76,7 @@ def test_export_list_pages_through_the_exports_of_the_study_only(sqlite_database
 
 
 def test_export_list_filtered_by_state_counts_only_matching_exports_of_the_study(
-    sqlite_database, monkeypatch
+    isolated_db, monkeypatch
 ):
     instance, study_id, job_ids = _instance_with_older_jobs_of_other_studies(monkeypatch)
     client = instance.as_user("exporter")

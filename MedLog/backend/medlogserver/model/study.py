@@ -222,7 +222,7 @@ class StudyCreate(StudyBase, table=False):
     deactivated: bool = Field(default=False)
     id: Optional[uuid.UUID] = Field(default_factory=uuid.uuid4)
     # None: derived from the display name on insert (see
-    # `medlogserver.db.study.fill_missing_study_key`).
+    # `medlogserver.db.study_key.fill_missing_study_key`).
     key: Optional[StudyKey] = Field(default=None)
 
 _STUDY_KEY_TRANSLITERATION = str.maketrans(
@@ -270,7 +270,7 @@ class Study(StudyCreate, BaseTable, TimestampModel, table=True):
     # Stable, technical identifier of the study (slug), referenced by configuration such
     # as the OIDC study mapping. Unlike the display name it does not change on rename.
     # Filled automatically from the display name on insert when not set explicitly
-    # (see `medlogserver.db.study.fill_missing_study_key`). Kept out of the export, so the
+    # (see `medlogserver.db.study_key.fill_missing_study_key`). Kept out of the export, so the
     # export format stays the same.
     key: Optional[str] = Field(
         default=None,

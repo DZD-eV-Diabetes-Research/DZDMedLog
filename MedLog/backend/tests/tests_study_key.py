@@ -7,7 +7,12 @@ side is in `tests_study_key_api.py`.
 """
 
 import asyncio
+import os
+import subprocess
+import sys
+import textwrap
 import uuid
+from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
@@ -143,9 +148,6 @@ def test_new_studies_get_unique_keys_on_every_insert_path(isolated_db):
 def test_studies_added_in_one_flush_get_different_keys(isolated_db):
     from medlogserver.db._session import get_async_session_context
 
-    # registers the listener that fills the key
-    import medlogserver.db.study  # noqa: F401
-
     async def scenario():
         async with get_async_session_context() as session:
             first = Study(id=uuid.uuid4(), display_name="Gleich")
@@ -155,6 +157,48 @@ def test_studies_added_in_one_flush_get_different_keys(isolated_db):
             return {first.key, second.key}
 
     assert asyncio.run(scenario()) == {"gleich", "gleich-2"}
+
+
+def test_study_inserted_through_a_plain_session_gets_a_key_without_importing_the_study_crud(
+    tmp_path,
+):
+    # A fresh interpreter: in this test process some other test module has long imported
+    # db/study.py, which would hide a listener that only registers with that module.
+    script = textwrap.dedent(
+        """
+        import sys
+        from sqlmodel import Session, create_engine
+        from medlogserver.model.study import Study
+        import medlogserver.db._session  # noqa: F401
+
+        assert "medlogserver.db.study" not in sys.modules, "db/study.py was imported"
+        engine = create_engine(f"sqlite:///{sys.argv[1]}")
+        Study.__table__.create(engine)
+        with Session(engine) as session:
+            study = Study(display_name="Größe Studie")
+            session.add(study)
+            session.commit()
+            print(study.key)
+        """
+    )
+    import medlogserver
+
+    server_source_parent = str(Path(medlogserver.__file__).parent.parent)
+    environment = {
+        **os.environ,
+        "PYTHONPATH": os.pathsep.join(
+            filter(None, [server_source_parent, os.environ.get("PYTHONPATH")])
+        ),
+    }
+    result = subprocess.run(
+        [sys.executable, "-c", script, str(tmp_path / "study_key.sqlite")],
+        capture_output=True,
+        text=True,
+        env=environment,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().splitlines()[-1] == "groesse-studie"
 
 
 @pytest.mark.parametrize(
