@@ -125,18 +125,26 @@ def test_new_studies_get_unique_keys_on_every_insert_path(isolated_db):
             clone = await crud.clone(
                 first, new_display_name="Größe Studie!", audit_event=creation_event()
             )
-            return first.key, second.key, explicit.key, clone.key
+            # the path of the study API, the provisioning files and the OIDC auto-create
+            with_audit_event = await crud.create_with_audit_event(
+                StudyCreate(display_name="Größe-Studie?"), creation_event()
+            )
+            return first.key, second.key, explicit.key, clone.key, with_audit_event.key
 
     assert asyncio.run(scenario()) == (
         "groesse-studie",
         "groesse-studie-2",
         "eigen",
         "groesse-studie-3",
+        "groesse-studie-4",
     )
 
 
 def test_studies_added_in_one_flush_get_different_keys(isolated_db):
     from medlogserver.db._session import get_async_session_context
+
+    # registers the listener that fills the key
+    import medlogserver.db.study  # noqa: F401
 
     async def scenario():
         async with get_async_session_context() as session:

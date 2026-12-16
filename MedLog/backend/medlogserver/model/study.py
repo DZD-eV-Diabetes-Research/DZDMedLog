@@ -13,10 +13,7 @@ import unicodedata
 import uuid
 from uuid import UUID
 
-import sqlalchemy as sa
-from sqlalchemy import event as sa_event, orm as sa_orm
 
-from medlogserver.db._session import get_async_session, get_async_session_context
 from medlogserver.config import Config
 from medlogserver.log import get_logger
 from medlogserver.model._base_model import (
@@ -224,7 +221,8 @@ class StudyUpdate(StudyBase, table=False):
 class StudyCreate(StudyBase, table=False):
     deactivated: bool = Field(default=False)
     id: Optional[uuid.UUID] = Field(default_factory=uuid.uuid4)
-    # None: derived from the display name on insert (see `_fill_study_key`).
+    # None: derived from the display name on insert (see
+    # `medlogserver.db.study.fill_missing_study_key`).
     key: Optional[StudyKey] = Field(default=None)
 
 _STUDY_KEY_TRANSLITERATION = str.maketrans(
@@ -272,7 +270,8 @@ class Study(StudyCreate, BaseTable, TimestampModel, table=True):
     # Stable, technical identifier of the study (slug), referenced by configuration such
     # as the OIDC study mapping. Unlike the display name it does not change on rename.
     # Filled automatically from the display name on insert when not set explicitly
-    # (see `_fill_study_key`). Kept out of the export, so the export format stays the same.
+    # (see `medlogserver.db.study.fill_missing_study_key`). Kept out of the export, so the
+    # export format stays the same.
     key: Optional[str] = Field(
         default=None,
         max_length=STUDY_KEY_MAX_LENGTH,
@@ -280,39 +279,6 @@ class Study(StudyCreate, BaseTable, TimestampModel, table=True):
         unique=True,
         nullable=False,
     )
-
-
-@sa_event.listens_for(Study, "before_insert")
-def _fill_study_key(mapper, connection, target: Study) -> None:
-    """Give every new study a unique key, whichever code path inserts it.
-
-    Not safe against two concurrent transactions creating names with the same slug: the
-    second one fails on the unique index. Rare (study creation is an admin action); a
-    retry gets the next number.
-    """
-    if target.key:
-        return
-    base = study_key_base(target.display_name)
-    study_table = Study.__table__
-    taken = set(
-        connection.execute(
-            sa.select(study_table.c.key).where(
-                sa.or_(
-                    study_table.c.key == base,
-                    study_table.c.key.like(f"{base}-%"),
-                )
-            )
-        ).scalars()
-    )
-    # Studies added in the same flush are not in the database yet, but have their key.
-    session = sa_orm.object_session(target)
-    if session is not None:
-        taken |= {
-            pending.key
-            for pending in session.new
-            if isinstance(pending, Study) and pending is not target and pending.key
-        }
-    target.key = unique_study_key(base, taken)
 
 
 class StudyApiRead(StudyCreate, BaseTable, TimestampModel, table=False):
