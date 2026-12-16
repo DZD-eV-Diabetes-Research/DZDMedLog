@@ -73,7 +73,9 @@ If the feature is disabled, all `/api/user/me/api-token` endpoints answer with `
 POST /api/user/me/api-token
 {
   "name": "Nightly export script",
-  "expires_in_days": 90
+  "expires_in_days": 90,
+  "preset": "export",
+  "study_ids": ["5f0c8a1e-2b7d-4c1a-9a43-0d7e6f1b2c3d"]
 }
 ```
 
@@ -81,8 +83,25 @@ POST /api/user/me/api-token
 - Omit `expires_in_days` to get `API_TOKEN_MANAGEMENT_DEFAULT_EXPIRY_DAYS`.
 - An explicit `"expires_in_days": null` creates a token that never expires. This is only accepted if `API_TOKEN_MANAGEMENT_MAX_EXPIRY_DAYS` is `None`.
 - A lifetime above the maximum answers `422`. Reaching `API_TOKEN_MANAGEMENT_MAX_TOKENS_PER_USER` answers `409`, revoke a token you no longer need first.
+- `preset` and `study_ids` limit what the token may do, see [Limiting a token](#limiting-a-token). Without them the token has all your rights.
 
 The response (`201`) contains the complete token in the `token` field. **It is shown only this once.** MedLog stores only a hash and cannot show the token again. If it gets lost, revoke it and create a new one.
+
+### Limiting a token
+
+A token never has more rights than you have at the moment it is used: if you lose a role, your tokens lose it too. A preset and a study list limit it further. Both are fixed at creation; to change them, create a new token.
+
+| `preset` | The token may |
+|---|---|
+| `full` (default) | do everything you may do. |
+| `read` | view studies and read their data (events, interviews, intakes). |
+| `export` | like `read`, and create and download exports. |
+
+- `read` and `export` never carry instance rights such as user management, access management or administration, and they can not change your profile or password.
+- `study_ids` limits the token to these studies. Omit it for every study you can access, also studies added later. Only studies you can see are accepted, any other id answers `422`. A `full` token limited to studies keeps your instance rights.
+- A request the token does not allow, although you could do it in the browser, answers `403` with `"reason": "token_scope"` and a German explanation.
+- Tokens created before presets existed, and login tokens, have all your rights.
+- Creating a token is recorded in the audit log with its name, preset and studies.
 
 ### What the token list shows
 
@@ -94,6 +113,7 @@ The response (`201`) contains the complete token in the `token` field. **It is s
 | `created_via` | `token_management` for managed tokens, `login` for login tokens. |
 | `created_at`, `expires_at` | Creation and expiry time in UTC. `expires_at` is `null` for tokens without expiry. |
 | `last_used_at` | Last successful use in UTC, accurate to about a minute. `null` if never used. |
+| `preset`, `study_ids` | The limits chosen at creation. `full` and `null` (all studies) for tokens without limits. |
 | `expired` | `true` once `expires_at` has passed. Expired tokens are removed by the background worker after a while. |
 
 ---

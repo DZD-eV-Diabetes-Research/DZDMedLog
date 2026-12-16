@@ -14,6 +14,10 @@ Rules under test:
 - Revoked tokens and tokens of deactivated users do not authenticate.
 - Tokens of OIDC users pause when the last OIDC login is too old.
 - A user may only hold a limited number of unexpired tokens.
+- Presets (`full`, `read`, `export`) and a study list limit a token, always within the rights
+  of its owner. Without them a token has all rights of its owner. Only studies the owner sees
+  can be named. The access checks of a scope are tested in-process in
+  `tests_access_token_scope.py`.
 - User managers can list and revoke the tokens of any user.
 - Logout with a token only deletes it if the secret is right.
 - Token secrets are hashed with SHA-256 and never logged. Old PBKDF2 hashes still work and
@@ -40,6 +44,13 @@ from utils import (
     get_medlogserver_base_url,
 )
 from statics import OIDC_TEST_PROVIDER_SLUG
+from access_test_helpers import (
+    Actor,
+    grant_role_directly,
+    list_audit_events,
+    unique_name,
+)
+from utils import create_test_study
 
 
 def _status(
@@ -246,6 +257,9 @@ def validation_session() -> requests.Session:
         ({"name": "beyond hard limit", "expires_in_days": 3651}, 422),
         ({"name": "max", "expires_in_days": 365}, 201),
         ({"name": "one day", "expires_in_days": 1}, 201),
+        ({"name": "unknown preset", "preset": "everything"}, 422),
+        ({"name": "no studies", "study_ids": []}, 422),
+        ({"name": "unknown study", "study_ids": [str(uuid.uuid4())]}, 422),
     ],
 )
 def test_create_validation(validation_session, body, expected_code):
@@ -253,7 +267,7 @@ def test_create_validation(validation_session, body, expected_code):
         "api/user/me/api-token", "post", session=validation_session, json=body
     )
     assert res.status_code == expected_code, res.text
-    if expected_code == 201:
+    if expected_code == 201 and "expires_in_days" in body:
         expires_at = datetime.datetime.fromisoformat(res.json()["expires_at"])
         expected = datetime.datetime.now(tz=datetime.UTC).replace(
             tzinfo=None
@@ -381,6 +395,140 @@ def test_oidc_login_records_the_login_time():
     last_login = datetime.datetime.fromisoformat(me["last_oidc_login_at"])
     now = datetime.datetime.now(tz=datetime.UTC).replace(tzinfo=None)
     assert abs((now - last_login).total_seconds()) < 120
+
+
+# ── Presets and study lists ───────────────────────────────────────────────────
+
+
+@pytest.fixture(scope="module")
+def token_owner():
+    """Study admin in study A, exporter in study B; study C belongs to somebody else."""
+    user_name = unique_name("api-token-owner")
+    session, _ = _create_user_session(user_name)
+    me = req("api/user/me", session=session)
+    owner = Actor(label="owner", user_id=uuid.UUID(me["id"]), token=None, user_name=user_name)
+    studies = {
+        label: create_test_study(study_name=unique_name(f"Token Study {label}")).study.id
+        for label in ("A", "B", "C")
+    }
+    grant_role_directly(owner, "study_admin", study_id=studies["A"])
+    grant_role_directly(owner, "exporter", study_id=studies["B"])
+    return session, owner, studies
+
+
+def _create_token(session, **body) -> dict:
+    return req(
+        "api/user/me/api-token",
+        "post",
+        b={"name": unique_name("preset token"), **body},
+        session=session,
+    )
+
+
+def _assert_token_refusal(response: requests.Response, preset: str):
+    assert response.status_code == 403, response.text
+    assert response.json()["reason"] == "token_scope"
+    assert response.json()["token_preset"] == preset
+
+
+def test_token_without_preset_has_all_rights_of_its_owner(token_owner):
+    session, _, studies = token_owner
+    created = _create_token(session)
+    assert created["preset"] == "full"
+    assert created["study_ids"] is None
+    token = created["token"]
+    assert _status(f"api/study/{studies['A']}/export", access_token=token).status_code == 200
+    res = _status(
+        f"api/study/{studies['A']}/event",
+        "post",
+        access_token=token,
+        json={"name": unique_name("event")},
+    )
+    assert res.status_code == 200, res.text
+    assert _status("api/user/me", "patch", access_token=token, json={}).status_code == 200
+
+
+def test_preset_and_studies_are_shown_and_recorded_in_the_audit_log(token_owner):
+    session, owner, studies = token_owner
+    created = _create_token(session, preset="export", study_ids=[str(studies["B"])])
+    assert created["preset"] == "export"
+    assert created["study_ids"] == [str(studies["B"])]
+
+    listed = {token["id"]: token for token in req("api/user/me/api-token", session=session)}
+    assert listed[created["id"]]["preset"] == "export"
+    assert listed[created["id"]]["study_ids"] == [str(studies["B"])]
+    # the user management sees the same
+    listed = {token["id"]: token for token in req(f"api/user/{owner.user_id}/api-token")}
+    assert listed[created["id"]]["preset"] == "export"
+
+    events = list_audit_events(action="token_created", actor_user_id=owner.user_id)
+    assert events[-1]["details"]["preset"] == "export"
+    assert events[-1]["details"]["study_ids"] == [str(studies["B"])]
+    assert events[-1]["details"]["name"] == created["name"]
+
+
+def test_read_only_token_reads_study_data_but_changes_nothing(token_owner):
+    session, _, studies = token_owner
+    token = _create_token(session, preset="read")["token"]
+    assert _status(f"api/study/{studies['A']}/interview", access_token=token).status_code == 200
+    _assert_token_refusal(
+        _status(
+            f"api/study/{studies['A']}/event",
+            "post",
+            access_token=token,
+            json={"name": unique_name("event")},
+        ),
+        "read",
+    )
+    _assert_token_refusal(_status(f"api/study/{studies['A']}/export", access_token=token), "read")
+    assert _status("api/user/me", access_token=token).status_code == 200
+    _assert_token_refusal(_status("api/user/me", "patch", access_token=token, json={}), "read")
+
+
+def test_export_token_exports_but_does_not_configure_the_study(token_owner):
+    session, _, studies = token_owner
+    token = _create_token(session, preset="export")["token"]
+    for study in ("A", "B"):
+        res = _status(f"api/study/{studies[study]}/export", access_token=token)
+        assert res.status_code == 200, res.text
+    _assert_token_refusal(
+        _status(
+            f"api/study/{studies['A']}/event",
+            "post",
+            access_token=token,
+            json={"name": unique_name("event")},
+        ),
+        "export",
+    )
+
+
+def test_token_limited_to_studies_reaches_only_those(token_owner):
+    session, _, studies = token_owner
+    token = _create_token(session, study_ids=[str(studies["A"])])["token"]
+    visible = _status("api/study", access_token=token).json()["items"]
+    assert [study["id"] for study in visible] == [str(studies["A"])]
+    res = _status(
+        f"api/study/{studies['A']}/event",
+        "post",
+        access_token=token,
+        json={"name": unique_name("event")},
+    )
+    assert res.status_code == 200, res.text
+    _assert_token_refusal(_status(f"api/study/{studies['B']}/export", access_token=token), "full")
+    # a study the owner can not see stays hidden
+    assert _status(f"api/study/{studies['C']}/export", access_token=token).status_code == 404
+
+
+def test_token_can_not_name_a_study_its_owner_can_not_see(token_owner):
+    session, _, studies = token_owner
+    res = _status(
+        "api/user/me/api-token",
+        "post",
+        session=session,
+        json={"name": "foreign study", "study_ids": [str(studies["A"]), str(studies["C"])]},
+    )
+    assert res.status_code == 422, res.text
+    assert str(studies["C"]) in res.text
 
 
 # ── In-process: feature switched off ─────────────────────────────────────────

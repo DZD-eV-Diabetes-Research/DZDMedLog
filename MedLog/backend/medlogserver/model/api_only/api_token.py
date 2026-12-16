@@ -1,4 +1,4 @@
-from typing import Optional, Literal, Self
+from typing import List, Optional, Literal, Self
 import datetime
 import uuid
 
@@ -7,6 +7,7 @@ from pydantic import Field, computed_field
 from medlogserver.config import Config
 from medlogserver.log import get_logger
 from medlogserver.model._base_model import MedLogBaseApiModel
+from medlogserver.model.api_token_scope import TokenPreset, TokenScope
 from medlogserver.model.user_auth import UserAuth, API_TOKEN_NAME_MAX_LENGTH
 
 # Upper bound for a chosen lifetime, also when the server allows tokens without expiry.
@@ -63,6 +64,26 @@ class ApiTokenCreate(MedLogBaseApiModel):
         ),
         examples=[30],
     )
+    preset: TokenPreset = Field(
+        default=TokenPreset.FULL,
+        description=(
+            "What the token may do, always within the rights of its owner. "
+            "`full`: everything the owner may do. "
+            "`read`: view studies and read their data (interviews, intakes). "
+            "`export`: like `read`, and create and download exports. "
+            "`read` and `export` never carry instance rights such as user management, "
+            "and can not change the account of the owner."
+        ),
+    )
+    study_ids: Optional[List[uuid.UUID]] = Field(
+        default=None,
+        min_length=1,
+        description=(
+            "Limit the token to these studies. Omit it or send `null` for every study the owner "
+            "can access, also studies added later. Only studies the owner can see are accepted. "
+            "If the owner loses access to a study, the token loses it too."
+        ),
+    )
 
 
 class ApiTokenRead(MedLogBaseApiModel):
@@ -85,6 +106,12 @@ class ApiTokenRead(MedLogBaseApiModel):
     last_used_at: Optional[datetime.datetime] = Field(
         description="Last time (UTC) the token was used, accurate to about a minute. `null` if it was never used."
     )
+    preset: Optional[TokenPreset] = Field(
+        description="The preset chosen on creation, see `preset` on creation. Tokens created before presets existed and tokens from a token login endpoint have `full`. `null` only if the stored scope can not be read; such a token is refused."
+    )
+    study_ids: Optional[List[uuid.UUID]] = Field(
+        description="The studies the token is limited to. `null` for all studies the owner can access."
+    )
 
     @computed_field(
         description="`true` if the token reached its expiry time. Expired tokens are removed by a background job after a while."
@@ -104,6 +131,7 @@ class ApiTokenRead(MedLogBaseApiModel):
             expires_at = datetime.datetime.fromtimestamp(
                 user_auth.expires_at_epoch_time, tz=datetime.UTC
             ).replace(tzinfo=None)
+        preset, study_ids = _preset_and_study_ids(user_auth)
         return cls(
             id=user_auth.id,
             name=user_auth.api_token_name,
@@ -114,7 +142,23 @@ class ApiTokenRead(MedLogBaseApiModel):
             created_at=user_auth.created_at,
             expires_at=expires_at,
             last_used_at=user_auth.api_token_last_used_at,
+            preset=preset,
+            study_ids=study_ids,
         )
+
+
+def _preset_and_study_ids(
+    user_auth: UserAuth,
+) -> tuple[Optional[TokenPreset], Optional[List[uuid.UUID]]]:
+    try:
+        token_scope = TokenScope.from_stored(user_auth.scope) or TokenScope()
+    except ValueError as error:
+        # The login check refuses such a token. The list still shows it, so it can be revoked.
+        log.error(f"API token '{user_auth.id}' has an unreadable scope: {error}")
+        return None, None
+    if token_scope.studies is None:
+        return token_scope.preset, None
+    return token_scope.preset, sorted(token_scope.studies)
 
 
 class ApiTokenCreated(ApiTokenRead):

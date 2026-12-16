@@ -9,7 +9,6 @@ that, so a token whose preset only reads or exports may use them only with readi
 it must not change the profile or password of its owner.
 """
 
-import json
 from typing import TYPE_CHECKING, Iterable, Optional
 import uuid
 
@@ -34,11 +33,6 @@ log = get_logger()
 READING_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
-def serialize_token_scope(token_scope: TokenScope) -> str:
-    """The value stored in `user_auth.scope`."""
-    return json.dumps(token_scope.to_json())
-
-
 def read_stored_token_scope(token: UserAuth) -> Optional[TokenScope]:
     """The scope of a managed API token. `None` (tokens created before presets existed)
     means the full rights of the owner.
@@ -46,11 +40,9 @@ def read_stored_token_scope(token: UserAuth) -> Optional[TokenScope]:
     An unreadable scope refuses the token instead of ignoring the scope: ignoring it would
     give a token that was meant to be restricted the full rights of its owner.
     """
-    if not token.scope:
-        return None
     try:
-        return TokenScope.from_json(json.loads(token.scope))
-    except (ValueError, TypeError, AttributeError) as error:
+        return TokenScope.from_stored(token.scope)
+    except ValueError as error:
         log.error(f"Refusing API token '{token.id}': its stored scope can not be read ({error})")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

@@ -23,7 +23,6 @@ Evaluation:
 
 from dataclasses import dataclass, field
 import datetime
-from enum import StrEnum
 from typing import Dict, FrozenSet, Iterable, List, Optional, Set
 import uuid
 
@@ -33,6 +32,7 @@ from medlogserver.access.capabilities import (
     is_study_capability,
 )
 from medlogserver.access.roles import ROLES, GrantScope, GrantSource, RoleKey
+from medlogserver.model.api_token_scope import TokenPreset, TokenScope
 from medlogserver.log import get_logger
 
 log = get_logger()
@@ -40,12 +40,6 @@ log = get_logger()
 # The virtual grants every logged in user gets on an open study: work as interviewer,
 # including export, as before the capability model.
 OPEN_ACCESS_ROLES = (RoleKey.INTERVIEWER, RoleKey.EXPORTER)
-
-
-class TokenPreset(StrEnum):
-    FULL = "full"
-    READ = "read"
-    EXPORT = "export"
 
 
 TOKEN_PRESET_LABELS: Dict[TokenPreset, str] = {
@@ -62,41 +56,6 @@ TOKEN_PRESET_STUDY_CAPABILITIES: Dict[TokenPreset, Optional[FrozenSet[Capability
         {Capability.STUDY_VIEW, Capability.DATA_READ, Capability.EXPORT_RUN}
     ),
 }
-
-
-@dataclass(frozen=True)
-class TokenScope:
-    """The restriction of an API token (`user_auth.scope`).
-
-    `studies=None` means all studies, including future ones (stored as `["*"]`).
-    """
-
-    preset: TokenPreset = TokenPreset.FULL
-    studies: Optional[FrozenSet[uuid.UUID]] = None
-
-    @classmethod
-    def from_json(cls, data: Optional[dict]) -> Optional["TokenScope"]:
-        """Parse the stored token scope. `None` or an empty value means no restriction."""
-        if not data:
-            return None
-        preset = TokenPreset(data.get("preset", TokenPreset.FULL))
-        studies_raw = data.get("studies", ["*"])
-        if studies_raw is None or "*" in studies_raw:
-            studies = None
-        else:
-            studies = frozenset(uuid.UUID(str(value)) for value in studies_raw)
-        return cls(preset=preset, studies=studies)
-
-    def to_json(self) -> dict:
-        return {
-            "preset": str(self.preset),
-            "studies": ["*"]
-            if self.studies is None
-            else sorted(str(value) for value in self.studies),
-        }
-
-    def is_unrestricted(self) -> bool:
-        return self.preset == TokenPreset.FULL and self.studies is None
 
 
 @dataclass(frozen=True)

@@ -27,11 +27,7 @@ from medlogserver.access.guards import (
 )
 from medlogserver.access.resolver import TokenPreset, TokenScope
 from medlogserver.access.roles import GrantScope, GrantSource, RoleKey
-from medlogserver.access.token_scope import (
-    build_scope_for_new_token,
-    read_stored_token_scope,
-    serialize_token_scope,
-)
+from medlogserver.access.token_scope import build_scope_for_new_token, read_stored_token_scope
 from medlogserver.api.auth.security import get_current_user
 from medlogserver.db.access_grant import AccessGrantCRUD
 from medlogserver.db.study import StudyCRUD
@@ -76,7 +72,7 @@ def _stored_grant(role, scope=GrantScope.STUDY, study_id=None):
 
 def _managed_token(token_scope=None, stored_scope=None) -> UserAuth:
     if token_scope is not None:
-        stored_scope = serialize_token_scope(token_scope)
+        stored_scope = token_scope.to_stored()
     return UserAuth(
         user_id=uuid.uuid4(),
         auth_source_type=AllowedAuthSchemeType.api_token,
@@ -260,7 +256,7 @@ def test_stored_scope_round_trip():
     assert read_stored_token_scope(_managed_token()) is None
     token_scope = TokenScope(preset=TokenPreset.EXPORT, studies=frozenset({STUDY_A, STUDY_B}))
     assert read_stored_token_scope(_managed_token(token_scope)) == token_scope
-    assert json.loads(serialize_token_scope(TokenScope()))["studies"] == ["*"]
+    assert json.loads(TokenScope().to_stored())["studies"] == ["*"]
 
 
 def _owner_access(grants):

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MedLog REST API",
-    "version": "1.0.13b2.post1.dev23+gab1d9149c.d20261216"
+    "version": "1.0.13b2.post1.dev24+gfb6effb61.d20261216"
   },
   "paths": {
     "/api/health": {
@@ -737,7 +737,7 @@
           "User"
         ],
         "summary": "Create My Api Token",
-        "description": "Create a new API token for my account. The response contains the complete token, it is shown only once. The token is bound to my account, not to my current login, so it keeps working after logout until it expires or gets revoked. Answers 409 if the user already has `max_tokens_per_user` unexpired tokens. Needs `API_TOKEN_MANAGEMENT_ENABLED` and a browser session login, API tokens can not manage API tokens. See `/api/config/api-token`.",
+        "description": "Create a new API token for my account. The response contains the complete token, it is shown only once. The token is bound to my account, not to my current login, so it keeps working after logout until it expires or gets revoked. Without `preset` and `study_ids` the token has all my rights; a preset and a study list limit it, and it never has more rights than I have at the time it is used. Answers 409 if the user already has `max_tokens_per_user` unexpired tokens, 422 for a study I can not see. Needs `API_TOKEN_MANAGEMENT_ENABLED` and a browser session login, API tokens can not manage API tokens. See `/api/config/api-token`.",
         "operationId": "create_my_api_token_api_user_me_api_token_post",
         "requestBody": {
           "content": {
@@ -6461,6 +6461,28 @@
             "examples": [
               30
             ]
+          },
+          "preset": {
+            "$ref": "#/components/schemas/TokenPreset",
+            "description": "What the token may do, always within the rights of its owner. `full`: everything the owner may do. `read`: view studies and read their data (interviews, intakes). `export`: like `read`, and create and download exports. `read` and `export` never carry instance rights such as user management, and can not change the account of the owner.",
+            "default": "full"
+          },
+          "study_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": "array",
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Study Ids",
+            "description": "Limit the token to these studies. Omit it or send `null` for every study the owner can access, also studies added later. Only studies the owner can see are accepted. If the owner loses access to a study, the token loses it too."
           }
         },
         "type": "object",
@@ -6535,6 +6557,33 @@
             "title": "Last Used At",
             "description": "Last time (UTC) the token was used, accurate to about a minute. `null` if it was never used."
           },
+          "preset": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TokenPreset"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The preset chosen on creation, see `preset` on creation. Tokens created before presets existed and tokens from a token login endpoint have `full`. `null` only if the stored scope can not be read; such a token is refused."
+          },
+          "study_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Study Ids",
+            "description": "The studies the token is limited to. `null` for all studies the owner can access."
+          },
           "token": {
             "type": "string",
             "title": "Token",
@@ -6556,6 +6605,8 @@
           "created_at",
           "expires_at",
           "last_used_at",
+          "preset",
+          "study_ids",
           "token",
           "expired"
         ],
@@ -6706,6 +6757,33 @@
             "title": "Last Used At",
             "description": "Last time (UTC) the token was used, accurate to about a minute. `null` if it was never used."
           },
+          "preset": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TokenPreset"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The preset chosen on creation, see `preset` on creation. Tokens created before presets existed and tokens from a token login endpoint have `full`. `null` only if the stored scope can not be read; such a token is refused."
+          },
+          "study_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Study Ids",
+            "description": "The studies the token is limited to. `null` for all studies the owner can access."
+          },
           "expired": {
             "type": "boolean",
             "title": "Expired",
@@ -6722,6 +6800,8 @@
           "created_at",
           "expires_at",
           "last_used_at",
+          "preset",
+          "study_ids",
           "expired"
         ],
         "title": "ApiTokenRead"
@@ -11416,6 +11496,15 @@
           "medlogserver.worker.tasks.grant_expiry.TaskRemoveExpiredGrants"
         ],
         "title": "Tasks"
+      },
+      "TokenPreset": {
+        "type": "string",
+        "enum": [
+          "full",
+          "read",
+          "export"
+        ],
+        "title": "TokenPreset"
       },
       "User": {
         "properties": {

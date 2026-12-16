@@ -44,7 +44,9 @@ from medlogserver.api.auth.security import (
     get_current_user_by_session,
 )
 from medlogserver.access.audit import own_account_audit_event
+from medlogserver.access.context import AccessContext
 from medlogserver.access.guards import login_only
+from medlogserver.access.token_scope import build_scope_for_new_token
 from medlogserver.db.access_grant import AccessAuditEventCRUD
 from medlogserver.model.access_grant import AuditAction
 from medlogserver.model.api_only.user_management import OwnProfileUpdate
@@ -166,20 +168,24 @@ async def list_my_api_tokens(
 
 @fast_api_user_self_service_router.post(
     "/user/me/api-token",
-    dependencies=[Security(login_only)],
     response_model=ApiTokenCreated,
     status_code=status.HTTP_201_CREATED,
     description=(
         "Create a new API token for my account. The response contains the complete token, "
         "it is shown only once. The token is bound to my account, not to my current login, "
         "so it keeps working after logout until it expires or gets revoked. "
-        "Answers 409 if the user already has `max_tokens_per_user` unexpired tokens. "
+        "Without `preset` and `study_ids` the token has all my rights; a preset and a study "
+        "list limit it, and it never has more rights than I have at the time it is used. "
+        "Answers 409 if the user already has `max_tokens_per_user` unexpired tokens, "
+        "422 for a study I can not see. "
         f"{API_TOKEN_MANAGEMENT_API_INFO}"
     ),
 )
 async def create_my_api_token(
     token_create: ApiTokenCreate,
     current_user: User = Security(get_current_user_by_session),
+    # a browser session, so the context holds the full rights of the user
+    context: AccessContext = Security(login_only),
     user_auth_crud: UserAuthCRUD = Depends(UserAuthCRUD.get_crud),
 ) -> ApiTokenCreated:
     _raise_if_api_token_management_disabled()
@@ -208,6 +214,9 @@ async def create_my_api_token(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"`expires_in_days` must not exceed {max_days}.",
         )
+    token_scope = build_scope_for_new_token(
+        context.access, token_create.preset, token_create.study_ids
+    )
     expires_at_epoch_time = None
     if expires_in_days is not None:
         expires_at_epoch_time = int(
@@ -220,6 +229,7 @@ async def create_my_api_token(
         # no source login: the token is bound to the user and survives logout
         api_token_source_user_auth_id=None,
         expires_at_epoch_time=expires_at_epoch_time,
+        scope=token_scope.to_stored(),
     )
     user_auth_token.generate_api_token()
     plain_token = user_auth_token.get_api_token()
@@ -227,7 +237,9 @@ async def create_my_api_token(
     user_auth = await user_auth_crud.create_api_token_with_audit_event(
         user_auth_token,
         own_account_audit_event(
-            current_user, AuditAction.TOKEN_CREATED, details={"name": token_create.name}
+            current_user,
+            AuditAction.TOKEN_CREATED,
+            details={"name": token_create.name, **token_scope.to_audit_details()},
         ),
     )
     return ApiTokenCreated(
