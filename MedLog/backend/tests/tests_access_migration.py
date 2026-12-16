@@ -644,7 +644,7 @@ def test_migration_lets_providers_with_a_new_form_study_mapping_reconcile_legacy
                 _provider("Key Interviewer", {"studie-ae": {"group": ["interviewer"]}}),
                 _provider("Name Study Admin", {MAPPED_STUDY: {"group": ["study_admin"]}}),
                 _provider("Name Viewer", {MAPPED_STUDY: {"group": ["viewer"]}}),
-                _provider("Other Study", {"studie-ae-2": {"group": ["study_admin"]}}),
+                _provider("Other Study", {"studie-ae-2": {"group": ["interviewer"]}}),
             ]
         ),
     )
@@ -661,19 +661,93 @@ def test_migration_lets_providers_with_a_new_form_study_mapping_reconcile_legacy
             if event.target_user_id == user_id and event.role == role and event.source == "legacy"
         )
 
-    # a role key counts for the migrated role and every role below it
-    assert providers_of_legacy_grant("o-viewer", "viewer") == [
-        "key-interviewer",
-        "name-study-admin",
-        "name-viewer",
-    ]
-    assert providers_of_legacy_grant("o-stale-viewer", "interviewer") == [
-        "key-interviewer",
-        "name-study-admin",
-    ]
+    # a role key counts only for exactly that role, as in the sync at login
+    assert providers_of_legacy_grant("o-viewer", "viewer") == ["name-viewer"]
+    assert providers_of_legacy_grant("o-stale-viewer", "interviewer") == ["key-interviewer"]
     assert providers_of_legacy_grant("o-both-owned", "study_admin") == ["name-study-admin"]
     # the key of the second study does not cover the first one, and the other way round
     assert providers_of_legacy_grant("o-unmapped-study", "interviewer") == ["other-study"]
+
+
+def _migrated_providers_of_legacy_grant(engine, user_id, role) -> list:
+    return next(
+        event.details["oidc_providers"]
+        for event in _audit_events(engine)
+        if event.action == "migrated"
+        and event.target_user_id == user_id
+        and event.role == role
+        and event.source == "legacy"
+    )
+
+
+def test_provider_that_gave_a_legacy_study_role_can_remove_it_while_another_gives_a_higher_role(
+    migration_db, monkeypatch
+):
+    """A provider that gives a higher role on the same study must not be recorded for the
+    legacy grant: the sync removes a legacy grant only when its provider is the only one
+    recorded, so the extra entry would keep the grant forever."""
+    from medlogserver.access.oidc_sync import ExistingGrant, GrantKey, plan_sync
+
+    engine = migration_db
+    _migrate("upgrade", REVISION_BEFORE)
+    ids = _seed(engine)
+    monkeypatch.setenv(
+        "AUTH_OIDC_PROVIDERS",
+        json.dumps(
+            [
+                _provider("Interviewer IdP", {MAPPED_STUDY: {"interviewers": [INTERVIEWER_FLAG]}}),
+                _provider("Study Admin IdP", {MAPPED_STUDY: {"admins": ["study_admin"]}}),
+            ]
+        ),
+    )
+
+    _migrate("upgrade", REVISION)
+
+    user_id = ids["users"]["o-stale-viewer"]
+    recorded_providers = _migrated_providers_of_legacy_grant(engine, user_id, "interviewer")
+    assert recorded_providers == ["interviewer-idp"]
+
+    # The user left the interviewer group: the sync of that provider removes the grant, the
+    # sync of the provider of the higher role leaves it alone.
+    legacy_interviewer = ExistingGrant(
+        grant_id=uuid.uuid4(),
+        key=GrantKey(role="interviewer", scope="study", study_id=ids["studies"][MAPPED_STUDY]),
+        source="legacy",
+        legacy_providers=frozenset(recorded_providers),
+    )
+    assert plan_sync("interviewer-idp", set(), [legacy_interviewer]).to_delete == [
+        legacy_interviewer
+    ]
+    assert plan_sync("study-admin-idp", set(), [legacy_interviewer]).to_delete == []
+
+
+def test_migration_reads_old_flags_of_one_group_as_the_role_of_the_highest_flag(
+    migration_db, monkeypatch
+):
+    """The sync at login gives such a group only the highest role, so only that legacy
+    grant may be reconciled by the provider."""
+    engine = migration_db
+    _migrate("upgrade", REVISION_BEFORE)
+    ids = _seed(engine)
+    monkeypatch.setenv(
+        "AUTH_OIDC_PROVIDERS",
+        json.dumps(
+            [
+                _provider(
+                    "Old Flags IdP", {MAPPED_STUDY: {"group": [VIEWER_FLAG, INTERVIEWER_FLAG]}}
+                )
+            ]
+        ),
+    )
+
+    _migrate("upgrade", REVISION)
+
+    stale_viewer = ids["users"]["o-stale-viewer"]
+    viewer = ids["users"]["o-viewer"]
+    assert _migrated_providers_of_legacy_grant(engine, stale_viewer, "interviewer") == [
+        "old-flags-idp"
+    ]
+    assert _migrated_providers_of_legacy_grant(engine, viewer, "viewer") == []
 
 
 def test_migrated_schema_enforces_grant_uniqueness_and_scope(migration_db):

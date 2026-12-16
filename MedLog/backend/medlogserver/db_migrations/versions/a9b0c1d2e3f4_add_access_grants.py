@@ -40,11 +40,14 @@ a `legacy` grant, the highest manually owned flag above viewer becomes an additi
 Rows without any flag and rows of missing users or studies are skipped.
 
 Every created grant gets one `migrated` audit event. For `legacy` grants `details`
-lists the providers whose mapping covers the role or study, so a later sync knows
-which providers may reconcile it. A study mapping covers a study grant in the old form
-(display name, the exact flag) and in the new form (study key or display name, a role
-key equal to or above the migrated role), because operators may already have rewritten
-the mapping when they start the new version.
+lists the providers whose mapping gives exactly that grant, so a later sync knows which
+providers may reconcile it. The mapping is read the way the sync at login translates
+it, because operators may already have rewritten it when they start the new version:
+the study is named by its key or, if that is no key of any study, by its display name,
+and a group gives its role keys plus the role of its highest old flag. A provider that
+gives a higher role on the study is not listed: the sync takes over or removes a
+legacy grant only on an exact match and only when the listed provider is alone, so
+such a provider would block the one that really gives the grant.
 
 Downgrade drops the new tables and columns. The old rights were never changed, so
 they are complete again afterwards. Grants created after the upgrade are lost.
@@ -91,10 +94,6 @@ FLAG_ROLE = {
 }
 # highest first
 FLAG_ORDER = ("is_study_admin", "is_study_interviewer", "is_study_viewer")
-# The study roles a new-form mapping may name for a migrated flag, lowest first. A higher
-# role holds every right of a lower one, so the sync replaces the lower legacy grant when
-# the provider gives the higher role.
-STUDY_ROLE_RANK = {"viewer": 0, "interviewer": 1, "study_admin": 2}
 
 SOURCE_MANUAL = "manual"
 SOURCE_LEGACY = "legacy"
@@ -236,16 +235,16 @@ class _Settings:
         }
 
     def providers_mapping_study_flag(self, study, flag: str, study_keys: Set[str]) -> List[str]:
-        """The providers whose STUDY_PERMISSION_MAPPING covers `flag` on `study`."""
+        """The providers whose STUDY_PERMISSION_MAPPING gives the role of `flag` on `study`."""
+        role = FLAG_ROLE[flag]
         return [
             slug
             for slug, study_mapping in self.providers
             if any(
                 _reference_names_study(reference, study, study_keys)
                 and any(
-                    _mapping_value_covers_flag(value, flag)
+                    role in _roles_of_mapped_group(values or [])
                     for values in (groups or {}).values()
-                    for value in values or []
                 )
                 for reference, groups in study_mapping.items()
             )
@@ -260,12 +259,15 @@ def _reference_names_study(reference: str, study, study_keys: Set[str]) -> bool:
     return reference == study.display_name and reference not in study_keys
 
 
-def _mapping_value_covers_flag(value: str, flag: str) -> bool:
-    # An old flag counts only as itself: the old sync set exactly the flags it named.
-    if value == flag:
-        return True
-    rank = STUDY_ROLE_RANK.get(value)
-    return rank is not None and rank >= STUDY_ROLE_RANK[FLAG_ROLE[flag]]
+def _roles_of_mapped_group(values: List[str]) -> Set[str]:
+    # Same translation as the sync at login: role keys count as they are, and the old flags
+    # of one group become the role of the highest of them only. A role is never widened to
+    # the roles below it, because the sync matches grants by their exact role.
+    roles = {value for value in values if value not in FLAG_ROLE}
+    highest_flag = next((flag for flag in FLAG_ORDER if flag in values), None)
+    if highest_flag is not None:
+        roles.add(FLAG_ROLE[highest_flag])
+    return roles
 
 
 def _load_settings() -> _Settings:
