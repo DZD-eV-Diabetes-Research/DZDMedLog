@@ -5,7 +5,8 @@
   their role in every mode.
 * `mixed`: grants from the identity provider and manual grants side by side.
 * `idp`: the identity provider manages rights. Manual grants are refused, except a time limited
-  emergency grant ("break-glass") by an administrator.
+  emergency grant ("break-glass") by an administrator. Needs a group mapping on at least one
+  OIDC provider, otherwise the configuration refuses to start.
 
 The mode is `ACCESS_MANAGEMENT_MODE`; unset, it is translated from the deprecated
 `DISABLE_UI_PERMISSION_MANAGEMENT` or derived from the OIDC mappings

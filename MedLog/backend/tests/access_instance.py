@@ -8,6 +8,7 @@ tested here.
 
 import asyncio
 import datetime
+import json
 import uuid
 from typing import Optional
 
@@ -37,6 +38,29 @@ def assert_reason(response, status: int, reason: str) -> None:
     assert response.json()["detail"]
 
 
+# idp mode refuses to start without a group mapping, so the instance brings one along.
+PROVIDER_WITH_A_MAPPING = {
+    "PROVIDER_DISPLAY_NAME": "Instance IdP",
+    "CONFIGURATION_ENDPOINT": "http://idp.invalid/.well-known/openid-configuration",
+    "CLIENT_ID": "medlog",
+    "CLIENT_SECRET": "secret",
+    "ROLE_MAPPING": {"instance-admins": ["admin"]},
+}
+
+
+def _set_access_management_mode_in_environment(monkeypatch, mode: AccessManagementMode) -> None:
+    """Everything that derives the mode besides the patched route reads the configuration
+    itself, for example the `access` command line."""
+    monkeypatch.delenv("DISABLE_UI_PERMISSION_MANAGEMENT", raising=False)
+    monkeypatch.setenv("ACCESS_MANAGEMENT_MODE", str(mode))
+    if mode == AccessManagementMode.IDP:
+        monkeypatch.setenv("AUTH_OIDC_PROVIDERS", json.dumps([PROVIDER_WITH_A_MAPPING]))
+        monkeypatch.setenv("AUTH_OIDC_TOKEN_STORAGE_SECRET", "instance-storage-secret")
+    elif mode == AccessManagementMode.UI:
+        # The live suite's provider maps groups, which ui mode refuses.
+        monkeypatch.delenv("AUTH_OIDC_PROVIDERS", raising=False)
+
+
 class Instance:
     """Users, studies and grants in the throwaway database, and requests as one of the users."""
 
@@ -44,10 +68,7 @@ class Instance:
         self.users = {}
         self.study_id = None
         monkeypatch.setattr(routes_access, "get_access_management_mode", lambda: mode)
-        # Everything else that derives the mode reads the setting itself.
-        monkeypatch.setenv(
-            "DISABLE_UI_PERMISSION_MANAGEMENT", str(mode == AccessManagementMode.IDP).lower()
-        )
+        _set_access_management_mode_in_environment(monkeypatch, mode)
         self.app = FastAPI()
         self.app.add_exception_handler(AccessDenied, access_denied_handler)
         # Same order as the real app: `/user/me/...` before `/user/{user_id}/...`.

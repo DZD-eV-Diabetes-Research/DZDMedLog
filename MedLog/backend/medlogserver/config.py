@@ -373,9 +373,12 @@ class Config(BaseSettings):
             "rights from the identity provider's groups and rights given in MedLog side by "
             "side. `idp`: the identity provider manages rights; MedLog refuses manual grants "
             "except a time limited emergency grant by an administrator (see "
-            "ACCESS_BREAK_GLASS_MAX_DAYS). Unset: `mixed` when any OIDC provider has a "
-            "mapping, else `ui`. The groups named by ADMIN_ROLE_NAME and USERMANAGER_ROLE_NAME "
-            "give their role in every mode."
+            "ACCESS_BREAK_GLASS_MAX_DAYS). `idp` needs a ROLE_MAPPING or "
+            "STUDY_PERMISSION_MAPPING on at least one OIDC provider and is a startup error "
+            "without one, because nobody could then get lasting rights; use `mixed` or `ui` "
+            "instead. Unset: `mixed` when any OIDC provider has a mapping, else `ui`. The "
+            "groups named by ADMIN_ROLE_NAME and USERMANAGER_ROLE_NAME give their role in "
+            "every mode."
         ),
         examples=["mixed", "idp"],
     )
@@ -393,12 +396,14 @@ class Config(BaseSettings):
     DISABLE_UI_PERMISSION_MANAGEMENT: Optional[bool] = Field(
         default=None,
         description=(
-            "Deprecated, use ACCESS_MANAGEMENT_MODE. `true` means `idp`; `false` means "
-            "`mixed` when any OIDC provider has a mapping, else `ui`. Ignored when "
-            "ACCESS_MANAGEMENT_MODE is set. Unlike before, `true` (`idp`) no longer only "
-            "hides the controls in the web client: the API also refuses manual grants, "
-            "except emergency grants. Use ACCESS_MANAGEMENT_MODE `mixed` to keep accepting "
-            "manual grants through the API."
+            "Deprecated, use ACCESS_MANAGEMENT_MODE. `true` means `idp` when any OIDC "
+            "provider has a ROLE_MAPPING or STUDY_PERMISSION_MAPPING, else `mixed`, because "
+            "`idp` without a mapping would leave nobody able to get lasting rights. `false` "
+            "means `mixed` when any OIDC provider has a mapping, else `ui`. Ignored when "
+            "ACCESS_MANAGEMENT_MODE is set. Unlike before, `true` translated to `idp` no "
+            "longer only hides the controls in the web client: the API also refuses manual "
+            "grants, except emergency grants. Use ACCESS_MANAGEMENT_MODE `mixed` to keep "
+            "accepting manual grants through the API."
         ),
         examples=[True],
     )
@@ -1078,15 +1083,21 @@ class Config(BaseSettings):
             if provider.ROLE_MAPPING or provider.STUDY_PERMISSION_MAPPING
         ]
 
+    def _quoted_providers_with_a_mapping(self) -> str:
+        return ", ".join(repr(name) for name in self._providers_with_a_mapping())
+
     def resolve_access_management_mode(self) -> str:
         """`ui`, `mixed` or `idp`: ACCESS_MANAGEMENT_MODE, else translated from the old
         DISABLE_UI_PERMISSION_MANAGEMENT, else derived from the mappings. The translation
-        never gives `ui` while a mapping exists."""
+        never gives `ui` while a mapping exists, and never `idp` without one."""
         if self.ACCESS_MANAGEMENT_MODE is not None:
             return self.ACCESS_MANAGEMENT_MODE
+        has_mapping = self.any_oidc_mapping_is_configured()
         if self.DISABLE_UI_PERMISSION_MANAGEMENT:
-            return "idp"
-        return "mixed" if self.any_oidc_mapping_is_configured() else "ui"
+            # Without a mapping, idp mode would leave only emergency grants that run out; the
+            # old flag never closed the API, so the open `mixed` mode is the safe translation.
+            return "idp" if has_mapping else "mixed"
+        return "mixed" if has_mapping else "ui"
 
     def is_ui_permission_management_disabled(self) -> bool:
         """For the web client: hide the controls for managing rights, which is the case
@@ -1101,15 +1112,27 @@ class Config(BaseSettings):
                 "DISABLE_UI_PERMISSION_MANAGEMENT is deprecated and ignored, because "
                 "ACCESS_MANAGEMENT_MODE is set. Remove DISABLE_UI_PERMISSION_MANAGEMENT."
             ]
-        if self.DISABLE_UI_PERMISSION_MANAGEMENT:
+        if self.DISABLE_UI_PERMISSION_MANAGEMENT and self.any_oidc_mapping_is_configured():
             # The old flag only hid the controls in the web client; idp mode also closes the
             # API, so operators who relied on API access must learn about it here.
             return [
-                "DISABLE_UI_PERMISSION_MANAGEMENT is deprecated and now means "
-                "ACCESS_MANAGEMENT_MODE=idp. Unlike before, idp mode also refuses manual grants "
-                "through the API, except emergency grants. Set ACCESS_MANAGEMENT_MODE=idp to "
-                "keep this, or ACCESS_MANAGEMENT_MODE=mixed to keep accepting manual grants "
-                "through the API (the web client then shows the controls for managing rights)."
+                "DISABLE_UI_PERMISSION_MANAGEMENT=true is deprecated and became "
+                "ACCESS_MANAGEMENT_MODE=idp, because the OIDC provider(s) "
+                f"{self._quoted_providers_with_a_mapping()} map groups to rights. Unlike "
+                "before, idp mode also refuses manual grants through the API, except emergency "
+                "grants. Set ACCESS_MANAGEMENT_MODE=idp to keep this, or "
+                "ACCESS_MANAGEMENT_MODE=mixed to keep accepting manual grants through the API "
+                "(the web client then shows the controls for managing rights)."
+            ]
+        if self.DISABLE_UI_PERMISSION_MANAGEMENT:
+            return [
+                "DISABLE_UI_PERMISSION_MANAGEMENT=true is deprecated and became "
+                "ACCESS_MANAGEMENT_MODE=mixed, not idp, because no OIDC provider maps groups to "
+                "rights (ROLE_MAPPING or STUDY_PERMISSION_MAPPING): in idp mode nobody could "
+                "then get lasting rights. Rights are managed in MedLog, and the web client now "
+                "shows the controls for managing them again. Replace the setting with "
+                "ACCESS_MANAGEMENT_MODE=mixed, or ACCESS_MANAGEMENT_MODE=idp together with a "
+                "mapping."
             ]
         return [
             "DISABLE_UI_PERMISSION_MANAGEMENT is deprecated. Replace it with "
@@ -1133,13 +1156,23 @@ class Config(BaseSettings):
 
     @model_validator(mode="after")
     def validate_access_management_mode(self: Self):
-        providers = self._providers_with_a_mapping()
-        if self.ACCESS_MANAGEMENT_MODE == "ui" and providers:
+        has_mapping = self.any_oidc_mapping_is_configured()
+        if self.ACCESS_MANAGEMENT_MODE == "ui" and has_mapping:
             raise ValueError(
                 "ACCESS_MANAGEMENT_MODE is 'ui', but the OIDC provider(s) "
-                f"{', '.join(repr(name) for name in providers)} map groups to rights "
+                f"{self._quoted_providers_with_a_mapping()} map groups to rights "
                 "(ROLE_MAPPING or STUDY_PERMISSION_MAPPING). Set ACCESS_MANAGEMENT_MODE to "
                 "'mixed' or 'idp', or remove the mappings."
+            )
+        if self.ACCESS_MANAGEMENT_MODE == "idp" and not has_mapping:
+            # idp mode refuses every manual grant except emergency grants that run out, so
+            # without a mapping nobody could get lasting rights.
+            raise ValueError(
+                "ACCESS_MANAGEMENT_MODE is 'idp', but no OIDC provider maps groups to rights "
+                "(ROLE_MAPPING or STUDY_PERMISSION_MAPPING). In idp mode MedLog refuses manual "
+                "grants except time limited emergency grants, so nobody could get lasting "
+                "rights. Add a mapping to an OIDC provider in AUTH_OIDC_PROVIDERS, or set "
+                "ACCESS_MANAGEMENT_MODE to 'mixed' or 'ui' to manage rights in MedLog."
             )
         return self
 

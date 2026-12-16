@@ -50,15 +50,17 @@ def _provider(**mapping):
         (dict(mode="ui"), "ui"),
         (dict(mode="mixed"), "mixed"),
         (dict(mode="mixed", providers=[_provider(**ROLE_MAPPING)]), "mixed"),
-        (dict(mode="idp"), "idp"),
+        (dict(mode="idp", providers=[_provider(**ROLE_MAPPING)]), "idp"),
         (dict(mode="idp", providers=[_provider(**STUDY_MAPPING)]), "idp"),
         (dict(), "ui"),
         (dict(providers=[_provider()]), "ui"),
         (dict(providers=[_provider(**ROLE_MAPPING)]), "mixed"),
         (dict(providers=[_provider(**STUDY_MAPPING)]), "mixed"),
         (dict(providers=[_provider(ENABLED=False, **ROLE_MAPPING)]), "mixed"),
-        (dict(disable_ui=True), "idp"),
+        (dict(disable_ui=True), "mixed"),
+        (dict(disable_ui=True, providers=[_provider()]), "mixed"),
         (dict(disable_ui=True, providers=[_provider(**ROLE_MAPPING)]), "idp"),
+        (dict(disable_ui=True, providers=[_provider(**STUDY_MAPPING)]), "idp"),
         (dict(disable_ui=False), "ui"),
         (dict(disable_ui=False, providers=[_provider(**ROLE_MAPPING)]), "mixed"),
         (dict(mode="mixed", disable_ui=True), "mixed"),
@@ -67,15 +69,17 @@ def _provider(**mapping):
         "ui",
         "mixed",
         "mixed-with-mapping",
-        "idp",
-        "idp-with-mapping",
+        "idp-with-role-mapping",
+        "idp-with-study-mapping",
         "unset",
         "unset-provider-without-mapping",
         "unset-role-mapping",
         "unset-study-mapping",
         "unset-mapping-of-a-provider-not-marked-enabled",
-        "old-true",
-        "old-true-with-mapping",
+        "old-true-without-provider",
+        "old-true-provider-without-mapping",
+        "old-true-with-role-mapping",
+        "old-true-with-study-mapping",
         "old-false",
         "old-false-with-mapping",
         "new-setting-wins-over-the-old",
@@ -92,13 +96,17 @@ def test_access_management_mode_follows_the_setting_and_translates_the_old_one(s
     "settings, expected_warning",
     [
         (dict(), None),
-        (dict(disable_ui=True), "ACCESS_MANAGEMENT_MODE=idp"),
+        (dict(disable_ui=True), "ACCESS_MANAGEMENT_MODE=mixed"),
+        (
+            dict(disable_ui=True, providers=[_provider(**ROLE_MAPPING)]),
+            "ACCESS_MANAGEMENT_MODE=idp",
+        ),
         (
             dict(disable_ui=False, providers=[_provider(**ROLE_MAPPING)]),
             "ACCESS_MANAGEMENT_MODE=mixed",
         ),
         (dict(disable_ui=False), "ACCESS_MANAGEMENT_MODE=ui"),
-        (dict(mode="idp", disable_ui=False), "ignored"),
+        (dict(mode="mixed", disable_ui=True), "ignored"),
     ],
 )
 def test_old_permission_management_setting_names_its_replacement(settings, expected_warning):
@@ -114,19 +122,42 @@ def test_old_permission_management_setting_names_its_replacement(settings, expec
         assert expected_warning in warning
 
 
+def _permission_management_warning(config: Config) -> str:
+    [warning] = [
+        warning
+        for warning in config.get_config_deprecation_warnings()
+        if "DISABLE_UI_PERMISSION_MANAGEMENT" in warning
+    ]
+    return warning
+
+
 def test_old_setting_true_warns_that_the_api_now_refuses_manual_grants_too():
     """The old flag only hid the controls in the web client while the API kept accepting
     grants. Its translation `idp` closes the API as well, so the warning must not promise
     unchanged behaviour and must name `mixed` as the way to keep the API open."""
-    [warning] = [
-        warning
-        for warning in _config(disable_ui=True).get_config_deprecation_warnings()
-        if "DISABLE_UI_PERMISSION_MANAGEMENT" in warning
-    ]
+    warning = _permission_management_warning(
+        _config(disable_ui=True, providers=[_provider(**ROLE_MAPPING)])
+    )
+    assert "became ACCESS_MANAGEMENT_MODE=idp" in warning
+    assert PROVIDER["PROVIDER_DISPLAY_NAME"] in warning
     assert "keeps the current behaviour" not in warning
     assert "refuses manual grants through the API" in warning
     assert "emergency grants" in warning
     assert "ACCESS_MANAGEMENT_MODE=mixed" in warning
+
+
+@pytest.mark.parametrize(
+    "providers", [[], [_provider()]], ids=["no-provider", "provider-without-mapping"]
+)
+def test_old_setting_true_without_a_mapping_becomes_mixed_and_says_why(providers):
+    """idp mode without a mapping would leave nobody able to get lasting rights, so the old
+    flag becomes the open `mixed` mode, and the operator learns why it is not idp."""
+    config = _config(disable_ui=True, providers=providers)
+    assert get_access_management_mode(config) == AccessManagementMode.MIXED
+    warning = _permission_management_warning(config)
+    assert "became ACCESS_MANAGEMENT_MODE=mixed, not idp" in warning
+    assert "no OIDC provider maps groups to rights" in warning
+    assert "ROLE_MAPPING" in warning and "STUDY_PERMISSION_MAPPING" in warning
 
 
 @pytest.mark.parametrize(
@@ -145,6 +176,26 @@ def test_explicit_ui_mode_with_a_group_mapping_stops_the_start(providers):
     assert "ACCESS_MANAGEMENT_MODE" in message
     assert providers[-1]["PROVIDER_DISPLAY_NAME"] in message
     assert "'mixed'" in message and "'idp'" in message
+
+
+@pytest.mark.parametrize(
+    "providers", [[], [_provider()]], ids=["no-provider", "provider-without-mapping"]
+)
+def test_explicit_idp_mode_without_a_group_mapping_stops_the_start(providers):
+    with pytest.raises(ValidationError) as error:
+        _config(mode="idp", providers=providers)
+    message = str(error.value)
+    assert "ACCESS_MANAGEMENT_MODE is 'idp'" in message
+    assert "ROLE_MAPPING" in message and "STUDY_PERMISSION_MAPPING" in message
+    assert "'mixed'" in message and "'ui'" in message
+
+
+def test_explicit_idp_mode_starts_with_a_mapping_on_any_provider():
+    config = _config(
+        mode="idp",
+        providers=[_provider(), _provider(PROVIDER_DISPLAY_NAME="Second IdP", **STUDY_MAPPING)],
+    )
+    assert get_access_management_mode(config) == AccessManagementMode.IDP
 
 
 def test_explicit_ui_mode_without_mappings_starts():

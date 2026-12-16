@@ -435,7 +435,7 @@ BRANDING_SUPPORT_EMAIL_ADDRESS: support@example.com
 
 ## `ACCESS_MANAGEMENT_MODE`
 
-Where rights are managed. `ui`: only in MedLog; a ROLE_MAPPING or STUDY_PERMISSION_MAPPING of an OIDC provider is then a startup error. `mixed`: rights from the identity provider's groups and rights given in MedLog side by side. `idp`: the identity provider manages rights; MedLog refuses manual grants except a time limited emergency grant by an administrator (see ACCESS_BREAK_GLASS_MAX_DAYS). Unset: `mixed` when any OIDC provider has a mapping, else `ui`. The groups named by ADMIN_ROLE_NAME and USERMANAGER_ROLE_NAME give their role in every mode.
+Where rights are managed. `ui`: only in MedLog; a ROLE_MAPPING or STUDY_PERMISSION_MAPPING of an OIDC provider is then a startup error. `mixed`: rights from the identity provider's groups and rights given in MedLog side by side. `idp`: the identity provider manages rights; MedLog refuses manual grants except a time limited emergency grant by an administrator (see ACCESS_BREAK_GLASS_MAX_DAYS). `idp` needs a ROLE_MAPPING or STUDY_PERMISSION_MAPPING on at least one OIDC provider and is a startup error without one, because nobody could then get lasting rights; use `mixed` or `ui` instead. Unset: `mixed` when any OIDC provider has a mapping, else `ui`. The groups named by ADMIN_ROLE_NAME and USERMANAGER_ROLE_NAME give their role in every mode.
 
 | Property | Value |
 |---|---|
@@ -483,7 +483,7 @@ ACCESS_BREAK_GLASS_MAX_DAYS: 7
 
 ## `DISABLE_UI_PERMISSION_MANAGEMENT`
 
-Deprecated, use ACCESS_MANAGEMENT_MODE. `true` means `idp`; `false` means `mixed` when any OIDC provider has a mapping, else `ui`. Ignored when ACCESS_MANAGEMENT_MODE is set. Unlike before, `true` (`idp`) no longer only hides the controls in the web client: the API also refuses manual grants, except emergency grants. Use ACCESS_MANAGEMENT_MODE `mixed` to keep accepting manual grants through the API.
+Deprecated, use ACCESS_MANAGEMENT_MODE. `true` means `idp` when any OIDC provider has a ROLE_MAPPING or STUDY_PERMISSION_MAPPING, else `mixed`, because `idp` without a mapping would leave nobody able to get lasting rights. `false` means `mixed` when any OIDC provider has a mapping, else `ui`. Ignored when ACCESS_MANAGEMENT_MODE is set. Unlike before, `true` translated to `idp` no longer only hides the controls in the web client: the API also refuses manual grants, except emergency grants. Use ACCESS_MANAGEMENT_MODE `mixed` to keep accepting manual grants through the API.
 
 | Property | Value |
 |---|---|
