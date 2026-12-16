@@ -32,6 +32,7 @@ from medlogserver.access.resolver import EffectiveAccess, as_naive_utc
 from medlogserver.access.roles import ROLES, GrantScope, GrantSource, RoleDefinition, RoleKey
 from medlogserver.access.token_scope import (
     assert_token_may_give_up_own_grant,
+    raise_if_token_scope_withholds_global_capability,
     token_scope_refusal_of_giving_up_own_grant,
 )
 from medlogserver.db.access_grant import AccessGrantCRUD, GrantVisibility
@@ -96,6 +97,12 @@ def is_grant_visible(visibility: Optional[GrantVisibility], grant: AccessGrant) 
     return grant.study_id is not None and grant.study_id in visibility.managed_study_ids
 
 
+def _may_revoke_grant_of_someone_else(access: EffectiveAccess, grant: AccessGrant) -> bool:
+    if grant.scope == GrantScope.STUDY:
+        return access.has_study(Capability.ACCESS_MANAGE, grant.study_id)
+    return access.has_global(Capability.ACCESS_GRANT_GLOBAL)
+
+
 def revocation_refusal(context: AccessContext, grant: AccessGrant) -> Optional[DenialReason]:
     """Why the caller can not revoke the grant, or `None`, by the rules of `revoke_grant`.
     The last active administrator is only checked when revoking (it needs the database)."""
@@ -108,11 +115,12 @@ def revocation_refusal(context: AccessContext, grant: AccessGrant) -> Optional[D
             context, grant.scope, grant.study_id
         )
         return token_refusal.reason if token_refusal is not None else None
-    if grant.scope == GrantScope.STUDY:
-        allowed = context.access.has_study(Capability.ACCESS_MANAGE, grant.study_id)
-    else:
-        allowed = context.access.has_global(Capability.ACCESS_GRANT_GLOBAL)
-    return None if allowed else DenialReason.MISSING_CAPABILITY
+    if _may_revoke_grant_of_someone_else(context.access, grant):
+        return None
+    owner_access = context.access_without_token_scope
+    if owner_access is not None and _may_revoke_grant_of_someone_else(owner_access, grant):
+        return DenialReason.TOKEN_SCOPE
+    return DenialReason.MISSING_CAPABILITY
 
 
 # ── refusals ──────────────────────────────────────────────────────────────────
@@ -160,6 +168,11 @@ def _assert_emergency_grant_if_idp_mode(
     if mode != AccessManagementMode.IDP:
         return False
     if not check.has_global(Capability.ACCESS_GRANT_GLOBAL):
+        # An administrator whose API token withholds the right must hear that the token is
+        # the reason, not that only administrators may do this.
+        raise_if_token_scope_withholds_global_capability(
+            check.context, Capability.ACCESS_GRANT_GLOBAL
+        )
         raise errors.managed_by_identity_provider(
             "Rechte werden auf dieser Instanz über den Identity Provider verwaltet. Einen "
             "Notfallzugang kann nur die Administration vergeben."
@@ -359,6 +372,20 @@ def _assert_revocable_source(grant: AccessGrant) -> None:
         )
 
 
+def _assert_may_revoke_grant_of_someone_else(check: InHandlerCheck, grant: AccessGrant) -> None:
+    if grant.scope == GrantScope.STUDY:
+        check.require_study(Capability.ACCESS_MANAGE, grant.study_id)
+    else:
+        check.require_global(Capability.ACCESS_GRANT_GLOBAL)
+
+
+def _is_hidden_only_by_token_scope(context: AccessContext, grant: AccessGrant) -> bool:
+    owner_access = context.access_without_token_scope
+    return owner_access is not None and is_grant_visible(
+        grant_visibility(owner_access, context.user_id), grant
+    )
+
+
 async def revoke_grant(
     check: InHandlerCheck,
     grant_id: uuid.UUID,
@@ -374,6 +401,10 @@ async def revoke_grant(
     if grant is None or not is_grant_visible(
         grant_visibility(context.access, context.user_id), grant
     ):
+        if grant is not None and _is_hidden_only_by_token_scope(context, grant):
+            # The owner of the API token sees the grant: the capability check names the
+            # token as the reason, instead of claiming the grant does not exist.
+            _assert_may_revoke_grant_of_someone_else(check, grant)
         # the same answer for a missing grant and one the caller may not see
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Dieses Recht gibt es nicht (mehr)."
@@ -384,10 +415,8 @@ async def revoke_grant(
         # limited to reading or to other studies.
         assert_token_may_give_up_own_grant(context, grant.scope, grant.study_id)
         check.mark_checked()
-    elif grant.scope == GrantScope.STUDY:
-        check.require_study(Capability.ACCESS_MANAGE, grant.study_id)
     else:
-        check.require_global(Capability.ACCESS_GRANT_GLOBAL)
+        _assert_may_revoke_grant_of_someone_else(check, grant)
     target = await user_crud.get(grant.user_id, show_deactivated=True)
     if (
         grant.role == RoleKey.ADMIN

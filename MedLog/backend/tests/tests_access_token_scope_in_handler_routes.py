@@ -1,8 +1,9 @@
 """Restricted API tokens on the `in_handler` routes, in-process.
 
-Giving up an own role needs no capability, so the limits the resolver puts on a token do not
-reach it. These tests send it with a read, an export and a study-limited token of an
-administrator.
+These routes decide in the handler which right a request needs, and some of their branches
+need no capability at all (giving up an own role). The resolver only limits capabilities, so
+every state change of these routes is sent here with a read, an export and a study-limited
+token of an administrator.
 
 The real routers run with an access context built by the real `load_access_context`. The CRUDs
 are fakes that only offer reading methods; a refused request that still tried to write would
@@ -21,6 +22,7 @@ from fastapi.testclient import TestClient
 from medlogserver.access.context import get_access_context, load_access_context
 from medlogserver.access.errors import AccessDenied, access_denied_handler
 from medlogserver.access.grants import is_grant_visible
+from medlogserver.access.mode import AccessManagementMode
 from medlogserver.access.resolver import TokenPreset, TokenScope
 from medlogserver.access.roles import GrantScope, GrantSource, RoleKey
 from medlogserver.api.routes import routes_access, routes_study, routes_user_management
@@ -178,6 +180,174 @@ def _assert_token_refusal(response, token_scope: TokenScope):
     assert body["reason"] == "token_scope", body
     assert body["token_preset"] == str(token_scope.preset), body
     assert "API-Token" in body["detail"], body
+
+
+def _grant_request(role, scope, study_id=None, **fields):
+    body = {"user_id": str(OTHER_USER_ID), "role": role, "scope": scope, **fields}
+    if study_id is not None:
+        body["study_id"] = str(study_id)
+    return body
+
+
+# (label, method, path, request arguments, whether a token limited to study A may do it)
+STATE_CHANGES = [
+    (
+        "grant a role on study A",
+        "POST",
+        "/api/access/grants",
+        {"json": _grant_request(RoleKey.VIEWER, GrantScope.STUDY, STUDY_A)},
+        True,
+    ),
+    (
+        "grant a role on study B",
+        "POST",
+        "/api/access/grants",
+        {"json": _grant_request(RoleKey.VIEWER, GrantScope.STUDY, STUDY_B)},
+        False,
+    ),
+    (
+        "grant a role on all studies",
+        "POST",
+        "/api/access/grants",
+        {"json": _grant_request(RoleKey.EXPORTER, GrantScope.ALL_STUDIES)},
+        False,
+    ),
+    (
+        "grant an instance role",
+        "POST",
+        "/api/access/grants",
+        {"json": _grant_request(RoleKey.USER_MANAGER, GrantScope.INSTANCE)},
+        False,
+    ),
+    (
+        "revoke a role of someone else on study A",
+        "DELETE",
+        f"/api/access/grants/{OTHER_USER_GRANT_ON_A.id}",
+        {},
+        True,
+    ),
+    (
+        "revoke a role of someone else on study B",
+        "DELETE",
+        f"/api/access/grants/{OTHER_USER_GRANT_ON_B.id}",
+        {},
+        False,
+    ),
+    (
+        "change the profile of someone else",
+        "PATCH",
+        f"/api/user/{OTHER_USER_ID}",
+        {"json": {"display_name": "Neuer Name"}},
+        False,
+    ),
+    (
+        "deactivate an account",
+        "PUT",
+        f"/api/user/{OTHER_USER_ID}/deactivated",
+        {"json": {"deactivated": True}},
+        False,
+    ),
+    (
+        "set the password of someone else",
+        "PUT",
+        f"/api/user/{OTHER_USER_ID}/password",
+        {"data": {"new_password": "never-set-4711", "new_password_repeated": "never-set-4711"}},
+        False,
+    ),
+    (
+        "revoke an API token of someone else",
+        "DELETE",
+        f"/api/user/{OTHER_USER_ID}/api-token/{uuid.uuid4()}",
+        {},
+        False,
+    ),
+    (
+        "create a study",
+        "POST",
+        "/api/study",
+        {"json": {"display_name": "Neue Studie"}},
+        False,
+    ),
+    (
+        "change the key of study A",
+        "PATCH",
+        f"/api/study/{STUDY_A}",
+        {"json": {"key": "neuer-schluessel"}, "params": {"confirm_key_change": "true"}},
+        False,
+    ),
+    (
+        "change study B",
+        "PATCH",
+        f"/api/study/{STUDY_B}",
+        {"json": {"display_name": "Umbenannte Studie"}},
+        False,
+    ),
+    (
+        "clone study A",
+        "POST",
+        f"/api/study/{STUDY_A}/clone",
+        {"json": {"display_name": "Kopie von Studie A"}},
+        False,
+    ),
+]
+
+
+def _refused_cases():
+    for token_label, token_scope in RESTRICTED_TOKENS.items():
+        for label, method, path, request_arguments, allowed_inside_study_a in STATE_CHANGES:
+            if token_scope is TOKEN_LIMITED_TO_STUDY_A and allowed_inside_study_a:
+                continue
+            yield pytest.param(
+                token_scope, method, path, request_arguments, id=f"{token_label}: {label}"
+            )
+
+
+@pytest.mark.parametrize("token_scope, method, path, request_arguments", list(_refused_cases()))
+def test_restricted_token_can_not_change_what_its_owner_may_change(
+    token_scope, method, path, request_arguments
+):
+    grant_crud = _FakeGrantCRUD()
+    response = _client(token_scope, grant_crud).request(method, path, **request_arguments)
+    _assert_token_refusal(response, token_scope)
+    assert grant_crud.revoked_grant_ids == []
+
+
+@pytest.mark.parametrize("token_scope", RESTRICTED_TOKENS.values(), ids=RESTRICTED_TOKENS.keys())
+def test_restricted_token_can_not_read_the_audit_log_of_the_instance(token_scope):
+    response = _client(token_scope, _FakeGrantCRUD()).get("/api/access/audit")
+    _assert_token_refusal(response, token_scope)
+
+
+def test_token_limited_to_a_study_may_revoke_roles_of_others_on_that_study():
+    grant_crud = _FakeGrantCRUD()
+    client = _client(TOKEN_LIMITED_TO_STUDY_A, grant_crud)
+    response = client.delete(f"/api/access/grants/{OTHER_USER_GRANT_ON_A.id}")
+    assert response.status_code == 204, response.text
+    assert grant_crud.revoked_grant_ids == [OTHER_USER_GRANT_ON_A.id]
+
+
+def test_restricted_token_still_answers_404_for_a_grant_that_does_not_exist():
+    client = _client(TOKEN_LIMITED_TO_STUDY_A, _FakeGrantCRUD())
+    assert client.delete(f"/api/access/grants/{uuid.uuid4()}").status_code == 404
+
+
+def test_emergency_grant_refused_by_the_token_names_the_token_in_idp_mode(monkeypatch):
+    """The owner is an administrator and may give emergency access; their token may not."""
+    monkeypatch.setattr(
+        routes_access, "get_access_management_mode", lambda: AccessManagementMode.IDP
+    )
+    request = _grant_request(
+        RoleKey.VIEWER,
+        GrantScope.STUDY,
+        STUDY_A,
+        reason="Notfall",
+        expires_at=(datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=1)).isoformat(),
+    )
+    response = _client(TOKEN_LIMITED_TO_STUDY_A, _FakeGrantCRUD()).post(
+        "/api/access/grants", json=request
+    )
+    _assert_token_refusal(response, TOKEN_LIMITED_TO_STUDY_A)
+    assert response.json()["missing_capability"] == "access.grant_global"
 
 
 # ── giving up own roles ───────────────────────────────────────────────────────
