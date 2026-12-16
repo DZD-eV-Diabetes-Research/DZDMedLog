@@ -83,6 +83,22 @@ def _job_state(study: StudyWithExport, job_id: str) -> str:
     return job["state"]
 
 
+def _describe_running_ad_hoc_jobs() -> str:
+    """The runner takes no new job while an earlier one still runs, so a slow job of another
+    test looks like an export task the worker ignores. Naming it points at the real cause."""
+    running = [
+        job
+        for job in req("api/debug/worker/job", q={"filter_job_state": "running"})
+        if not job["interval_params"]
+    ]
+    if not running:
+        return "No ad-hoc job is running at the moment."
+    described = ", ".join(
+        f"{job['task_name']} {job['id']} (started {job['run_started_at']})" for job in running
+    )
+    return f"Ad-hoc jobs running at the moment, which may hold up the runner: {described}."
+
+
 def _assert_worker_takes_the_jobs(study_and_job: list[tuple[StudyWithExport, str]]) -> None:
     """Precondition: within two runner ticks, the worker has started on at least one job.
 
@@ -96,7 +112,8 @@ def _assert_worker_takes_the_jobs(study_and_job: list[tuple[StudyWithExport, str
         assert time.monotonic() < deadline, (
             f"precondition: the worker took none of the export jobs within {PICKUP_TICKS} ticks "
             f"of the ad-hoc job runner ({pickup_seconds:.0f} s). It is running but does not "
-            f"pick up export jobs: check the export task registration and the RUN_ADHOC_JOBS job."
+            f"pick up export jobs: check the export task registration and the RUN_ADHOC_JOBS job. "
+            f"{_describe_running_ad_hoc_jobs()}"
         )
         time.sleep(0.5)
 
