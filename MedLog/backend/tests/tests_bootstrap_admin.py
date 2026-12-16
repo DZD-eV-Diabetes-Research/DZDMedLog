@@ -200,3 +200,52 @@ def test_startup_does_not_reactivate_a_deactivated_bootstrap_admin(sqlite_databa
     assert "--reactivate" in warning
     # The Docker image has no `medlogserver` console script; only main.py runs there.
     assert "python ./main.py access grant" in warning
+
+
+def test_reactivation_command_in_idp_mode_carries_an_end_of_the_grant():
+    """The command line refuses a grant without `--expires` in idp mode, so the command the
+    startup warning shows must work there as printed."""
+    from medlogserver.access.bootstrap_admin import reactivation_command
+
+    idp_config = Config(
+        ADMIN_USER_NAME="admin",
+        ADMIN_USER_PW=PASSWORD,
+        ACCESS_MANAGEMENT_MODE="idp",
+        ACCESS_BREAK_GLASS_MAX_DAYS=3,
+        DISABLE_UI_PERMISSION_MANAGEMENT=None,
+        AUTH_OIDC_TOKEN_STORAGE_SECRET="test-storage-secret",
+        AUTH_OIDC_PROVIDERS=[
+            {
+                "PROVIDER_DISPLAY_NAME": "Bootstrap IdP",
+                "CONFIGURATION_ENDPOINT": (
+                    "https://idp.example.com/.well-known/openid-configuration"
+                ),
+                "CLIENT_ID": "medlog",
+                "CLIENT_SECRET": "secret",
+                "ROLE_MAPPING": {"group": ["admin"]},
+            }
+        ],
+    )
+
+    command = reactivation_command(idp_config, "admin")
+
+    assert "--reactivate" in command
+    assert "--expires" in command and "at most 3 days ahead" in command
+
+
+def test_reactivation_command_outside_idp_mode_needs_no_end_of_the_grant():
+    from medlogserver.access.bootstrap_admin import reactivation_command
+
+    command = reactivation_command(
+        Config(
+            ADMIN_USER_NAME="admin",
+            ADMIN_USER_PW=PASSWORD,
+            ACCESS_MANAGEMENT_MODE="ui",
+            DISABLE_UI_PERMISSION_MANAGEMENT=None,
+            AUTH_OIDC_PROVIDERS=[],
+        ),
+        "admin",
+    )
+
+    assert command.endswith("--reactivate")
+    assert "--expires" not in command

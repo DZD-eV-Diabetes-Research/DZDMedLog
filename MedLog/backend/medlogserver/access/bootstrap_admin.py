@@ -7,6 +7,11 @@ previous account keeps its login and other grants, but not the config admin gran
 """
 
 from medlogserver.access.audit import audit_event_without_user, grant_audit_fields
+from medlogserver.access.mode import (
+    AccessManagementMode,
+    get_access_management_mode,
+    get_break_glass_max_days,
+)
 from medlogserver.access.roles import GrantScope, GrantSource, RoleKey
 from medlogserver.config import Config
 from medlogserver.log import get_logger
@@ -36,10 +41,24 @@ async def ensure_bootstrap_admin(config: Config, user_crud, grant_crud) -> User:
         # the way back in.
         log.warning(
             f"The administrator account '{admin.user_name}' (ADMIN_USER_NAME) is deactivated "
-            f"and can not log in. To reactivate it run inside the container: python ./main.py "
-            f"access grant --user {admin.user_name} --role admin --reason '<why>' --reactivate"
+            f"and can not log in. To reactivate it run inside the container: "
+            f"{reactivation_command(config, admin.user_name)}"
         )
     return admin
+
+
+def reactivation_command(config: Config, user_name: str) -> str:
+    """The command line refuses a grant without an end in idp mode, so the command shown must
+    carry one there."""
+    command = (
+        f"python ./main.py access grant --user {user_name} --role admin --reason '<why>' "
+        "--reactivate"
+    )
+    if get_access_management_mode(config) == AccessManagementMode.IDP:
+        command += (
+            f" --expires <end, ISO 8601, at most {get_break_glass_max_days(config)} days ahead>"
+        )
+    return command
 
 
 async def _get_or_create_bootstrap_account(config: Config, user_crud) -> User:
