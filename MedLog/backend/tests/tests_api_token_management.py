@@ -577,7 +577,7 @@ def test_switching_the_feature_off_rejects_managed_tokens(monkeypatch):
     def authenticate():
         return asyncio.run(
             security.get_current_user_auth(
-                request=None,
+                request=Request({"type": "http"}),
                 user_session_crud=None,
                 user_auth_crud=crud,
                 api_token=credentials,
