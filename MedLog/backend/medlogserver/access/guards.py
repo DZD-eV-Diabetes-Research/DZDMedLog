@@ -365,8 +365,8 @@ class in_handler(AccessRule):
 
 def _in_handler_parameter_names(endpoint: Callable) -> List[str]:
     names = []
-    for name, param in inspect.signature(endpoint).parameters.items():
-        dependency = getattr(param.default, "dependency", None)
+    for name, parameter in inspect.signature(endpoint).parameters.items():
+        dependency = getattr(parameter.default, "dependency", None)
         if isinstance(dependency, in_handler):
             names.append(name)
     return names
@@ -492,10 +492,10 @@ def _iter_api_routes(
 
 def _rules_of(dependant) -> List[AccessRule]:
     found: List[AccessRule] = []
-    for sub in dependant.dependencies:
-        if isinstance(sub.call, AccessRule):
-            found.append(sub.call)
-        found.extend(_rules_of(sub))
+    for sub_dependant in dependant.dependencies:
+        if isinstance(sub_dependant.call, AccessRule):
+            found.append(sub_dependant.call)
+        found.extend(_rules_of(sub_dependant))
     return found
 
 

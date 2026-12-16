@@ -14,16 +14,16 @@ Evaluation:
 4. Every active user gets the virtual grants `interviewer` and `exporter` with source
    `open_access` on every open study (`Study.no_permissions`).
 5. Rights are the union of all grants.
-6. On a deactivated study, capabilities marked `blocked_when_study_deactivated` are moved from
-   `capabilities` to `suppressed_by_deactivation`.
-7. A token scope intersects the result: the preset limits the capabilities, a study list limits
+6. A token scope intersects the result: the preset limits the capabilities, a study list limits
    every source to those studies. A preset other than `full` and a study list both remove the
    instance capabilities. Without token scope the request has the full rights of the user.
+7. On a deactivated study, capabilities marked `blocked_when_study_deactivated` are moved from
+   `capabilities` to `suppressed_by_deactivation`.
 """
 
 from dataclasses import dataclass, field
 import datetime
-from typing import Dict, FrozenSet, Iterable, List, Optional, Set
+from typing import Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 import uuid
 
 from medlogserver.access.capabilities import (
@@ -217,6 +217,144 @@ def _assignment(grant: GrantInput) -> RoleAssignment:
     )
 
 
+@dataclass
+class _RolesByScope:
+    """The roles and capabilities `resolve()` collects, kept apart by the scope they apply to."""
+
+    instance_roles: List[RoleAssignment] = field(default_factory=list)
+    instance_capabilities: Set[Capability] = field(default_factory=set)
+    all_studies_roles: List[RoleAssignment] = field(default_factory=list)
+    all_studies_capabilities: Set[Capability] = field(default_factory=set)
+    per_study_roles: Dict[uuid.UUID, List[RoleAssignment]] = field(default_factory=dict)
+    per_study_capabilities: Dict[uuid.UUID, Set[Capability]] = field(default_factory=dict)
+
+
+def _no_rights() -> EffectiveAccess:
+    return EffectiveAccess(
+        user_active=False,
+        instance_roles=(),
+        instance_capabilities=frozenset(),
+        all_studies_roles=(),
+        all_studies_capabilities=frozenset(),
+        studies={},
+    )
+
+
+def _collect_roles_by_scope(
+    usable_grants: List[GrantInput], studies: Dict[uuid.UUID, StudyState]
+) -> _RolesByScope:
+    collected = _RolesByScope(
+        per_study_roles={study_id: [] for study_id in studies},
+        per_study_capabilities={study_id: set() for study_id in studies},
+    )
+    for grant in usable_grants:
+        role = ROLES[grant.role]
+        scope = GrantScope(grant.scope)
+        assignment = _assignment(grant)
+        if scope == GrantScope.INSTANCE:
+            collected.instance_roles.append(assignment)
+            collected.instance_capabilities |= role.instance_capabilities
+            # instance roles such as admin also carry study rights, on every study
+            if role.study_capabilities:
+                collected.all_studies_roles.append(assignment)
+                collected.all_studies_capabilities |= role.study_capabilities
+        elif scope == GrantScope.ALL_STUDIES:
+            collected.all_studies_roles.append(assignment)
+            collected.all_studies_capabilities |= role.study_capabilities
+        else:
+            study_id = _as_uuid(grant.study_id)
+            collected.per_study_roles[study_id].append(assignment)
+            collected.per_study_capabilities[study_id] |= role.study_capabilities
+    return collected
+
+
+def _add_all_studies_and_open_access_roles(
+    collected: _RolesByScope, studies: Dict[uuid.UUID, StudyState]
+) -> None:
+    for study_id, study in studies.items():
+        collected.per_study_roles[study_id].extend(collected.all_studies_roles)
+        collected.per_study_capabilities[study_id] |= collected.all_studies_capabilities
+        if study.no_permissions:
+            for role_key in OPEN_ACCESS_ROLES:
+                collected.per_study_roles[study_id].append(
+                    RoleAssignment(
+                        role=role_key,
+                        scope=GrantScope.STUDY,
+                        source=GrantSource.OPEN_ACCESS,
+                        study_id=study_id,
+                    )
+                )
+                collected.per_study_capabilities[study_id] |= ROLES[role_key].study_capabilities
+
+
+def _is_restricting(token_scope: Optional[TokenScope]) -> bool:
+    return token_scope is not None and not token_scope.is_unrestricted()
+
+
+def _apply_token_scope_to_instance_and_all_studies(
+    collected: _RolesByScope, token_scope: Optional[TokenScope]
+) -> None:
+    """Only the capabilities shrink, the role assignments stay as they are."""
+    if not _is_restricting(token_scope):
+        return
+    preset_capabilities = TOKEN_PRESET_STUDY_CAPABILITIES[token_scope.preset]
+    if preset_capabilities is not None:
+        collected.all_studies_capabilities &= preset_capabilities
+    if token_scope.studies is not None:
+        # a token limited to some studies does not reach "all studies"
+        collected.all_studies_capabilities = set()
+    if token_scope.preset != TokenPreset.FULL or token_scope.studies is not None:
+        # A study list says "this script works in these studies": rights over the whole
+        # instance (users, grants, new studies) would reach beyond them.
+        collected.instance_capabilities = set()
+
+
+def _apply_token_scope_to_study(
+    capabilities: Set[Capability], study_id: uuid.UUID, token_scope: Optional[TokenScope]
+) -> Set[Capability]:
+    if not _is_restricting(token_scope):
+        return capabilities
+    if token_scope.studies is not None and study_id not in token_scope.studies:
+        return set()
+    preset_capabilities = TOKEN_PRESET_STUDY_CAPABILITIES[token_scope.preset]
+    if preset_capabilities is None:
+        return capabilities
+    return capabilities & preset_capabilities
+
+
+def _apply_study_deactivation(
+    capabilities: Set[Capability], study: StudyState
+) -> Tuple[Set[Capability], Set[Capability]]:
+    """Return the effective and the suppressed capabilities of the study."""
+    if not study.deactivated:
+        return capabilities, set()
+    suppressed = capabilities & BLOCKED_WHEN_STUDY_DEACTIVATED
+    return capabilities - suppressed, suppressed
+
+
+def _access_to_study(
+    study: StudyState,
+    study_id: uuid.UUID,
+    collected: _RolesByScope,
+    token_scope: Optional[TokenScope],
+) -> Optional[StudyAccess]:
+    """`None` when nothing, not even a suppressed capability, is left on the study."""
+    capabilities = _apply_token_scope_to_study(
+        collected.per_study_capabilities[study_id], study_id, token_scope
+    )
+    capabilities, suppressed = _apply_study_deactivation(capabilities, study)
+    if not capabilities and not suppressed:
+        return None
+    return StudyAccess(
+        study_id=study_id,
+        deactivated=study.deactivated,
+        no_permissions=study.no_permissions,
+        capabilities=frozenset(capabilities),
+        suppressed_by_deactivation=frozenset(suppressed),
+        roles=tuple(collected.per_study_roles[study_id]),
+    )
+
+
 def resolve(
     *,
     user_active: bool,
@@ -225,105 +363,27 @@ def resolve(
     now: datetime.datetime,
     token_scope: Optional[TokenScope] = None,
 ) -> EffectiveAccess:
+    """Follows the evaluation steps of the module docstring, in their order."""
     studies = {_as_uuid(study.id): study for study in studies}
     if not user_active:
-        return EffectiveAccess(
-            user_active=False,
-            instance_roles=(),
-            instance_capabilities=frozenset(),
-            all_studies_roles=(),
-            all_studies_capabilities=frozenset(),
-            studies={},
-        )
-
-    usable = _usable_grants(grants, set(studies), now)
-
-    instance_roles: List[RoleAssignment] = []
-    instance_capabilities: Set[Capability] = set()
-    all_studies_roles: List[RoleAssignment] = []
-    all_studies_capabilities: Set[Capability] = set()
-    per_study_roles: Dict[uuid.UUID, List[RoleAssignment]] = {study_id: [] for study_id in studies}
-    per_study_capabilities: Dict[uuid.UUID, Set[Capability]] = {
-        study_id: set() for study_id in studies
-    }
-
-    for grant in usable:
-        role = ROLES[grant.role]
-        scope = GrantScope(grant.scope)
-        assignment = _assignment(grant)
-        if scope == GrantScope.INSTANCE:
-            instance_roles.append(assignment)
-            instance_capabilities |= role.instance_capabilities
-            if role.study_capabilities:
-                all_studies_roles.append(assignment)
-                all_studies_capabilities |= role.study_capabilities
-        elif scope == GrantScope.ALL_STUDIES:
-            all_studies_roles.append(assignment)
-            all_studies_capabilities |= role.study_capabilities
-        else:
-            study_id = _as_uuid(grant.study_id)
-            per_study_roles[study_id].append(assignment)
-            per_study_capabilities[study_id] |= role.study_capabilities
-
-    for study_id, study in studies.items():
-        per_study_roles[study_id].extend(all_studies_roles)
-        per_study_capabilities[study_id] |= all_studies_capabilities
-        if study.no_permissions:
-            for role_key in OPEN_ACCESS_ROLES:
-                per_study_roles[study_id].append(
-                    RoleAssignment(
-                        role=role_key,
-                        scope=GrantScope.STUDY,
-                        source=GrantSource.OPEN_ACCESS,
-                        study_id=study_id,
-                    )
-                )
-                per_study_capabilities[study_id] |= ROLES[role_key].study_capabilities
-
-    # token restriction
-    preset_capabilities = None
-    token_studies = None
-    if token_scope is not None and not token_scope.is_unrestricted():
-        preset_capabilities = TOKEN_PRESET_STUDY_CAPABILITIES[token_scope.preset]
-        token_studies = token_scope.studies
-        if preset_capabilities is not None:
-            all_studies_capabilities &= preset_capabilities
-        if token_studies is not None:
-            # a token limited to some studies does not reach "all studies"
-            all_studies_capabilities = set()
-        if token_scope.preset != TokenPreset.FULL or token_studies is not None:
-            # A study list says "this script works in these studies": rights over the whole
-            # instance (users, grants, new studies) would reach beyond them.
-            instance_capabilities = set()
+        return _no_rights()
+    usable_grants = _usable_grants(grants, set(studies), now)
+    collected = _collect_roles_by_scope(usable_grants, studies)
+    _add_all_studies_and_open_access_roles(collected, studies)
+    _apply_token_scope_to_instance_and_all_studies(collected, token_scope)
 
     study_results: Dict[uuid.UUID, StudyAccess] = {}
     for study_id, study in studies.items():
-        capabilities = per_study_capabilities[study_id]
-        if token_studies is not None and study_id not in token_studies:
-            capabilities = set()
-        if preset_capabilities is not None:
-            capabilities = capabilities & preset_capabilities
-        suppressed: Set[Capability] = set()
-        if study.deactivated:
-            suppressed = capabilities & BLOCKED_WHEN_STUDY_DEACTIVATED
-            capabilities = capabilities - suppressed
-        if not capabilities and not suppressed:
-            continue
-        study_results[study_id] = StudyAccess(
-            study_id=study_id,
-            deactivated=study.deactivated,
-            no_permissions=study.no_permissions,
-            capabilities=frozenset(capabilities),
-            suppressed_by_deactivation=frozenset(suppressed),
-            roles=tuple(per_study_roles[study_id]),
-        )
+        study_access = _access_to_study(study, study_id, collected, token_scope)
+        if study_access is not None:
+            study_results[study_id] = study_access
 
     return EffectiveAccess(
         user_active=True,
-        instance_roles=tuple(instance_roles),
-        instance_capabilities=frozenset(instance_capabilities),
-        all_studies_roles=tuple(all_studies_roles),
-        all_studies_capabilities=frozenset(all_studies_capabilities),
+        instance_roles=tuple(collected.instance_roles),
+        instance_capabilities=frozenset(collected.instance_capabilities),
+        all_studies_roles=tuple(collected.all_studies_roles),
+        all_studies_capabilities=frozenset(collected.all_studies_capabilities),
         studies=study_results,
     )
 
