@@ -9,6 +9,8 @@ import pytest
 
 from medlogserver.config import Config
 
+pytestmark = pytest.mark.no_live_server
+
 
 def build_config(**overrides):
     """Build a Config with the URL settings under test passed explicitly.

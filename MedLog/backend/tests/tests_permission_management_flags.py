@@ -23,6 +23,8 @@ from medlogserver.model.study import Study, StudyApiRead
 
 pytestmark = pytest.mark.no_live_server
 
+pytestmark = pytest.mark.no_live_server
+
 
 def _provider(**overrides) -> dict:
     """A minimally valid OIDC provider config, with the mapping under test patched in."""
