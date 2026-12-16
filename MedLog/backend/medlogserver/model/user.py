@@ -117,22 +117,22 @@ class _UserWithName(UserBase, table=False):
 
 class UserCreate(_UserWithName, UserUpdateByAdmin, table=False):
     id: Optional[uuid.UUID] = Field(default_factory=uuid.uuid4)
+    expected_auth_source: Optional[Literal["local", "oidc"]] = Field(default=None)
 
     @classmethod
-    def from_oidc_userinfo(cls, oidc_userinfo: UserInfoOidc) -> Self:
-        oidc_provider_config = next(
-            oidc_config
-            for oidc_config in config.AUTH_OIDC_PROVIDERS
-            if oidc_config.get_provider_name_slug() == oidc_userinfo.provider_slug
+    def from_oidc_userinfo(
+        cls,
+        oidc_userinfo: UserInfoOidc,
+        oidc_provider_config: "Config.OpenIDConnectProvider",
+    ) -> Self:
+        return cls(
+            user_name=oidc_provider_config.get_medlog_user_name(
+                oidc_userinfo.preferred_username
+            ),
+            display_name=oidc_userinfo.name,
+            email=oidc_userinfo.email,
+            expected_auth_source="oidc",
         )
-        user_name = oidc_userinfo.preferred_username
-        if oidc_provider_config.PREFIX_USERNAME_WITH_PROVIDER_SLUG:
-            user_name = f"{oidc_userinfo.provider_slug}_{user_name}"
-        userdata = {}
-        userdata["user_name"] = user_name
-        userdata["display_name"] = oidc_userinfo.name
-        userdata["email"] = oidc_userinfo.email
-        return cls(**userdata)
 
 
 class User(_UserWithName, UserUpdateByAdmin, TimestampModel, table=True):
@@ -152,5 +152,5 @@ class User(_UserWithName, UserUpdateByAdmin, TimestampModel, table=True):
     expected_auth_source: Optional[str] = Field(
         default=None,
         max_length=16,
-        description="How this account is expected to log in: `local` or `oidc`. Set when an account is created in advance for a user who will log in via an OpenID Connect provider. `null` if not set.",
+        description="How this account is expected to log in: `local` or `oidc`. `oidc` for accounts created at their first OpenID Connect login and for accounts created in advance (pre-registered) for someone who will log in through an OpenID Connect provider. `null` if not set.",
     )

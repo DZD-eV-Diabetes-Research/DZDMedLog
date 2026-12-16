@@ -1361,7 +1361,7 @@ Apply ROLE_MAPPING and STUDY_PERMISSION_MAPPING again whenever MedLog renews the
 
 ### `AUTH_OIDC_PROVIDERS[*].PREFIX_USERNAME_WITH_PROVIDER_SLUG`
 
-If True, the provider's URL-safe slug is prepended to usernames from this provider (e.g. 'keycloak__john.doe'). Prevents username collisions when multiple OIDC providers are configured and users from different providers could share the same username.
+If True, the provider's URL-safe slug is prepended to usernames from this provider (e.g. 'keycloak_john.doe'). An account created in advance for a user of this provider needs this prefix in its user name too. Prevents username collisions when multiple OIDC providers are configured and users from different providers could share the same username.
 
 | Property | Value |
 |---|---|

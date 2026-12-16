@@ -702,6 +702,13 @@ class Config(BaseSettings):
         def get_provider_name_slug(self):
             return slugify_string(self.PROVIDER_DISPLAY_NAME)
 
+        def get_medlog_user_name(self, preferred_username: str) -> str:
+            """The MedLog user name of an account of this provider. Accounts are linked to
+            the identity provider by this name, at the first login and at every later one."""
+            if self.PREFIX_USERNAME_WITH_PROVIDER_SLUG:
+                return f"{self.get_provider_name_slug()}_{preferred_username}"
+            return preferred_username
+
         AUTO_LOGIN: Optional[bool] = Field(
             default=False,
             description=(
@@ -847,7 +854,7 @@ class Config(BaseSettings):
             default=False,
             description=(
                 "If True, the provider's URL-safe slug is prepended to usernames from this provider "
-                "(e.g. 'keycloak__john.doe'). "
+                "(e.g. 'keycloak_john.doe'). An account created in advance for a user of this provider needs this prefix in its user name too. "
                 "Prevents username collisions when multiple OIDC providers are configured "
                 "and users from different providers could share the same username."
             ),

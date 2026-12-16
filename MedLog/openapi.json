@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MedLog REST API",
-    "version": "1.0.13b2.post1.dev15+ge9082f8cc.d20261215"
+    "version": "1.0.13b2.post1.dev20+g09fcb7ae6.d20261216"
   },
   "paths": {
     "/api/health": {
@@ -826,7 +826,7 @@
           "User Admin"
         ],
         "summary": "Create Local User",
-        "description": "Creates a new account in the local user database, with a password login if `password` is given. The new account is active and holds no rights: rights are given through `/api/access/grants`. An existing user name answers 409. Needs `user.manage` (user management, admin).",
+        "description": "Creates a new account in the local user database, with a password login if `password` is given. The new account is active and holds no rights: rights are given through `/api/access/grants`. With `expected_auth_source` `oidc` the account is created in advance for someone who will log in through an OpenID Connect provider: the first login with that user name uses this account and its rights, also when the provider does not create accounts automatically. An existing user name answers 409. Needs `user.manage` (user management, admin).",
         "operationId": "Create_local_user_api_user_post",
         "security": [
           {
@@ -12196,7 +12196,7 @@
               }
             ],
             "title": "Expected Auth Source",
-            "description": "How this account is expected to log in: `local` or `oidc`. Set when an account is created in advance for a user who will log in via an OpenID Connect provider. `null` if not set."
+            "description": "How this account is expected to log in: `local` or `oidc`. `oidc` for accounts created at their first OpenID Connect login and for accounts created in advance (pre-registered) for someone who will log in through an OpenID Connect provider. `null` if not set."
           }
         },
         "type": "object",
@@ -12264,6 +12264,22 @@
             ],
             "title": "Password",
             "description": "Without a password the account can not log in until one is set."
+          },
+          "expected_auth_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "local",
+                  "oidc"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Auth Source",
+            "description": "`oidc` creates the account in advance for someone who will log in through an OpenID Connect provider (pre-registration), so rights can be granted before the first login. The user name must then be exactly the one MedLog takes from the provider, including the provider prefix if `PREFIX_USERNAME_WITH_PROVIDER_SLUG` is set. Such an account gets no password."
           }
         },
         "additionalProperties": false,

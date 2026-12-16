@@ -165,6 +165,38 @@ def test_oidc_groups_give_and_take_instance_and_all_studies_roles():
     assert {entry["role"] for entry in removed["details"]["removed"]} == {"admin", "viewer"}
 
 
+def test_pre_registered_account_holds_its_rights_from_the_first_oidc_login():
+    if _skip_if_no_oidc():
+        return
+    sub = f"oidc-pre-registered-{uuid.uuid4().hex[:8]}"
+    study_id = _get_or_create_study(f"PreRegistration {uuid.uuid4().hex[:8]}")
+    pre_registered = req(
+        "api/user", method="post", b={"user_name": sub, "expected_auth_source": "oidc"}
+    )
+    req(
+        "api/access/grants",
+        method="post",
+        b={
+            "user_id": pre_registered["id"],
+            "role": "interviewer",
+            "scope": "study",
+            "study_id": study_id,
+        },
+    )
+    _set_mock_user(sub, groups=[])
+
+    token, user_id = _login(sub)
+
+    assert user_id == pre_registered["id"]
+    study_roles = req("api/user/me/access", access_token=token)["studies"][study_id]["roles"]
+    assert {(role["role"], role["source"]) for role in study_roles} == {
+        ("interviewer", "manual")
+    }
+    # The login used the account, it did not create a second one.
+    [created] = list_audit_events(action="user_created", target_user_id=uuid.UUID(user_id))
+    assert created["actor_kind"] == "user"
+
+
 def test_oidc_provider_without_enabled_flag_keeps_working():
     if _skip_if_no_oidc():
         return

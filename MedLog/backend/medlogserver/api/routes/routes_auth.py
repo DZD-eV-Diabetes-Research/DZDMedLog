@@ -386,7 +386,8 @@ async def auth_oidc_callback(
     userinfo = await get_userinfo_from_token_or_endpoint(
         token, oauth_client, oauth_config
     )
-    if userinfo.preferred_username == config.ADMIN_USER_NAME:
+    user_name = oauth_config.get_medlog_user_name(userinfo.preferred_username)
+    if user_name == config.ADMIN_USER_NAME:
         # The local administrator account is linked by name only: an account of the same name
         # at the identity provider would log into it.
         log.warning(
@@ -400,9 +401,9 @@ async def auth_oidc_callback(
                 "Anmeldung über den Identity Provider ist mit diesem Namen nicht möglich."
             ),
         )
-    user = await user_crud.get_by_user_name(
-        user_name=userinfo.preferred_username, show_deactivated=True
-    )
+    # An account created in advance (pre-registered) is found here by its name like any
+    # other, so the rights granted to it apply from the first login on.
+    user = await user_crud.get_by_user_name(user_name=user_name, show_deactivated=True)
     if user is not None and user.deactivated:
         # Deactivation is a local decision the IdP knows nothing about, so it has to be
         # enforced here. Without show_deactivated=True the lookup returns None and the
@@ -411,7 +412,7 @@ async def auth_oidc_callback(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED)
     if user is None and oauth_config.AUTO_CREATE_AUTHORIZED_USER:
         try:
-            user_create = UserCreate.from_oidc_userinfo(userinfo)
+            user_create = UserCreate.from_oidc_userinfo(userinfo, oauth_config)
         except ValidationError as e:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,

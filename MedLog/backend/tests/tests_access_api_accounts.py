@@ -127,6 +127,39 @@ def test_user_create_takes_the_password_from_the_body(world):
     assert directory["items"] == [], "a refused creation must not leave an account behind"
 
 
+def test_user_manager_pre_registers_an_account_for_an_identity_provider_login(world):
+    user_manager = world.actors["user_manager"]
+    user_name = unique_name("pre-registered")
+    response = call(
+        user_manager,
+        "post",
+        "api/user",
+        body={"user_name": user_name, "expected_auth_source": "oidc", "password": PASSWORD},
+    )
+    assert_status(response, 422)
+    assert "Passwort" in response.text
+
+    created = assert_status(
+        call(
+            user_manager,
+            "post",
+            "api/user",
+            body={"user_name": user_name, "expected_auth_source": "oidc"},
+        ),
+        200,
+    )
+    assert created["expected_auth_source"] == "oidc"
+    assert login_status(user_name, PASSWORD) == 401
+    [event] = _events_about(uuid.UUID(created["id"]), "user_created")
+    assert event["details"]["expected_auth_source"] == "oidc"
+    assert event["details"]["with_password"] is False
+    # A study admin finds the account to give it rights before its first login.
+    directory = assert_status(
+        call(world.actors["admin"], "get", "api/user/directory", query={"q": user_name}), 200
+    )
+    assert [entry["user_name"] for entry in directory["items"]] == [user_name]
+
+
 @pytest.mark.parametrize("caller", ["admin", "user_manager"])
 def test_user_list_honours_pagination(world, caller):
     actor = world.actors[caller]

@@ -5,9 +5,9 @@ chosen by the server, and (de)activation has its own route, so `roles`, `id` and
 are rejected instead of silently ignored.
 """
 
-from typing import Annotated, Optional
+from typing import Annotated, Literal, Optional, Self
 
-from pydantic import ConfigDict, Field, StringConstraints
+from pydantic import ConfigDict, Field, StringConstraints, model_validator
 
 from medlogserver.model._base_model import MedLogBaseApiModel
 from medlogserver.model.user import UserCreate, UserUpdateByAdmin, UserUpdateByUser
@@ -48,6 +48,26 @@ class UserCreateRequest(MedLogBaseApiModel):
         min_length=1,
         description="Without a password the account can not log in until one is set.",
     )
+    expected_auth_source: Optional[Literal["local", "oidc"]] = Field(
+        default=None,
+        description=(
+            "`oidc` creates the account in advance for someone who will log in through an "
+            "OpenID Connect provider (pre-registration), so rights can be granted before the "
+            "first login. The user name must then be exactly the one MedLog takes from the "
+            "provider, including the provider prefix if `PREFIX_USERNAME_WITH_PROVIDER_SLUG` "
+            "is set. Such an account gets no password."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def refuse_password_for_identity_provider_accounts(self) -> Self:
+        # A password would be a second way into an account the identity provider controls;
+        # an administrator can still add one on purpose through the password route.
+        if self.expected_auth_source == "oidc" and self.password is not None:
+            raise ValueError(
+                "Ein Konto für die Anmeldung über OpenID Connect wird ohne Passwort angelegt."
+            )
+        return self
 
     def to_user_create(self) -> UserCreate:
         return UserCreate(**self.model_dump(exclude={"password"}, exclude_none=True))

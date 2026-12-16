@@ -95,7 +95,10 @@ def _user_not_found() -> HTTPException:
     description=(
         "Creates a new account in the local user database, with a password login if `password` "
         "is given. The new account is active and holds no rights: rights are given through "
-        "`/api/access/grants`. An existing user name answers 409. "
+        "`/api/access/grants`. With `expected_auth_source` `oidc` the account is created in "
+        "advance for someone who will log in through an OpenID Connect provider: the first "
+        "login with that user name uses this account and its rights, also when the provider "
+        "does not create accounts automatically. An existing user name answers 409. "
         "Needs `user.manage` (user management, admin)."
     ),
 )
@@ -112,6 +115,7 @@ async def create_user(
         details={
             "user_name": user_create.user_name,
             "with_password": user_create.password is not None,
+            "expected_auth_source": user_create.expected_auth_source,
         },
     )
     return await user_crud.create_with_password(

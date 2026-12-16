@@ -154,9 +154,13 @@ In short: once a user manager explicitly sets a flag, that flag belongs to the u
 
 If `AUTO_CREATE_AUTHORIZED_USER` is enabled (the default), a MedLog account is created automatically on first OIDC login. The account inherits the display name, e-mail, and permissions derived from group membership at that moment.
 
-If `PREFIX_USERNAME_WITH_PROVIDER_SLUG` is enabled, the username is prefixed with the OIDC provider's slug (e.g. `myidp_john.doe`) to avoid conflicts when multiple OIDC providers are configured.
+If `PREFIX_USERNAME_WITH_PROVIDER_SLUG` is enabled, the username is prefixed with the OIDC provider's slug (e.g. `myidp_john.doe`) to avoid conflicts when multiple OIDC providers are configured. Every login finds its account by this prefixed name.
 
-If `AUTO_CREATE_AUTHORIZED_USER` is disabled, only users who already have a local account can log in via OIDC.
+If `AUTO_CREATE_AUTHORIZED_USER` is disabled, only users who already have an account can log in via OIDC.
+
+### Pre-registration
+
+User management can create an account before its first OIDC login (`POST /api/user` with `"expected_auth_source": "oidc"`, no password). Rights can then be granted to it right away, also by study admins, who find it in the user directory. The first OIDC login with exactly that user name (including the provider prefix, if enabled) uses the account and its rights. This also works with `AUTO_CREATE_AUTHORIZED_USER` disabled, which makes pre-registration the way to admit individual people.
 
 ---
 
