@@ -112,6 +112,9 @@ class AuditAction:
     # details hold the old and new value of each changed field.
     USER_UPDATED = "user_updated"
     PASSWORD_SET = "password_set"
+    # The password login of a local account, removed at its first OpenID Connect login (see
+    # `access/first_oidc_login.py`).
+    PASSWORD_REMOVED = "password_removed"
     TOKEN_CREATED = "token_created"
     TOKEN_REVOKED = "token_revoked"
     # Created through the API, as a clone, or from the OpenID Connect study mapping. Records

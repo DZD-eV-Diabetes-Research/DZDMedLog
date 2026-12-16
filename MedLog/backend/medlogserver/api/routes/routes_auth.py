@@ -22,6 +22,10 @@ from fastapi.responses import RedirectResponse, JSONResponse
 from fastapi.security import OAuth2PasswordRequestForm, HTTPAuthorizationCredentials
 from medlogserver.access.audit import own_account_audit_event
 from medlogserver.access.errors import user_name_reserved_for_configured_admin
+from medlogserver.access.first_oidc_login import (
+    audit_events_of_removed_local_access,
+    plan_first_oidc_login_into_local_account,
+)
 from medlogserver.access.guards import public
 from authlib.integrations.base_client.errors import OAuthError
 
@@ -436,6 +440,10 @@ async def auth_oidc_callback(
         )
     elif user is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED)
+    else:
+        await _remove_local_access_at_first_oidc_login(
+            user, oauth_config.get_provider_name_slug(), user_auth_crud, grant_crud
+        )
     user = await update_profile_from_oidc_userinfo(user, userinfo, user_crud)
     await sync_grants_from_oidc_groups(
         user,
@@ -497,6 +505,37 @@ async def auth_oidc_callback(
             samesite="Lax",
         )
         return response
+
+
+async def _remove_local_access_at_first_oidc_login(
+    user: User, provider_slug: str, user_auth_crud: UserAuthCRUD, grant_crud: AccessGrantCRUD
+) -> None:
+    """The first OIDC login into a local account with a password removes that password and
+    the account's manual rights beyond single studies (see `access/first_oidc_login.py`).
+    Runs before the group sync, which then gives the rights of the identity provider."""
+    removal = plan_first_oidc_login_into_local_account(
+        user,
+        await user_auth_crud.list_by_user_id(
+            user.id, filter_auth_source_type=AllowedAuthSchemeType.basic
+        ),
+        await grant_crud.list_by_user(user.id),
+    )
+    if not removal.removes_anything():
+        return
+    log.warning(
+        f"First OIDC login through '{provider_slug}' into the local account '{user.user_name}': "
+        f"removing its password login and {len(removal.grants)} manual grant(s) beyond single "
+        f"studies."
+    )
+    await user_auth_crud.delete_password_logins_and_grants_with_audit_events(
+        password_login_ids=[login.id for login in removal.password_logins],
+        grant_ids=[grant.id for grant in removal.grants],
+        events_for_applied_changes=lambda removed_login_ids, revoked_grant_ids: (
+            audit_events_of_removed_local_access(
+                user, provider_slug, removal, removed_login_ids, revoked_grant_ids
+            )
+        ),
+    )
 
 
 async def _stage_token_revoked_by_logout_event(
