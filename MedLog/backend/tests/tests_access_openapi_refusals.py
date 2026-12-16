@@ -65,6 +65,21 @@ def test_access_denied_body_is_described_with_every_reason(openapi_schema):
     assert set(reason["enum"]) == {denial_reason.value for denial_reason in DenialReason}
 
 
+@pytest.mark.parametrize("model_name", ["AccessGrantRead", "StudyAccessEntryRead"])
+def test_reason_why_a_grant_is_not_revocable_is_described_with_every_reason(
+    openapi_schema, model_name
+):
+    """The web client gets an enum, not a plain string, so it can tell the reasons apart."""
+    property_schema = openapi_schema["components"]["schemas"][model_name]["properties"][
+        "not_revocable_reason"
+    ]
+    alternatives = property_schema.get("anyOf", [property_schema])
+    references = [alternative for alternative in alternatives if "$ref" in alternative]
+    assert len(references) == 1, f"{model_name}.not_revocable_reason names no enum"
+    reason = _resolve(openapi_schema, references[0])
+    assert set(reason["enum"]) == {denial_reason.value for denial_reason in DenialReason}
+
+
 def test_route_guarded_by_a_study_capability_describes_its_refusal(openapi_schema):
     operation = _operation(
         openapi_schema, "POST", "/api/study/{study_id}/interview/{interview_id}/intake"

@@ -208,9 +208,10 @@ class AccessGrantRead(MedLogBaseApiModel):
         description="Whether the caller may revoke this grant. The last active administrator "
         "is checked only when revoking."
     )
-    not_revocable_reason: Optional[str] = Field(
+    not_revocable_reason: Optional[DenialReason] = Field(
         default=None,
-        description="Why not: `managed_by_idp`, `managed_by_config` or `missing_capability`.",
+        description="Why not: `managed_by_idp`, `managed_by_config`, `missing_capability` or "
+        "`token_scope`.",
     )
 
 
@@ -231,4 +232,4 @@ class StudyAccessEntryRead(MedLogBaseApiModel):
     grant_id: Optional[uuid.UUID] = None
     expires_at: Optional[datetime.datetime] = None
     revocable_by_me: bool
-    not_revocable_reason: Optional[str] = None
+    not_revocable_reason: Optional[DenialReason] = None

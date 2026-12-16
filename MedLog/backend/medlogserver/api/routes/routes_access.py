@@ -183,15 +183,10 @@ async def get_my_study_access(
 # ── grants ────────────────────────────────────────────────────────────────────
 
 
-def _not_revocable_reason(context: AccessContext, grant: AccessGrant) -> Optional[str]:
-    refusal = revocation_refusal(context, grant)
-    return str(refusal) if refusal is not None else None
-
-
 def _grant_read(
     context: AccessContext, grant: AccessGrant, user: User, now: datetime.datetime
 ) -> AccessGrantRead:
-    not_revocable_reason = _not_revocable_reason(context, grant)
+    not_revocable_reason = revocation_refusal(context, grant)
     return AccessGrantRead(
         id=grant.id,
         user_id=grant.user_id,
@@ -350,7 +345,7 @@ async def list_study_access(
         role = ROLES.get(grant.role)
         if role is None or not role.study_capabilities:
             continue
-        not_revocable_reason = _not_revocable_reason(context, grant)
+        not_revocable_reason = revocation_refusal(context, grant)
         entries.append(
             StudyAccessEntryRead(
                 user=UserDirectoryEntry.from_user(user),
