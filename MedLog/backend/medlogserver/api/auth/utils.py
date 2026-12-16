@@ -127,13 +127,13 @@ async def oidc_refresh_access_token(
     provider_slug = oauth_client.config.get_provider_name_slug()
     try:
         old_token = user_auth.get_decrypted_oidc_token()
-    except OidcTokenDecryptionError as e:
+    except OidcTokenDecryptionError as error:
         # The stored token is unrecoverable (storage secret changed). Treat this as
         # "not authenticated" instead of a server error, so the client can log in again.
-        log.warning(f"OIDC token refresh failed: {e}")
+        log.warning(f"OIDC token refresh failed: {error}")
         if raise_custom_expection_if_fails:
             raise raise_custom_expection_if_fails
-        raise e
+        raise
     refresh_token = old_token.get("refresh_token")
     if not refresh_token:
         log.warning("OIDC token refresh failed: no refresh_token stored for this session")
@@ -152,11 +152,13 @@ async def oidc_refresh_access_token(
             refresh_token=refresh_token,
             scope=None,
         )
-    except Exception as e:
-        log.error(f"OIDC token refresh failed for provider '{provider_slug}': {e}", exc_info=True)
+    except Exception as error:
+        log.error(
+            f"OIDC token refresh failed for provider '{provider_slug}': {error}", exc_info=True
+        )
         if raise_custom_expection_if_fails:
             raise raise_custom_expection_if_fails
-        raise e
+        raise
     try:
         id_token_claims = await _checked_id_token_claims(
             oauth_client, new_access_token, login_identity
@@ -199,6 +201,24 @@ def _groups_in_claims(claims: dict, oidc_config: Config.OpenIDConnectProvider):
     )
 
 
+async def read_groups_from_userinfo_endpoint(
+    oauth_client: OAuthContainer, token: dict, occasion: str
+) -> Optional[List[str]]:
+    """The groups the userinfo endpoint reports for the access token in `token`. None when
+    the endpoint fails or sends no usable groups claim. `occasion` (e.g. "at login") only
+    goes into the log."""
+    try:
+        userinfo = await oauth_client.client.userinfo(token=token)
+    except Exception as error:
+        log.warning(
+            f"OIDC provider '{oauth_client.config.get_provider_name_slug()}': the userinfo "
+            f"endpoint failed {occasion} ({type(error).__name__}). Rights from this provider "
+            f"stay as they are."
+        )
+        return None
+    return _groups_in_claims(dict(userinfo), oauth_client.config)
+
+
 async def read_groups_after_refresh(
     oauth_client: OAuthContainer, refresh: OidcRefreshResult
 ) -> Optional[List[str]]:
@@ -209,16 +229,9 @@ async def read_groups_after_refresh(
         groups = _groups_in_claims(refresh.id_token_claims, oauth_client.config)
         if groups is not None:
             return groups
-    try:
-        userinfo = await oauth_client.client.userinfo(token=refresh.response)
-    except Exception as error:
-        log.warning(
-            f"OIDC provider '{oauth_client.config.get_provider_name_slug()}': the userinfo "
-            f"endpoint failed after a token refresh ({type(error).__name__}). Rights from this "
-            f"provider stay as they are until the next refresh."
-        )
-        return None
-    return _groups_in_claims(dict(userinfo), oauth_client.config)
+    return await read_groups_from_userinfo_endpoint(
+        oauth_client, refresh.response, "after a token refresh"
+    )
 
 
 async def _get_api_token_user_auth(
@@ -298,19 +311,19 @@ def get_access_token_expires_at_value_from_token(token: dict) -> int:
 
 async def get_userinfo_from_token_or_endpoint(
     token: dict,
-    oidc_client: OAuthContainer,
-    oidc_config: Config.OpenIDConnectProvider,
+    oauth_client: OAuthContainer,
     force_userinfo_endpoint: bool = False,
 ) -> UserInfoOidc:
     raw_userinfo: Dict | None = None
-    if "userinfo" in token and not force_userinfo_endpoint:
+    is_read_from_id_token = "userinfo" in token and not force_userinfo_endpoint
+    if is_read_from_id_token:
         raw_userinfo = token["userinfo"]
     else:
         # Fall back to UserInfo endpoint
         access_token = token.get("access_token")
         if not access_token:
             raise ValueError("No access_token provided to fetch userinfo.")
-        server_metadata = await oidc_client.client.load_server_metadata()
+        server_metadata = await oauth_client.client.load_server_metadata()
         userinfo_endpoint = server_metadata.get("userinfo_endpoint")
         if not userinfo_endpoint:
             raise ValueError(
@@ -327,4 +340,13 @@ async def get_userinfo_from_token_or_endpoint(
         raise ValueError("Could not extract userinfo.")
     log.debug(f"raw_userinfo {raw_userinfo}")
 
-    return UserInfoOidc.from_raw_userinfo(raw_userinfo, oidc_config)
+    userinfo = UserInfoOidc.from_raw_userinfo(raw_userinfo, oauth_client.config)
+    if is_read_from_id_token and userinfo.groups is None:
+        # Some providers send the groups only through the userinfo endpoint (e.g. a Keycloak
+        # group mapper not added to the ID token). The token refresh reads them there too;
+        # without the same fallback here a login would sync nothing and the first refresh
+        # would then apply the groups, so removed rights would outlive a fresh login.
+        userinfo.groups = await read_groups_from_userinfo_endpoint(
+            oauth_client, token, "at login"
+        )
+    return userinfo

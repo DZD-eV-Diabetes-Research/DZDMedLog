@@ -390,9 +390,7 @@ async def auth_oidc_callback(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Auth error can not fetch access token from {oauth_client.access_token_url}. Error: {e}",
         )
-    userinfo = await get_userinfo_from_token_or_endpoint(
-        token, oauth_client, oauth_config
-    )
+    userinfo = await get_userinfo_from_token_or_endpoint(token, oauth_clients[provider_slug])
     user_name = oauth_config.get_medlog_user_name(userinfo.preferred_username)
     if user_name == config.ADMIN_USER_NAME:
         # The local administrator account is linked by name only: an account of the same name
