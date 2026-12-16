@@ -11,6 +11,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import delete, func, or_, select
 
+from medlogserver.api.paginator import QueryParamsInterface
 from medlogserver.db._base_crud import DatabaseInteractionBase
 from medlogserver.model.access_grant import AccessAuditEvent, AccessGrant, AuditAction
 from medlogserver.model.study import Study
@@ -392,13 +393,20 @@ class AuditEventFilter:
 
 class AccessAuditEventCRUD(DatabaseInteractionBase):
     async def list_filtered(
-        self, event_filter: AuditEventFilter, offset: int = 0, limit: Optional[int] = None
+        self,
+        event_filter: AuditEventFilter,
+        pagination: Optional[QueryParamsInterface] = None,
     ) -> List[AccessAuditEvent]:
-        """Matching events, newest first."""
+        """Matching events: one page in the order the pagination asks for, or all of them
+        newest first."""
         query = event_filter.apply_to(select(AccessAuditEvent))
-        query = query.order_by(AccessAuditEvent.at.desc(), AccessAuditEvent.id).offset(offset)
-        if limit is not None:
-            query = query.limit(limit)
+        if pagination is None:
+            query = query.order_by(AccessAuditEvent.at.desc())
+        else:
+            query = pagination.append_to_query(query)
+        # Events can share their time, and any other sort field repeats: without a unique last
+        # sort key, pages could repeat or skip events.
+        query = query.order_by(AccessAuditEvent.id)
         return list((await self.session.exec(query)).all())
 
     async def list_grant_origins_of_migration(

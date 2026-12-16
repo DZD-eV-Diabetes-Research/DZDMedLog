@@ -4,7 +4,7 @@ import csv
 import datetime
 import io
 import json
-from typing import Iterable, List, Literal, Optional
+from typing import Iterable, List, Literal, Optional, Type
 import uuid
 
 from fastapi import APIRouter, Depends, Query, Response, Security, status
@@ -40,7 +40,11 @@ from medlogserver.api.access_refusal_docs import (
     access_denied_or_plain_error_response,
     access_denied_response,
 )
-from medlogserver.api.paginator import PaginatedResponse
+from medlogserver.api.paginator import (
+    PaginatedResponse,
+    QueryParamsInterface,
+    create_query_params_class,
+)
 from medlogserver.db.access_grant import AccessAuditEventCRUD, AccessGrantCRUD, AuditEventFilter
 from medlogserver.db.study import StudyCRUD
 from medlogserver.db.user import UserCRUD
@@ -414,13 +418,24 @@ def _audit_events_as_csv(events: List[AccessAuditEvent]) -> str:
     return output.getvalue()
 
 
+# `details` can not be sorted by: a JSON column has no order in PostgreSQL.
+AuditEventQueryParams: Type[QueryParamsInterface] = create_query_params_class(
+    AccessAuditEvent,
+    default_order_by_attr="at",
+    default_order_desc=True,
+    non_sortable_attributes=["details"],
+)
+
+
 @fast_api_access_router.get(
     "/access/audit",
     response_model=PaginatedResponse[AccessAuditEvent],
     description=(
-        "The audit log of rights and account changes, exports and study settings, newest first. "
+        "The audit log of rights and account changes, exports and study settings, newest first "
+        "unless `order_by` and `order_desc` say otherwise (`order_desc` is true by default). "
         "`user_id` matches the acting and the affected account; `since` is inclusive. "
-        "`format=csv` downloads every matching event (limit and offset do not apply). "
+        "`format=csv` downloads every matching event newest first (offset, limit and the "
+        "ordering parameters do not apply). "
         "Needs `audit.read`, or `access.manage` on the study given as `study_id`."
     ),
     responses={200: {"content": {"text/csv": {}}}},
@@ -431,8 +446,7 @@ async def list_audit_events(
     action: Optional[str] = Query(default=None, max_length=64, pattern=r"^[a-z_]+$"),
     since: Optional[datetime.datetime] = Query(default=None),
     format: Literal["json", "csv"] = Query(default="json"),
-    offset: int = Query(default=0, ge=0),
-    limit: int = Query(default=100, ge=1, le=1000),
+    pagination: QueryParamsInterface = Depends(AuditEventQueryParams),
     check: InHandlerCheck = Security(in_handler([Capability.AUDIT_READ, Capability.ACCESS_MANAGE])),
     audit_crud: AccessAuditEventCRUD = Depends(AccessAuditEventCRUD.get_crud),
 ):
@@ -450,10 +464,10 @@ async def list_audit_events(
             media_type="text/csv",
             headers={"Content-Disposition": 'attachment; filename="medlog_audit.csv"'},
         )
-    events = await audit_crud.list_filtered(event_filter, offset=offset, limit=limit)
+    events = await audit_crud.list_filtered(event_filter, pagination)
     return PaginatedResponse(
         total_count=await audit_crud.count_filtered(event_filter),
-        offset=offset,
+        offset=pagination.offset,
         count=len(events),
         items=events,
     )

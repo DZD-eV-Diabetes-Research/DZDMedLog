@@ -107,7 +107,13 @@ def create_query_params_class(
     default_limit: int = QueryParamsInterface.limit,
     default_order_by_attr: str = None,
     non_sortable_attributes: List[str] = None,
+    default_order_desc: bool = False,
 ) -> Type[QueryParamsInterface]:
+    """A FastAPI dependency class for offset, limit, order_by and order_desc of a list.
+
+    `order_by` only accepts field names of `base_class`, so a client can not order by
+    arbitrary SQL. Lists that read best newest first set `default_order_desc`.
+    """
     if non_sortable_attributes is None:
         non_sortable_attributes = []
     non_sortable_attributes = list(
@@ -171,7 +177,12 @@ def create_query_params_class(
         init_func: Callable = lambda self, offset, limit, order_by, order_desc: (
             __init__func_wrapper(self, offset, limit, order_by, order_desc)
         )
-        init_default = (default_offset, default_limit, default_order_by_attr, False)
+        init_default = (
+            default_offset,
+            default_limit,
+            default_order_by_attr,
+            default_order_desc,
+        )
     init_func.__defaults__ = init_default
     init_func.__annotations__ = init_annotations
 

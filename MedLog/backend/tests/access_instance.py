@@ -93,11 +93,11 @@ class Instance:
         async with get_async_session_context() as session:
             return await work(session)
 
-    def add_user(self, name: str, deactivated: bool = False):
+    def add_user(self, name: str, deactivated: bool = False, display_name: Optional[str] = None):
         from medlogserver.model.user import User
 
         async def insert(session):
-            user = User(user_name=name, deactivated=deactivated)
+            user = User(user_name=name, deactivated=deactivated, display_name=display_name)
             session.add(user)
             await session.commit()
             await session.refresh(user)
@@ -275,6 +275,18 @@ class Instance:
             return set((await session.exec(select(AccessGrant.id))).all())
 
         return self._run(self._in_session(query))
+
+    def add_audit_event(self, action: str, at: datetime.datetime) -> uuid.UUID:
+        """An event written straight into the database, for tests of reading the log."""
+        from medlogserver.model.access_grant import AccessAuditEvent
+
+        async def insert(session):
+            event = AccessAuditEvent(at=at, actor_kind="system", action=action)
+            session.add(event)
+            await session.commit()
+            return event.id
+
+        return self._run(self._in_session(insert))
 
     def audit_events(self) -> list:
         from sqlmodel import select

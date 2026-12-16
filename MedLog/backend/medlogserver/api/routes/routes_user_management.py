@@ -176,6 +176,12 @@ async def list_users(
     )
 
 
+# Only the fields the directory shows can be sorted by, so the order reveals nothing else.
+UserDirectoryQueryParams: Type[QueryParamsInterface] = create_query_params_class(
+    UserDirectoryEntry, default_order_by_attr="user_name"
+)
+
+
 # Registered before /user/{user_id}, which would otherwise take "directory" as a user id.
 @fast_api_user_manage_router.get(
     "/user/directory",
@@ -183,21 +189,21 @@ async def list_users(
     description=(
         "Find accounts to give them access: user name, display name and whether the account "
         "is deactivated, no e-mail and no rights. `q` searches user name and display name. "
+        "Sorted by user name unless `order_by` says otherwise. "
         "Needs `user.read`, or `access.manage` on at least one study."
     ),
 )
 async def list_user_directory(
     q: Optional[str] = Query(default=None, max_length=128, description="Search text."),
-    offset: int = Query(default=0, ge=0),
-    limit: int = Query(default=50, ge=1, le=500),
+    pagination: QueryParamsInterface = Depends(UserDirectoryQueryParams),
     check: InHandlerCheck = Security(in_handler([Capability.USER_READ, Capability.ACCESS_MANAGE])),
     user_crud: UserCRUD = Depends(UserCRUD.get_crud),
 ) -> PaginatedResponse[UserDirectoryEntry]:
     assert_may_use_user_directory(check)
-    users = await user_crud.list_directory(q, offset=offset, limit=limit)
+    users = await user_crud.list_directory(q, pagination)
     return PaginatedResponse(
         total_count=await user_crud.count_directory(q),
-        offset=offset,
+        offset=pagination.offset,
         count=len(users),
         items=[UserDirectoryEntry.from_user(user) for user in users],
     )

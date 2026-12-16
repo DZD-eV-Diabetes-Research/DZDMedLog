@@ -84,12 +84,14 @@ class UserCRUD(
         return query
 
     async def list_directory(
-        self, search_text: Optional[str], offset: int, limit: int
+        self, search_text: Optional[str], pagination: QueryParamsInterface
     ) -> List[User]:
-        """Accounts for the user directory, active and deactivated, by user name. The search
-        matches user name and display name, ignoring case."""
-        query = self._directory_query(select(User), search_text)
-        query = query.order_by(User.user_name).offset(offset).limit(limit)
+        """Accounts for the user directory, active and deactivated, one page in the order the
+        pagination asks for. The search matches user name and display name, ignoring case."""
+        query = pagination.append_to_query(self._directory_query(select(User), search_text))
+        # Display names repeat and many are empty: without a unique last sort key, pages
+        # could repeat or skip accounts.
+        query = query.order_by(User.id)
         return list((await self.session.exec(query)).all())
 
     async def count_directory(self, search_text: Optional[str]) -> int:
