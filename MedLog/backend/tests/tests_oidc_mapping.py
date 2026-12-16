@@ -396,15 +396,15 @@ def test_oidc_email_verified_false_is_respected():
 
 
 def test_oidc_mapped_study_reports_its_managed_permissions():
-    """A study referenced in STUDY_PERMISSION_MAPPING by its display name advertises that
-    fact (issue #344); the web client warns before a rename."""
+    """A study referenced in STUDY_PERMISSION_MAPPING by its display name and the old flags
+    advertises the translated role keys (issue #344); the web client warns before a rename."""
     if _skip_if_no_oidc():
         return
     study_id = _get_or_create_study(OIDC_TEST_STUDY_NAME)
     page = req("api/study", q={"limit": 10000})
     study = next(study for study in page["items"] if study["id"] == study_id)
     assert study["is_oidc_permission_managed"] is True
-    assert study["oidc_managed_permissions"] == ["is_study_admin", "is_study_interviewer"]
+    assert study["oidc_managed_permissions"] == ["interviewer", "study_admin"]
 
 
 def test_oidc_login_of_a_deactivated_user_is_refused():

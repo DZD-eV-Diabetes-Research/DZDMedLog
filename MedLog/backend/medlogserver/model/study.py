@@ -299,29 +299,31 @@ class StudyApiRead(StudyCreate, BaseTable, TimestampModel, table=False):
     oidc_managed_permissions: List[str] = Field(
         default_factory=list,
         description=(
-            "Study permission flags managed by an OIDC group mapping for this study "
-            "(STUDY_PERMISSION_MAPPING). These flags are re-applied on every login of a "
-            "mapped user, so changing them in the UI has no lasting effect. Empty when the "
-            "study is not referenced by any mapping."
+            "Study role keys (viewer, interviewer, exporter, study_admin) an OIDC group "
+            "mapping (STUDY_PERMISSION_MAPPING, all providers) gives on this study. The sync "
+            "adds and removes these grants at every login of a mapped user, so grants with an "
+            "OIDC source can not be changed lastingly in MedLog. Empty when no mapping "
+            "references the study."
         ),
     )
     is_oidc_permission_managed: bool = Field(
         default=False,
         description=(
-            "Convenience flag: true when oidc_managed_permissions is non-empty. Clients "
+            "Convenience flag: true when oidc_managed_permissions is not empty. Clients "
             "should hide the study's permission management and warn before renaming the "
-            "study, because the mapping is keyed by the study's display name."
+            "study, because a mapping may still reference it by its display name (the old "
+            "form, matched exactly) and no longer finds it after a rename."
         ),
     )
 
     @classmethod
     def from_study(cls, study: "Study") -> "StudyApiRead":
-        managed = config.get_oidc_managed_study_permissions(study.display_name)
+        managed_roles = config.get_oidc_managed_study_roles(study.key, study.display_name)
         return cls.model_validate(
             study,
             update={
-                "oidc_managed_permissions": managed,
-                "is_oidc_permission_managed": bool(managed),
+                "oidc_managed_permissions": managed_roles,
+                "is_oidc_permission_managed": bool(managed_roles),
             },
         )
 

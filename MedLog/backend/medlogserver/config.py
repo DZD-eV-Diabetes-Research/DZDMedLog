@@ -61,15 +61,6 @@ def resolve_secrets_dir() -> Optional[Path]:
         )
     return secrets_dir
 
-# The study permission flags that STUDY_PERMISSION_MAPPING may reference.
-# Lives here (and not in the model layer) so config-level helpers can validate a
-# mapping without importing the model layer, which imports Config itself.
-VALID_STUDY_PERMISSION_FLAGS: Tuple[str, ...] = (
-    "is_study_viewer",
-    "is_study_interviewer",
-    "is_study_admin",
-)
-
 
 # Old names of the OIDC claim settings, still read with a deprecation warning.
 OLD_OIDC_CLAIM_SETTING_NAMES = {
@@ -1103,28 +1094,22 @@ class Config(BaseSettings):
             )
         return self
 
-    def get_oidc_managed_study_permissions(
-        self, study_display_name: str
+    def get_oidc_managed_study_roles(
+        self, study_key: Optional[str], study_display_name: Optional[str]
     ) -> List[str]:
-        """Permission flags OIDC manages for the study with this display name.
+        """Study role keys the OIDC sync manages on this study, over all providers.
 
-        Union across all providers, restricted to VALID_STUDY_PERMISSION_FLAGS, sorted
-        for a stable API response. An empty list means the study is not OIDC-managed.
-        Matching is exact on the display name, mirroring StudyCRUD.get_by_name: a
-        renamed study silently detaches from its mapping, which is why the client is
-        told to warn before a rename.
+        Read from the translated STUDY_PERMISSION_MAPPING the sync applies, so the study key
+        and role keys count as well as the old display name and flags. Sorted for a stable API
+        response; an empty list means no mapping references the study.
         """
         managed: set[str] = set()
         for provider in self.AUTH_OIDC_PROVIDERS or []:
-            group_permission_map = provider.STUDY_PERMISSION_MAPPING.get(
-                study_display_name
-            )
-            if not group_permission_map:
-                continue
-            for permissions in group_permission_map.values():
-                managed.update(
-                    p for p in permissions if p in VALID_STUDY_PERMISSION_FLAGS
+            managed.update(
+                self.get_oidc_provider_mapping(provider).list_roles_mapped_to_study(
+                    study_key, study_display_name
                 )
+            )
         return sorted(managed)
 
     # Available modules live in MedLog/backend/medlogserver/model/drug_data/importers/__init__.py

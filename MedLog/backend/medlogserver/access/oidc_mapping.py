@@ -63,6 +63,25 @@ class ProviderMapping:
     def has_explicit_mapping(self) -> bool:
         return bool(self.roles_by_group) or bool(self.study_roles_by_reference)
 
+    def list_roles_mapped_to_study(
+        self, study_key: Optional[str], study_display_name: Optional[str]
+    ) -> FrozenSet[RoleKey]:
+        """The study roles STUDY_PERMISSION_MAPPING gives on this study, over all groups.
+
+        A reference names the study by its key, or by its exact display name (the old form),
+        as in `oidc_sync.match_study_references`. Only this one study is known here, so a
+        reference that is this study's display name and at the same time another study's key
+        counts for this study, while the sync gives it to the other one. Keys are lower case
+        slugs, so such a clash needs a display name written like a key of another study.
+        """
+        roles: set = set()
+        for reference, roles_by_group in self.study_roles_by_reference.items():
+            if reference not in (study_key, study_display_name):
+                continue
+            for group_roles in roles_by_group.values():
+                roles.update(group_roles)
+        return frozenset(roles)
+
 
 def implicit_roles_by_group(admin_role_name: str, usermanager_role_name: str) -> Dict[str, RoleKey]:
     """The groups that grant a role without mapping. If both names are the same, admin wins."""

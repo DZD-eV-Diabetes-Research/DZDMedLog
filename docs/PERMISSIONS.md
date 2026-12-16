@@ -123,7 +123,7 @@ When roles and study permissions come from OIDC group mappings, editing them in 
 Two independent signals carry that information:
 
 * `GET /api/config/branding` returns `disable_ui_permission_management`. It is `true` exactly when `ACCESS_MANAGEMENT_MODE` is `idp`, where the identity provider manages all rights. In the default `mixed` mode (any OIDC mapping configured) rights from the identity provider and rights given in MedLog stand side by side, so the controls stay visible. The old setting `DISABLE_UI_PERMISSION_MANAGEMENT` still works: `true` means `idp`.
-* Every study returned by the API carries `oidc_managed_permissions` (the permission flags `STUDY_PERMISSION_MAPPING` manages for it, across all providers) and the convenience flag `is_oidc_permission_managed`. An empty list means no mapping references that study.
+* Every study returned by the API carries `oidc_managed_permissions` (the study role keys, such as `interviewer` or `study_admin`, that `STUDY_PERMISSION_MAPPING` gives on it, across all providers; old flags are reported as the role they translate to) and the convenience flag `is_oidc_permission_managed`. A mapping references the study by its key or, in the old form, by its exact display name. An empty list means no mapping references that study.
 
 The split is deliberate: the global flag comes from `ROLE_MAPPING` (global roles), the per-study fields from `STUDY_PERMISSION_MAPPING`. A client hides a study's permission controls when *either* signal applies.
 
@@ -131,7 +131,7 @@ Both are hints for the web client only. The API keeps accepting role and permiss
 
 ### Renaming an OIDC-mapped study
 
-`STUDY_PERMISSION_MAPPING` references studies by their **display name**, matched exactly. Renaming a mapped study silently detaches it from the mapping: the study keeps the permissions it already has, but they are no longer synced, and with `AUTO_CREATE_STUDY_FROM_MAPPING` enabled the next login recreates a second study under the old name. `is_oidc_permission_managed` exists so the client can warn before such a rename.
+`STUDY_PERMISSION_MAPPING` should reference studies by their **key**, which does not change on rename. The old form, a reference by **display name**, is still accepted and matched exactly. Renaming a study mapped that way silently detaches it from the mapping: the study keeps the permissions it already has, but they are no longer synced, and with `AUTO_CREATE_STUDY_FROM_MAPPING` enabled the next login recreates a second study under the old name. `is_oidc_permission_managed` exists so the client can warn before such a rename.
 
 ---
 
