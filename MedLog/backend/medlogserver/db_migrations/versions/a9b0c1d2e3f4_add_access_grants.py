@@ -40,14 +40,17 @@ a `legacy` grant, the highest manually owned flag above viewer becomes an additi
 Rows without any flag and rows of missing users or studies are skipped.
 
 Every created grant gets one `migrated` audit event. For `legacy` grants `details`
-lists the providers whose mapping gives exactly that grant, so a later sync knows which
-providers may reconcile it. The mapping is read the way the sync at login translates
-it, because operators may already have rewritten it when they start the new version:
-the study is named by its key or, if that is no key of any study, by its display name,
-and a group gives its role keys plus the role of its highest old flag. A provider that
-gives a higher role on the study is not listed: the sync takes over or removes a
-legacy grant only on an exact match and only when the listed provider is alone, so
-such a provider would block the one that really gives the grant.
+lists the providers that may reconcile it at a later sync. The mapping is read the way
+the sync at login translates it, because operators may already have rewritten it when
+they start the new version: the study is named by its key or, if that is no key of any
+study, by its display name, and a group gives its role keys plus the role of its
+highest old flag. The providers whose mapping gives exactly the migrated role on the
+study are listed. Only if no provider does, the providers that give a higher role on
+the study (viewer < interviewer < study_admin) are listed instead. The sync takes over
+a legacy grant only on an exact match and removes it only when the listed provider is
+alone, so a provider of a higher role next to the exact one would block the removal,
+while without any listed provider nobody would ever remove the grant. A provider that
+gives `exporter` does not count as higher than viewer, see STUDY_ROLE_RANK.
 
 Downgrade drops the new tables and columns. The old rights were never changed, so
 they are complete again afterwards. Grants created after the upgrade are lost.
@@ -94,6 +97,14 @@ FLAG_ROLE = {
 }
 # highest first
 FLAG_ORDER = ("is_study_admin", "is_study_interviewer", "is_study_viewer")
+# The roles the old flags become, lowest first. Only used when no provider gives the
+# migrated role exactly: then a provider whose rewritten mapping gives a higher role on the
+# study is the one that most likely set the old flag. `exporter` is left out on purpose,
+# although it holds every right of viewer: no old flag becomes exporter, so a mapping that
+# gives it is a new addition and not the rewrite of the mapping that set a viewer flag.
+# Listed for a legacy viewer grant, its sync would remove the viewer right of everybody
+# outside its export group.
+STUDY_ROLE_RANK = {"viewer": 0, "interviewer": 1, "study_admin": 2}
 
 SOURCE_MANUAL = "manual"
 SOURCE_LEGACY = "legacy"
@@ -235,19 +246,21 @@ class _Settings:
         }
 
     def providers_mapping_study_flag(self, study, flag: str, study_keys: Set[str]) -> List[str]:
-        """The providers whose STUDY_PERMISSION_MAPPING gives the role of `flag` on `study`."""
+        """The providers that may reconcile the legacy grant of `flag` on `study`: those whose
+        STUDY_PERMISSION_MAPPING gives exactly the role of `flag` there or, only if none
+        does, those that give a higher role there."""
         role = FLAG_ROLE[flag]
+        roles_by_provider = [
+            (slug, _roles_given_on_study(study_mapping, study, study_keys))
+            for slug, study_mapping in self.providers
+        ]
+        giving_exact_role = [slug for slug, roles in roles_by_provider if role in roles]
+        if giving_exact_role:
+            return giving_exact_role
         return [
             slug
-            for slug, study_mapping in self.providers
-            if any(
-                _reference_names_study(reference, study, study_keys)
-                and any(
-                    role in _roles_of_mapped_group(values or [])
-                    for values in (groups or {}).values()
-                )
-                for reference, groups in study_mapping.items()
-            )
+            for slug, roles in roles_by_provider
+            if any(_is_higher_study_role(given, role) for given in roles)
         ]
 
 
@@ -257,6 +270,20 @@ def _reference_names_study(reference: str, study, study_keys: Set[str]) -> bool:
     if reference == study.key:
         return True
     return reference == study.display_name and reference not in study_keys
+
+
+def _roles_given_on_study(study_mapping: dict, study, study_keys: Set[str]) -> Set[str]:
+    roles: Set[str] = set()
+    for reference, groups in study_mapping.items():
+        if _reference_names_study(reference, study, study_keys):
+            for values in (groups or {}).values():
+                roles |= _roles_of_mapped_group(values or [])
+    return roles
+
+
+def _is_higher_study_role(given: str, migrated: str) -> bool:
+    # Roles outside the frozen rank (exporter, unknown keys) are never higher.
+    return given in STUDY_ROLE_RANK and STUDY_ROLE_RANK[given] > STUDY_ROLE_RANK[migrated]
 
 
 def _roles_of_mapped_group(values: List[str]) -> Set[str]:
