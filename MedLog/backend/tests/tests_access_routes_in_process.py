@@ -22,6 +22,7 @@ from medlogserver.access.roles import GrantScope, GrantSource
 from medlogserver.api.auth import security
 from medlogserver.access.loaders import get_study_of_path
 from medlogserver.api.routes import (
+    routes_access,
     routes_auth,
     routes_drug,
     routes_drug_db_updater,
@@ -495,3 +496,24 @@ def test_export_download_is_never_served_without_its_audit_entry(case, tmp_path)
     else:
         assert response.status_code == 500
         assert "secret-proband" not in response.text
+
+
+class _NoGrantsReachingTheStudyCRUD:
+    async def list_reaching_study_with_users(self, study_id, now):
+        return []
+
+
+def test_study_access_list_says_rows_of_an_open_study_are_taken_back_by_closing_it():
+    context = _context(
+        ("study_admin", GrantScope.STUDY, OPEN_STUDY),
+        studies=STUDIES + [StudyState(OPEN_STUDY, no_permissions=True)],
+    )
+    overrides = {AccessGrantCRUD.get_crud: lambda: _NoGrantsReachingTheStudyCRUD()}
+    client = _client(routes_access.fast_api_access_router, context, overrides)
+    response = client.get(f"/api/study/{OPEN_STUDY}/access")
+    assert response.status_code == 200, response.text
+    open_rows = [row for row in response.json() if row["source"] == "open_access"]
+    assert sorted(row["role"] for row in open_rows) == ["exporter", "interviewer"]
+    for row in open_rows:
+        assert row["revocable_by_me"] is False
+        assert row["not_revocable_reason"] == "open_access"

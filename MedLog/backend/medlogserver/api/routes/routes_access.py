@@ -55,6 +55,7 @@ from medlogserver.model.api_only.access import (
     AccessGrantCreate,
     AccessGrantRead,
     CapabilityRead,
+    DenialReason,
     GlobalAccessRead,
     MyAccessRead,
     RoleAssignmentRead,
@@ -370,6 +371,7 @@ async def list_study_access(
                 scope=GrantScope.STUDY,
                 source=GrantSource.OPEN_ACCESS,
                 revocable_by_me=False,
+                not_revocable_reason=DenialReason.OPEN_ACCESS,
             )
             for role_key in OPEN_ACCESS_ROLES
         )

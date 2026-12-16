@@ -623,6 +623,7 @@ def test_study_access_list_of_an_open_study_has_a_row_for_every_logged_in_user(
         assert row["user"] is None
         assert row["holder_label"] == "Alle angemeldeten Benutzer (offene Studie)"
         assert row["revocable_by_me"] is False
+        assert row["not_revocable_reason"] == "open_access"
 
 
 # ── user directory ────────────────────────────────────────────────────────────

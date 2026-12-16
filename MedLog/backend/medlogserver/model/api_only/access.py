@@ -15,7 +15,7 @@ from medlogserver.model.user import User
 # Raised through `access/errors.py`. Defined in the model layer, so that the response model and
 # with it the API description can name every reason.
 class DenialReason(StrEnum):
-    """Why an action was refused, machine readable."""
+    """Why an action was refused or is not offered (`not_revocable_reason`), machine readable."""
 
     MISSING_CAPABILITY = "missing_capability"
     STUDY_DEACTIVATED = "study_deactivated"
@@ -28,6 +28,9 @@ class DenialReason(StrEnum):
     LAST_ADMIN = "last_admin"
     PRIVILEGED_TARGET = "privileged_target"
     TOKEN_SCOPE = "token_scope"
+    # Only a `not_revocable_reason`, never a refusal: the rows of an open study stand for every
+    # logged in user and are not stored, so the way to take them back is closing the study.
+    OPEN_ACCESS = "open_access"
 
 
 # Mirrors `AccessDenied.to_body()` in `access/errors.py`, which renders the body.
@@ -232,4 +235,9 @@ class StudyAccessEntryRead(MedLogBaseApiModel):
     grant_id: Optional[uuid.UUID] = None
     expires_at: Optional[datetime.datetime] = None
     revocable_by_me: bool
-    not_revocable_reason: Optional[DenialReason] = None
+    not_revocable_reason: Optional[DenialReason] = Field(
+        default=None,
+        description="Why not: `managed_by_idp`, `managed_by_config`, `missing_capability`, "
+        "`token_scope`, or `open_access` for the rows of an open study (closing the study, "
+        "`study.open_access`, takes them back).",
+    )
