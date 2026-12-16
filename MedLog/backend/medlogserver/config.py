@@ -524,6 +524,13 @@ class Config(BaseSettings):
             "List of absolute paths to YAML files whose content is deserialized into MedLog models "
             "and loaded into the database on startup. "
             "Use this to pre-populate studies, users, or other entities in a fresh deployment. "
+            "At every start each entry is created if it is missing and left alone otherwise. "
+            "Rights are given as entries of `medlogserver.model.access_grant.AccessGrantProvisioning` "
+            "(`user_id`, `role`, `scope`, and `study_id` for the scope `study`); they get the "
+            "source `provisioning`. A grant revoked in MedLog is given again at the next start "
+            "while it is in the file. The old forms (`roles` on users, `StudyPermisson` entries) "
+            "and any entry that can not be loaded stop the start with a message. "
+            "See `provisioning_data/demo_data/single_study_demo_data.yaml` for an example. "
             "In DEMO_MODE a sample dataset is added automatically."
         ),
         examples=[

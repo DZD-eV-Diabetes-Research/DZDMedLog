@@ -11,12 +11,10 @@ items:
       - user_name: userman
         id: 4424ae9b-cd70-4baf-b561-c2bfb6f3d2a2
         email: emmy@uni-goettingen.de
-        roles: ["usermanager"]
         display_name: Emmy Noether (Usermanager)
       - user_name: admin2
         id: e337335c-426e-4122-9f1f-2a8a69b18fb0
         email: marie@Lavoisier-lab.fr
-        roles: ["admin"]
         display_name: Marie Lavoisier (Admin)
   - medlogserver.model.user_auth.UserAuthCreate:
       - user_id: 338e5dbb-22a3-41fe-903d-0b9a04749f5d
@@ -37,19 +35,23 @@ items:
         id: b6f2c61b-d388-4412-8c9a-461ece251116
         display_name: "Glucose Galore Study (GGS)"
 
-  - medlogserver.model.study_permission.StudyPermisson:
+  # Roles: viewer, interviewer, exporter, study_admin (scope "study" with study_id, or
+  # "all_studies"), admin, user_manager, study_coordinator (scope "instance").
+  - medlogserver.model.access_grant.AccessGrantProvisioning:
       - user_id: 338e5dbb-22a3-41fe-903d-0b9a04749f5d
+        role: interviewer
+        scope: study
         study_id: b6f2c61b-d388-4412-8c9a-461ece251116
-        is_study_interviewer: true
-      - user_id: 6cb76c19-348e-4620-919d-36ba7642e5e5
-        study_id: b6f2c61b-d388-4412-8c9a-461ece251116
-        is_study_interviewer: false
       - user_id: 4424ae9b-cd70-4baf-b561-c2bfb6f3d2a2
+        role: user_manager
+        scope: instance
+      - user_id: 4424ae9b-cd70-4baf-b561-c2bfb6f3d2a2
+        role: interviewer
+        scope: study
         study_id: b6f2c61b-d388-4412-8c9a-461ece251116
-        is_study_interviewer: true
       - user_id: e337335c-426e-4122-9f1f-2a8a69b18fb0
-        study_id: b6f2c61b-d388-4412-8c9a-461ece251116
-        is_study_viewer: false
+        role: admin
+        scope: instance
   - medlogserver.model.event.EventCreate:
       - id: ed1e311a-75f2-47dd-bee9-333db4592174
         name: interview-campaign-2023-q2

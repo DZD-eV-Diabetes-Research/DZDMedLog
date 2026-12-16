@@ -12,6 +12,7 @@ import datetime
 from typing import Any, Dict, Optional
 import uuid
 
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import CheckConstraint, Column, ForeignKey, Index, JSON, Uuid, text
 from sqlmodel import Field
 
@@ -143,3 +144,16 @@ class AccessAuditEvent(MedLogBaseModel, BaseTable, table=True):
     source: Optional[str] = Field(default=None, max_length=64)
     reason: Optional[str] = Field(default=None, max_length=1024)
     details: Optional[Dict[str, Any]] = Field(default=None, sa_column=Column(JSON))
+
+
+class AccessGrantProvisioning(BaseModel):
+    """One grant in a provisioning file (`APP_PROVISIONING_DATA_YAML_FILES`). It is stored with
+    the source `provisioning`; role and scope are checked against the role registry when the
+    file is loaded."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: uuid.UUID
+    role: str
+    scope: str
+    study_id: Optional[uuid.UUID] = None
