@@ -341,7 +341,11 @@ async def set_user_password(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="new password and repeated new password do not match",
         )
-    user = await user_crud.get(user_id=user_id, raise_exception_if_none=_user_not_found())
+    # Like the other routes on one account: an admin may give a deactivated account a new
+    # password before reactivating it.
+    user = await user_crud.get(
+        user_id=user_id, show_deactivated=True, raise_exception_if_none=_user_not_found()
+    )
     assert_can_set_password(check, user, await is_privileged_account(grant_crud, user))
     user_auth_pw = await user_auth_crud.get_basic_auth_source_by_user_id(user_id)
     audit_crud.add_to_transaction(

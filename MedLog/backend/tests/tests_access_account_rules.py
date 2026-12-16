@@ -333,6 +333,24 @@ def test_profile_update_without_a_real_change_writes_no_audit_event(sqlite_datab
     assert instance.audit_events() == []
 
 
+def test_admin_can_set_the_password_of_a_deactivated_account(sqlite_database, monkeypatch):
+    instance = Instance(monkeypatch)
+    instance.add_user("admin")
+    instance.grant("admin", "admin")
+    instance.add_user("target", deactivated=True)
+    instance.add_password("target", OLD_PASSWORD)
+
+    response = instance.as_user("admin").put(
+        f"/api/user/{instance.users['target'].id}/password",
+        data={"new_password": NEW_PASSWORD, "new_password_repeated": NEW_PASSWORD},
+    )
+
+    assert response.status_code == 200, response.text
+    assert instance.password_is_valid("target", NEW_PASSWORD)
+    assert instance.stored_user("target").deactivated is True
+    assert [event.action for event in instance.audit_events()] == ["password_set"]
+
+
 # ── identity provider mode ────────────────────────────────────────────────────
 
 
