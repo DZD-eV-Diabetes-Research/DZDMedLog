@@ -583,7 +583,7 @@ def test_hidden_study_answers_like_a_missing_study(world):
             for method, path, body in requests_to_make:
                 response = call(actor, method, path, body=body)
                 assert_not_found(response, f"{actor.label} {method} {path}")
-                assert response.json()["detail"] == f"Study with id {study_id} does not exist."
+                assert response.json()["detail"] == f"Eine Studie mit der ID {study_id} gibt es nicht."
 
 
 def test_refusal_names_the_missing_capability_and_the_roles_providing_it(world):

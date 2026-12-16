@@ -144,15 +144,19 @@ def study_not_found(study_id: uuid.UUID) -> HTTPException:
     # Deliberately the same answer for "does not exist" and "not visible to you".
     return HTTPException(
         status_code=status.HTTP_404_NOT_FOUND,
-        detail=f"Study with id {study_id} does not exist.",
+        detail=f"Eine Studie mit der ID {study_id} gibt es nicht.",
     )
 
 
-def object_not_found(kind: str, object_id) -> HTTPException:
-    """An object that does not exist, or does not belong to the study in the path."""
+def object_not_found(object_with_article: str, object_id) -> HTTPException:
+    """An object that does not exist, or does not belong to the study in the path.
+
+    `object_with_article` names the kind of object with its German indefinite article, for
+    example "Eine Einnahme": the article depends on the noun, so the caller has to give it.
+    """
     return HTTPException(
         status_code=status.HTTP_404_NOT_FOUND,
-        detail=f"No {kind} with id '{object_id}' in this study.",
+        detail=f"{object_with_article} mit der ID '{object_id}' gibt es in dieser Studie nicht.",
     )
 
 
@@ -177,6 +181,21 @@ def managed_by_configuration(detail: str) -> AccessDenied:
         detail=detail,
         reason=DenialReason.MANAGED_BY_CONFIG,
         status_code=status.HTTP_409_CONFLICT,
+    )
+
+
+def user_name_reserved_for_configured_admin() -> AccessDenied:
+    """An OIDC login with the name of the administrator account from the configuration
+    (`ADMIN_USER_NAME`). That account is found by its name alone, so the login would take it
+    over. 403 and not 409 like the other configuration refusals: nothing conflicts with a
+    change, the login itself is not allowed."""
+    return AccessDenied(
+        detail=(
+            "Dieser Benutzername ist für das lokale Administrationskonto reserviert, das sich "
+            "nur mit Benutzername und Passwort anmeldet. Eine Anmeldung über den Identity "
+            "Provider ist mit diesem Namen nicht möglich."
+        ),
+        reason=DenialReason.MANAGED_BY_CONFIG,
     )
 
 
@@ -263,6 +282,19 @@ def own_grant_beyond_token_studies() -> AccessDenied:
         ),
         reason=DenialReason.TOKEN_SCOPE,
         token_preset=str(TokenPreset.FULL),
+    )
+
+
+def api_token_refused_on_browser_only_route() -> AccessDenied:
+    """Routes that only a browser login may use, such as the API token management. With any
+    API token, also one with full access: otherwise a leaked token could create new tokens
+    that outlive its own expiry or revocation."""
+    return AccessDenied(
+        detail=(
+            "Das geht nur nach einer Anmeldung im Browser, nicht mit einem API-Token. Melden "
+            "Sie sich im Browser bei MedLog an, um API-Tokens zu verwalten."
+        ),
+        reason=DenialReason.TOKEN_SCOPE,
     )
 
 

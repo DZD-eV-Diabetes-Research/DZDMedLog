@@ -172,7 +172,9 @@ def test_export_job_is_only_reachable_through_its_own_study(world, actor_label):
         method, path = _export_paths(study, foreign_job)[route]
         response = call(world.actors[actor_label], method, path)
         assert_not_found(response, f"{actor_label} {route}")
-        assert response.json()["detail"] == f"No export job with id '{foreign_job}' in this study."
+        assert response.json()["detail"] == (
+            f"Ein Exportauftrag mit der ID '{foreign_job}' gibt es in dieser Studie nicht."
+        )
 
 
 def test_open_study_does_not_open_export_jobs_of_other_studies(world):
@@ -258,7 +260,7 @@ def test_caller_without_export_run_learns_nothing_about_export_jobs(world):
         )
         assert_not_found(hidden, route)
         assert_not_found(hidden_unknown, route)
-        expected = f"Study with id {study.id} does not exist."
+        expected = f"Eine Studie mit der ID {study.id} gibt es nicht."
         assert hidden.json()["detail"] == hidden_unknown.json()["detail"] == expected
 
 

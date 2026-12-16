@@ -84,7 +84,9 @@ NEEDS_USER_MANAGE_API_INFO = (
 
 
 def _user_not_found() -> HTTPException:
-    return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    return HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND, detail="Dieses Benutzerkonto gibt es nicht."
+    )
 
 
 @fast_api_user_manage_router.post(

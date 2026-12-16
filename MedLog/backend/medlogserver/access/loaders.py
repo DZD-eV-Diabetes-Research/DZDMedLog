@@ -45,7 +45,7 @@ async def load_event_in_study(
     event_crud: EventCRUD, study_id: uuid.UUID, event_id: uuid.UUID
 ) -> Event:
     return await event_crud.get_if_belongs_to_study(
-        study_id, event_id, raise_exception_if_none=object_not_found("event", event_id)
+        study_id, event_id, raise_exception_if_none=object_not_found("Ein Event", event_id)
     )
 
 
@@ -59,7 +59,7 @@ async def load_interview_in_study(
         study_id,
         interview_id,
         event_id=event_id,
-        raise_exception_if_none=object_not_found("interview", interview_id),
+        raise_exception_if_none=object_not_found("Ein Interview", interview_id),
     )
 
 
@@ -73,7 +73,7 @@ async def load_intake_in_study(
         study_id,
         intake_id,
         interview_id=interview_id,
-        raise_exception_if_none=object_not_found("intake", intake_id),
+        raise_exception_if_none=object_not_found("Eine Einnahme", intake_id),
     )
 
 
@@ -85,5 +85,5 @@ async def load_export_job_in_study(
     return await worker_job_crud.get_export_job_if_belongs_to_study(
         study_id,
         export_job_id,
-        raise_exception_if_none=object_not_found("export job", export_job_id),
+        raise_exception_if_none=object_not_found("Ein Exportauftrag", export_job_id),
     )

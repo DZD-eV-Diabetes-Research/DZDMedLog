@@ -49,7 +49,10 @@ def read_stored_token_scope(token: UserAuth) -> Optional[TokenScope]:
         log.error(f"Refusing API token '{token.id}': its stored scope can not be read ({error})")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="This API token has an invalid scope. Create a new token.",
+            detail=(
+                "Die Einschränkungen dieses API-Tokens lassen sich nicht lesen. Bitte legen Sie "
+                "in der Token-Verwaltung von MedLog ein neues Token an."
+            ),
         )
 
 

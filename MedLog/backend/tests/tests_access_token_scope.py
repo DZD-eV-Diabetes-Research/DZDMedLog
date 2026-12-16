@@ -13,6 +13,7 @@ import uuid
 
 import pytest
 from fastapi import Depends, FastAPI, HTTPException, Request, Security
+from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.testclient import TestClient
 
 from medlogserver.access.capabilities import Capability
@@ -260,6 +261,25 @@ def test_token_with_an_unreadable_scope_is_refused():
     assert client.get(f"/api/study/{STUDY_A}/data").status_code == 401
     client = _client(_managed_token(stored_scope="not json"))
     assert client.get("/api/user/me").status_code == 401
+
+
+def test_api_token_on_a_browser_only_route_is_refused_as_token_scope():
+    from medlogserver.api.auth.security import get_current_user_by_session
+
+    # Any token, also one with full access, so the refusal comes before the token is looked up.
+    with pytest.raises(AccessDenied) as raised:
+        asyncio.run(
+            get_current_user_by_session(
+                request=Request({"type": "http"}),
+                user_session_crud=None,
+                user_auth_crud=None,
+                user_crud=None,
+                api_token=HTTPAuthorizationCredentials(scheme="Bearer", credentials="any-token"),
+            )
+        )
+    assert raised.value.status_code == 403
+    assert raised.value.reason == "token_scope"
+    assert "Anmeldung im Browser" in raised.value.detail
 
 
 def test_stored_scope_round_trip():

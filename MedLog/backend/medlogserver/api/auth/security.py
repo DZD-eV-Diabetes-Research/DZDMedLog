@@ -27,6 +27,7 @@ from fastapi.security import (
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 #
+from medlogserver.access.errors import api_token_refused_on_browser_only_route
 from medlogserver.utils import slugify_string
 from medlogserver.db.user import UserCRUD, User
 from medlogserver.db.user_auth import (
@@ -257,10 +258,7 @@ async def get_current_user_by_session(
     or revocation.
     """
     if api_token:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="This endpoint requires a browser session login. It can not be used with an API token.",
-        )
+        raise api_token_refused_on_browser_only_route()
     return await get_current_user(
         request=request,
         user_session_crud=user_session_crud,

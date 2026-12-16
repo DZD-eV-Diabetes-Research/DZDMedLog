@@ -180,5 +180,6 @@ def test_objects_load_only_through_their_own_study(isolated_db):
                 with pytest.raises(HTTPException) as raised:
                     await coro
                 assert raised.value.status_code == 404
+                assert raised.value.detail.endswith(" gibt es in dieser Studie nicht.")
 
     asyncio.run(scenario())

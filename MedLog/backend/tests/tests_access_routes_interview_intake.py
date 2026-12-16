@@ -284,7 +284,7 @@ def test_every_interview_and_intake_route_answers_404_without_study_view(world):
         for method, path, body in _all_routes(study):
             response = call(actor, method, path, body=body)
             assert_not_found(response, f"{actor.label} {method} {path}")
-            assert response.json()["detail"] == f"Study with id {study.id} does not exist."
+            assert response.json()["detail"] == f"Eine Studie mit der ID {study.id} gibt es nicht."
     assert_status(call(world.actors["admin"], "get", _intake_path(world.studies["B"])), 200)
 
 

@@ -20,6 +20,7 @@ from fastapi import (
 )
 from fastapi.responses import RedirectResponse, JSONResponse
 from fastapi.security import OAuth2PasswordRequestForm, HTTPAuthorizationCredentials
+from medlogserver.access.errors import user_name_reserved_for_configured_admin
 from medlogserver.access.guards import public
 from authlib.integrations.base_client.errors import OAuthError
 
@@ -394,13 +395,7 @@ async def auth_oidc_callback(
             f"Refused OIDC login through '{provider_slug}' with the name of the local "
             f"administrator account '{config.ADMIN_USER_NAME}'."
         )
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=(
-                "Dieser Benutzername ist für das lokale Administrationskonto reserviert. Eine "
-                "Anmeldung über den Identity Provider ist mit diesem Namen nicht möglich."
-            ),
-        )
+        raise user_name_reserved_for_configured_admin()
     # An account created in advance (pre-registered) is found here by its name like any
     # other, so the rights granted to it apply from the first login on.
     user = await user_crud.get_by_user_name(user_name=user_name, show_deactivated=True)
