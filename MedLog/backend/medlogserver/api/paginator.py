@@ -130,17 +130,22 @@ def create_query_params_class(
             if attr not in non_sortable_attributes and not attr.endswith("_ref")
         ]
     )
+    # The lower bounds turn a negative offset or limit into a 422 for every list. Without them
+    # the value reaches the SQL query, and PostgreSQL refuses a negative OFFSET or LIMIT with an
+    # error that answers 500.
     init_annotations = {
         "offset": Annotated[
             Optional[int],
             Query(
+                ge=0,
                 description="Specify the starting point for result sets/list",
             ),
         ],
         "limit": Annotated[
             int,
             Query(
-                description="Specify the max amount of result items",
+                ge=0,
+                description="Specify the max amount of result items. 0 means no limit.",
             ),
         ],
         "order_by": Annotated[
