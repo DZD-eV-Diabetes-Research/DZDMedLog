@@ -1,0 +1,44 @@
+"""Audit events of actions done with a managed API token name that token.
+
+In-process on a throwaway database, with the real login check: requests carry the plain token
+as `Authorization: Bearer`. See `access_instance.py`.
+"""
+
+import pytest
+
+from access_instance import Instance
+from isolated_db import isolated_database, isolated_db  # noqa: F401
+
+pytestmark = pytest.mark.no_live_server
+
+
+@pytest.fixture
+def sqlite_database(request, tmp_path, monkeypatch):
+    """One SQLite variant: the audit events do not depend on the database."""
+    with isolated_database("sqlite_fk_on", request, tmp_path, monkeypatch) as sqlite_database:
+        yield sqlite_database
+
+
+def _bearer(plain_token: str) -> dict:
+    return {"Authorization": f"Bearer {plain_token}"}
+
+
+def _events_with_action(instance: Instance, action: str) -> list:
+    return [event for event in instance.audit_events() if event.action == action]
+
+
+def test_logout_with_a_managed_api_token_records_its_revocation(sqlite_database, monkeypatch):
+    instance = Instance(monkeypatch)
+    owner = instance.add_user("owner")
+    token_id, plain_token = instance.add_managed_api_token("owner")
+
+    response = instance.client.post("/api/auth/logout", headers=_bearer(plain_token))
+
+    assert response.status_code == 200, response.text
+    assert token_id not in instance.api_token_ids("owner")
+    (event,) = _events_with_action(instance, "token_revoked")
+    assert event.actor_kind == "user"
+    assert event.actor_user_id == owner.id
+    assert event.actor_token_id == token_id
+    assert event.target_user_id == owner.id
+    assert event.details == {"user_name": "owner", "token_id": str(token_id), "via": "logout"}

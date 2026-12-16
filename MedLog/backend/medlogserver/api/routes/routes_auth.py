@@ -20,6 +20,7 @@ from fastapi import (
 )
 from fastapi.responses import RedirectResponse, JSONResponse
 from fastapi.security import OAuth2PasswordRequestForm, HTTPAuthorizationCredentials
+from medlogserver.access.audit import own_account_audit_event
 from medlogserver.access.errors import user_name_reserved_for_configured_admin
 from medlogserver.access.guards import public
 from authlib.integrations.base_client.errors import OAuthError
@@ -500,11 +501,33 @@ async def auth_oidc_callback(
         return response
 
 
+async def _stage_token_revoked_by_logout_event(
+    token: UserAuth, user_crud: UserCRUD, audit_crud: AccessAuditEventCRUD
+) -> None:
+    """A managed API token ended by a logout is revoked as through the token management, so
+    it gets the same `token_revoked` event; otherwise its history in the log would end with
+    `token_created`. Tokens from the token login belong to a login, like a session, and
+    the log records neither their creation nor their end."""
+    owner = await user_crud.get(token.user_id, show_deactivated=True)
+    if owner is None:
+        return
+    audit_crud.add_to_transaction(
+        own_account_audit_event(
+            owner,
+            AuditAction.TOKEN_REVOKED,
+            details={"token_id": str(token.id), "via": "logout"},
+            actor_token_id=token.id,
+        )
+    )
+
+
 @fast_api_auth_base_router.post("/auth/logout", dependencies=[Security(public)])
 async def logout(
     request: Request,
     user_session_crud: UserSessionCRUD = Depends(UserSessionCRUD.get_crud),
     user_auth_crud: UserAuthCRUD = Depends(UserAuthCRUD.get_crud),
+    user_crud: UserCRUD = Depends(UserCRUD.get_crud),
+    audit_crud: AccessAuditEventCRUD = Depends(AccessAuditEventCRUD.get_crud),
     api_token: Optional[HTTPAuthorizationCredentials] = Depends(api_token_security),
 ):
     # Session-based logout
@@ -570,6 +593,10 @@ async def logout(
         except HTTPException:
             token_user_auth = None
         if token_user_auth is not None:
+            if token_user_auth.is_managed_api_token:
+                await _stage_token_revoked_by_logout_event(
+                    token_user_auth, user_crud, audit_crud
+                )
             await user_auth_crud.delete(id=token_user_auth.id)
 
     return JSONResponse(content={"message": "Logged out successfully"})

@@ -88,11 +88,16 @@ def assert_may_read_audit_log(check: InHandlerCheck, study_id: Optional[uuid.UUI
 
 
 def own_account_audit_event(
-    user: User, action: str, details: Optional[Dict[str, Any]] = None
+    user: User,
+    action: str,
+    details: Optional[Dict[str, Any]] = None,
+    actor_token_id: Optional[uuid.UUID] = None,
 ) -> AccessAuditEvent:
-    """An audit event of a change somebody makes to their own account in a browser session."""
+    """An audit event of a change somebody makes to their own account: in a browser session,
+    or with the managed API token `actor_token_id` on a route without an access context."""
     return AccessAuditEvent(
         actor_user_id=user.id,
+        actor_token_id=actor_token_id,
         actor_kind=AuditActorKind.USER,
         action=action,
         target_user_id=user.id,

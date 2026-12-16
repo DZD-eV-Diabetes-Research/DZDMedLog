@@ -19,6 +19,7 @@ from medlogserver.access.mode import AccessManagementMode
 from medlogserver.api.auth.security import get_current_user, get_current_user_by_session
 from medlogserver.api.routes import (
     routes_access,
+    routes_auth,
     routes_export,
     routes_study,
     routes_user,
@@ -51,6 +52,7 @@ class Instance:
         self.app.add_exception_handler(AccessDenied, access_denied_handler)
         # Same order as the real app: `/user/me/...` before `/user/{user_id}/...`.
         for router in (
+            routes_auth.fast_api_auth_base_router,
             routes_user.fast_api_user_self_service_router,
             routes_access.fast_api_access_router,
             routes_user_management.fast_api_user_manage_router,
@@ -136,6 +138,14 @@ class Instance:
         self._run(self._in_session(insert))
 
     def add_api_token(self, name: str) -> uuid.UUID:
+        token_id, _ = self.add_managed_api_token(name)
+        return token_id
+
+    def add_managed_api_token(self, name: str, token_scope=None) -> tuple[uuid.UUID, str]:
+        """A token of the token management, with the full rights of its owner unless
+        `token_scope` (a `TokenScope`) restricts it. Its id and the plain token to send as
+        `Authorization: Bearer`. Requests sent with it run the real login check: do not
+        combine them with `as_user`, which replaces that check."""
         from medlogserver.db.user_auth import UserAuthCRUD
         from medlogserver.model.user_auth import AllowedAuthSchemeType, UserAuthCreate
 
@@ -144,9 +154,10 @@ class Instance:
                 user_id=self.users[name].id,
                 auth_source_type=AllowedAuthSchemeType.api_token,
                 api_token_name="rules test",
+                scope=token_scope.to_stored() if token_scope is not None else None,
             )
             token.generate_api_token()
-            return (await UserAuthCRUD(session).create(token)).id
+            return (await UserAuthCRUD(session).create(token)).id, token.get_api_token()
 
         return self._run(self._in_session(insert))
 

@@ -101,7 +101,7 @@ A token never has more rights than you have at the moment it is used: if you los
 - `study_ids` limits the token to these studies. Omit it for every study you can access, also studies added later. Only studies you can see are accepted, any other id answers `422`. A token limited to studies never carries instance rights, whatever its preset: it works only inside those studies, and of your own roles it can only give up those on its studies.
 - A request the token does not allow, although you could do it in the browser, answers `403` with `"reason": "token_scope"` and a German explanation.
 - Tokens created before presets existed, and login tokens, have all your rights.
-- Creating a token is recorded in the audit log with its name, preset and studies.
+- Creating a token is recorded in the audit log with its name, preset and studies, and so is revoking it, also through `POST /api/auth/logout`.
 
 ### What the token list shows
 
