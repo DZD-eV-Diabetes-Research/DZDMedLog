@@ -18,7 +18,7 @@ import uuid
 from medlogserver.access import errors
 from medlogserver.access.capabilities import Capability
 from medlogserver.access.context import load_grants_of_user
-from medlogserver.access.grants import permanent_admin_ids
+from medlogserver.access.grants import lock_admin_grants, permanent_admin_ids
 from medlogserver.access.guards import InHandlerCheck
 from medlogserver.access.resolver import (
     EffectiveAccess,
@@ -86,6 +86,9 @@ def assert_not_deactivating_own_account(caller_id: uuid.UUID, target_id: uuid.UU
 async def assert_not_deactivating_the_last_admin(
     grant_crud: AccessGrantCRUD, target: User, now: datetime.datetime
 ) -> None:
+    """Call in the transaction that deactivates `target`: the admin grants stay locked until
+    it ends."""
+    await lock_admin_grants(grant_crud)
     admins = await permanent_admin_ids(grant_crud, now)
     if uuid.UUID(str(target.id)) in admins and len(admins) == 1:
         raise errors.last_admin(

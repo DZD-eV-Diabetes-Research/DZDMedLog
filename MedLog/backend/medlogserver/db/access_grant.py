@@ -5,6 +5,7 @@ import datetime
 from typing import TYPE_CHECKING, Callable, Dict, FrozenSet, List, Optional, Set, Tuple
 import uuid
 
+from sqlalchemy import false, update
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
@@ -249,6 +250,37 @@ class AccessGrantCRUD(DatabaseInteractionBase):
         if excluding_grant_id is not None:
             query = query.where(AccessGrant.id != excluding_grant_id)
         return {uuid.UUID(str(user_id)) for user_id in (await self.session.exec(query)).all()}
+
+    async def lock_grants_of_role_until_commit(self, role: str, scope: str) -> None:
+        """Make other sessions that lock the same grants wait until this session commits or
+        rolls back.
+
+        A rule that counts these grants and then deletes one, or deactivates a holder, is
+        check-then-act: two requests that each still see the other's grant would both pass.
+        Lock first and count afterwards, in the transaction that stores the change.
+
+        PostgreSQL locks the rows (`SELECT ... FOR UPDATE`). Under READ COMMITTED every later
+        statement reads with a fresh snapshot, so a count after the lock sees what the request
+        it waited for committed. SQLite has no row locks, and its driver begins a transaction
+        only before a write, so earlier reads hold nothing. An UPDATE that matches no row
+        takes the database write lock there, inside the session's own transaction.
+        """
+        if self.session.bind.dialect.name == "postgresql":
+            query = (
+                select(AccessGrant.id)
+                .where(AccessGrant.role == role, AccessGrant.scope == scope)
+                # the same order in every request, so two lockers can not deadlock
+                .order_by(AccessGrant.id)
+                .with_for_update()
+            )
+            (await self.session.exec(query)).all()
+            return
+        await self.session.exec(
+            update(AccessGrant)
+            .where(false())
+            .values(role=AccessGrant.role)
+            .execution_options(synchronize_session=False)
+        )
 
     async def create_with_audit_event(
         self,

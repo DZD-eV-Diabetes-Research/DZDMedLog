@@ -105,6 +105,9 @@ class _FakeGrantCRUD:
         # other administrators exist: the last-admin rule never decides these tests
         return {uuid.uuid4(), uuid.uuid4()}
 
+    async def lock_grants_of_role_until_commit(self, role, scope):
+        pass
+
     async def delete_with_audit_event(self, grant, event):
         self.revoked_grant_ids.append(grant.id)
 

@@ -229,6 +229,14 @@ async def permanent_admin_ids(
     return admin_ids
 
 
+async def lock_admin_grants(grant_crud: AccessGrantCRUD) -> None:
+    """Call before counting administrators for a change that can take one away, in the
+    transaction that stores the change. Two admins who revoke or deactivate each other at the
+    same moment would otherwise each still see the other and both pass. The lock holds until
+    that transaction ends."""
+    await grant_crud.lock_grants_of_role_until_commit(RoleKey.ADMIN, GrantScope.INSTANCE)
+
+
 async def _revoking_leaves_no_admin(
     grant_crud: AccessGrantCRUD, grant: AccessGrant, now: datetime.datetime
 ) -> bool:
@@ -418,12 +426,10 @@ async def revoke_grant(
     else:
         _assert_may_revoke_grant_of_someone_else(check, grant)
     target = await user_crud.get(grant.user_id, show_deactivated=True)
-    if (
-        grant.role == RoleKey.ADMIN
-        and not target.deactivated
-        and await _revoking_leaves_no_admin(grant_crud, grant, now)
-    ):
-        raise _last_admin_refusal("Diese Rolle Administration kann nicht entzogen werden.")
+    if grant.role == RoleKey.ADMIN and not target.deactivated:
+        await lock_admin_grants(grant_crud)
+        if await _revoking_leaves_no_admin(grant_crud, grant, now):
+            raise _last_admin_refusal("Diese Rolle Administration kann nicht entzogen werden.")
     event = await _grant_audit_event(
         context, AuditAction.GRANT_REVOKED, grant, target, study_crud, reason
     )
