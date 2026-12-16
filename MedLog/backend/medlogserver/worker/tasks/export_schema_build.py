@@ -5,8 +5,8 @@ dataset (reference list values), so they are built by a worker job:
 
 * as follow-up of a successful drug data load (`TaskDrugDataLoading`),
 * on startup, when no schema exists for the running MedLog version and the active
-  drug dataset version (`queue_export_schema_build_if_missing()`, called by `init_db()`
-  and by the drug import recovery at worker start).
+  drug dataset version (`queue_export_schema_build_if_missing()`, called by
+  `prepare_server_start()` and by the drug import recovery at worker start).
 
 The API only reads the stored result, see `api/routes/routes_export.py`.
 """

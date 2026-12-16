@@ -80,7 +80,7 @@ def start():
     )
     from medlogserver.run_db_migrations import run_db_migrations
 
-    from medlogserver.db._init_db import init_db
+    from medlogserver.startup import prepare_server_start
 
     import uvicorn
     from uvicorn.config import LOGGING_CONFIG
@@ -155,11 +155,11 @@ def start():
         # server shuts down. The fork happens before this process has an event loop
         # or an open database connection, so the worker inherits neither. The
         # migrations have run, and the worker waits on its own for the default jobs
-        # that init_db() creates.
+        # that prepare_server_start() creates.
         background_worker = run_background_worker(run_in_extra_process=True)
 
     async def _run():
-        await init_db()
+        await prepare_server_start()
         await uvicorn_server.serve()
 
     try:

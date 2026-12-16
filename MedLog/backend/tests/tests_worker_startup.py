@@ -5,9 +5,10 @@ after the server had stopped, so with the default
 BACKGROUND_WORKER_START_IN_EXTRA_PROCESS=true no worker ever ran: no drug import,
 no automatic update and no recovery of an interrupted import.
 
-These tests run `start()` with the migrations, `init_db()`, the uvicorn server and
-the worker process replaced by recorders, and check the order: migrations, worker
-start, `init_db()`, serving, and the worker stopped after the server has stopped.
+These tests run `start()` with the migrations, `prepare_server_start()`, the uvicorn
+server and the worker process replaced by recorders, and check the order: migrations,
+worker start, `prepare_server_start()`, serving, and the worker stopped after the server
+has stopped.
 No server, worker or database is started.
 """
 
@@ -18,7 +19,7 @@ import uvicorn
 
 from medlogserver import main as main_module
 from medlogserver.app import fast_api_app_container
-import medlogserver.db._init_db as init_db_module
+import medlogserver.startup as startup_module
 import medlogserver.run_db_migrations as migrations_module
 import medlogserver.worker.worker as worker_module
 
@@ -52,8 +53,8 @@ def start_recorder(monkeypatch):
     def fake_migrations():
         events.append("migrations")
 
-    async def fake_init_db():
-        events.append("init_db")
+    async def fake_prepare_server_start():
+        events.append("prepare_server_start")
 
     def fake_run_background_worker(run_in_extra_process: bool = True, event_loop=None):
         events.append(f"worker started (extra process: {run_in_extra_process})")
@@ -65,7 +66,9 @@ def start_recorder(monkeypatch):
             raise state["serve_error"]
 
     monkeypatch.setattr(migrations_module, "run_db_migrations", fake_migrations)
-    monkeypatch.setattr(init_db_module, "init_db", fake_init_db)
+    monkeypatch.setattr(
+        startup_module, "prepare_server_start", fake_prepare_server_start
+    )
     monkeypatch.setattr(worker_module, "run_background_worker", fake_run_background_worker)
     monkeypatch.setattr(uvicorn.Server, "serve", fake_serve)
     # start() writes the OpenAPI file of the repository, a test must not.
@@ -89,7 +92,7 @@ def test_default_mode_starts_the_worker_before_the_server_serves(
     assert events == [
         "migrations",
         "worker started (extra process: True)",
-        "init_db",
+        "prepare_server_start",
         "serve",
         "worker terminated",
     ]
@@ -103,7 +106,7 @@ def test_no_worker_when_the_worker_runs_in_its_own_container(
 
     main_module.start()
 
-    assert events == ["migrations", "init_db", "serve"]
+    assert events == ["migrations", "prepare_server_start", "serve"]
 
 
 def test_worker_is_stopped_when_the_server_fails(start_recorder, monkeypatch):

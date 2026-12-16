@@ -3,7 +3,7 @@
 The definitions are defined in code. They used to be written only during a drug
 dataset import, so the database kept outdated values (e.g. `code_icon`, which the
 client reads via `/drug/code_def`) until the next dataset version came in. Now
-`init_db()` syncs them on every startup.
+`prepare_server_start()` syncs them on every startup.
 
 Values reset to their default in code must be synced as well, the update must not
 only copy fields explicitly set in code.

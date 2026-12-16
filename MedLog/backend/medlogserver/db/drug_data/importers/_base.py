@@ -875,7 +875,7 @@ class DrugDataSetImporterBase:
         """Write the field and code definitions from code into the database.
 
         Existing rows are overwritten, including fields that were reset to their default in code.
-        Runs on every startup (see `init_db()`) and before each import, so changes to the
+        Runs on every startup (see `prepare_server_start()`) and before each import, so changes to the
         definitions in code (e.g. UI hints like `code_icon`) need no migration or re-import.
         """
         all_attr_defs_by_type = await self.get_all_attr_field_definitions()
