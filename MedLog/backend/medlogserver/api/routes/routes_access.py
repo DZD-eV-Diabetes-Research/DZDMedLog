@@ -176,7 +176,7 @@ async def get_my_study_access(
 
 
 def _not_revocable_reason(context: AccessContext, grant: AccessGrant) -> Optional[str]:
-    refusal = revocation_refusal(context.access, context.user_id, grant)
+    refusal = revocation_refusal(context, grant)
     return str(refusal) if refusal is not None else None
 
 
@@ -277,9 +277,10 @@ async def create_grant(
     response_class=Response,
     status_code=status.HTTP_204_NO_CONTENT,
     description=(
-        "Revoke a grant. Needs the right that grants it; own grants can always be given up, "
-        "except by the last administrator. Grants of the identity provider or the "
-        "configuration are not revoked here (409)."
+        "Revoke a grant. Needs the right that grants it; own grants can be given up, except "
+        "by the last administrator and with an API token whose scope does not cover the "
+        "grant (403 `token_scope`). Grants of the identity provider or the configuration are "
+        "not revoked here (409)."
     ),
 )
 async def delete_grant(

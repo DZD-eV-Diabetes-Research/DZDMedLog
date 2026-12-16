@@ -1,7 +1,8 @@
 """Rules for granting and revoking roles.
 
 * Nobody grants or widens their own rights, administrators included. Giving up one's own
-  grants is allowed, except for the last active administrator.
+  grants is allowed, except for the last active administrator and with an API token whose
+  scope does not cover the grant (`token_scope.py`).
 * A role on one study needs `access.manage` on that study. Any study role may be granted there.
 * Instance and all-studies roles need `access.grant_global` (administrators only).
 * The target account must exist and be active; the role must exist and fit the scope.
@@ -29,6 +30,10 @@ from medlogserver.access.guards import InHandlerCheck
 from medlogserver.access.mode import AccessManagementMode, get_break_glass_max_days
 from medlogserver.access.resolver import EffectiveAccess, as_naive_utc
 from medlogserver.access.roles import ROLES, GrantScope, GrantSource, RoleDefinition, RoleKey
+from medlogserver.access.token_scope import (
+    assert_token_may_give_up_own_grant,
+    token_scope_refusal_of_giving_up_own_grant,
+)
 from medlogserver.db.access_grant import AccessGrantCRUD, GrantVisibility
 from medlogserver.db.study import StudyCRUD
 from medlogserver.db.user import UserCRUD
@@ -91,21 +96,22 @@ def is_grant_visible(visibility: Optional[GrantVisibility], grant: AccessGrant) 
     return grant.study_id is not None and grant.study_id in visibility.managed_study_ids
 
 
-def revocation_refusal(
-    access: EffectiveAccess, caller_id: uuid.UUID, grant: AccessGrant
-) -> Optional[DenialReason]:
-    """Why the caller can not revoke the grant, or `None`. The last active administrator
-    is only checked when revoking (it needs the database)."""
+def revocation_refusal(context: AccessContext, grant: AccessGrant) -> Optional[DenialReason]:
+    """Why the caller can not revoke the grant, or `None`, by the rules of `revoke_grant`.
+    The last active administrator is only checked when revoking (it needs the database)."""
     if GrantSource.is_oidc(grant.source):
         return DenialReason.MANAGED_BY_IDP
     if grant.source == GrantSource.CONFIG:
         return DenialReason.MANAGED_BY_CONFIG
-    if str(grant.user_id) == str(caller_id):
-        return None
+    if str(grant.user_id) == str(context.user_id):
+        token_refusal = token_scope_refusal_of_giving_up_own_grant(
+            context, grant.scope, grant.study_id
+        )
+        return token_refusal.reason if token_refusal is not None else None
     if grant.scope == GrantScope.STUDY:
-        allowed = access.has_study(Capability.ACCESS_MANAGE, grant.study_id)
+        allowed = context.access.has_study(Capability.ACCESS_MANAGE, grant.study_id)
     else:
-        allowed = access.has_global(Capability.ACCESS_GRANT_GLOBAL)
+        allowed = context.access.has_global(Capability.ACCESS_GRANT_GLOBAL)
     return None if allowed else DenialReason.MISSING_CAPABILITY
 
 
@@ -374,7 +380,9 @@ async def revoke_grant(
         )
     _assert_revocable_source(grant)
     if str(grant.user_id) == str(context.user_id):
-        # giving up one's own rights needs no capability
+        # Giving up one's own rights needs no capability, but an API token may still be
+        # limited to reading or to other studies.
+        assert_token_may_give_up_own_grant(context, grant.scope, grant.study_id)
         check.mark_checked()
     elif grant.scope == GrantScope.STUDY:
         check.require_study(Capability.ACCESS_MANAGE, grant.study_id)

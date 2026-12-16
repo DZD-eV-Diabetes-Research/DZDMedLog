@@ -252,9 +252,23 @@ def instance_capability_withheld_by_token_studies(capability: Capability) -> Acc
     )
 
 
+def own_grant_beyond_token_studies() -> AccessDenied:
+    """An own role on the instance or on all studies, given up with a token limited to
+    studies."""
+    return AccessDenied(
+        detail=(
+            "Dieses API-Token ist auf ausgewählte Studien beschränkt und kann deshalb keine "
+            "Rollen für die ganze Instanz oder für alle Studien abgeben. Dafür braucht es ein "
+            "Token ohne Studienbeschränkung oder eine Anmeldung im Browser."
+        ),
+        reason=DenialReason.TOKEN_SCOPE,
+        token_preset=str(TokenPreset.FULL),
+    )
+
+
 def account_change_refused_for_token_preset(preset: TokenPreset) -> AccessDenied:
-    """A change that needs no capability (the own profile or password) with a token whose
-    preset only reads or exports."""
+    """A change that needs no capability (the own profile, password or roles) with a token
+    whose preset only reads or exports."""
     return AccessDenied(
         detail=(
             f"Dieses API-Token hat die Voreinstellung „{TOKEN_PRESET_LABELS[preset]}“ und darf "

@@ -6,7 +6,9 @@ does not, the refusal says so, instead of naming roles the user already has.
 
 Presets only limit capabilities. Routes without a capability (`login_only`) are not limited by
 that, so a token whose preset only reads or exports may use them only with reading methods:
-it must not change the profile or password of its owner.
+it must not change the profile or password of its owner. The same holds for actions inside
+`in_handler` routes that need no capability, such as giving up an own role
+(`assert_token_may_give_up_own_grant`).
 """
 
 from typing import TYPE_CHECKING, Iterable, Optional
@@ -22,6 +24,7 @@ from medlogserver.access.resolver import (
     TokenPreset,
     TokenScope,
 )
+from medlogserver.access.roles import GrantScope
 from medlogserver.log import get_logger
 from medlogserver.model.user_auth import UserAuth
 
@@ -122,6 +125,40 @@ def raise_if_token_scope_withholds_any_study_capability(
     if preset_capabilities is not None and capability not in preset_capabilities:
         raise errors.capability_withheld_by_token_preset(token_scope.preset, capability)
     raise errors.capability_outside_token_studies(token_scope.preset, capability)
+
+
+def token_scope_refusal_of_giving_up_own_grant(
+    context: "AccessContext", grant_scope: str, grant_study_id: Optional[uuid.UUID]
+) -> Optional[errors.AccessDenied]:
+    """Why the token of the request may not give up a role of its owner, or `None`.
+
+    Giving up an own role needs no capability, so the limits the resolver puts on the token
+    do not reach it and are applied here instead. A token that only reads or exports does not
+    change the account of its owner. A token limited to studies acts only inside them: it may
+    give up a role on one of its studies, not one on another study, on all studies or on the
+    instance.
+    """
+    token_scope = context.token_scope
+    if token_scope is None:
+        return None
+    if token_scope.preset != TokenPreset.FULL:
+        return errors.account_change_refused_for_token_preset(token_scope.preset)
+    if token_scope.studies is None:
+        return None
+    if grant_scope != GrantScope.STUDY:
+        return errors.own_grant_beyond_token_studies()
+    study_id = uuid.UUID(str(grant_study_id))
+    if study_id in token_scope.studies:
+        return None
+    return errors.study_outside_token_scope(token_scope.preset, context.study_name(study_id))
+
+
+def assert_token_may_give_up_own_grant(
+    context: "AccessContext", grant_scope: str, grant_study_id: Optional[uuid.UUID]
+) -> None:
+    refusal = token_scope_refusal_of_giving_up_own_grant(context, grant_scope, grant_study_id)
+    if refusal is not None:
+        raise refusal
 
 
 def assert_token_may_use_route_without_capability(
