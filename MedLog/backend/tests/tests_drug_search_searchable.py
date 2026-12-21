@@ -288,6 +288,9 @@ def test_mmi_pharmindex_search_fields_unchanged():
     out kept the top hit of every trade name, PZN and ATC query. It only dropped noise
     hits of number queries. Changing this changes what users find, so do it on
     purpose only.
+
+    The active substances ("wirkstoffe", issue #421) are indexed in their own column
+    and drugs found only through them rank after every name and code hit.
     """
     from medlogserver.db.drug_data.importers.mmi_pharmindex import (
         MMIPharmindex1_32,
@@ -307,8 +310,9 @@ def test_mmi_pharmindex_search_fields_unchanged():
         "attrs": [],
         "attrs_multi": ["ATC"],
         "attrs_ref": ["darreichungsform"],
-        "attrs_multi_ref": ["applikationsart", "icd10", "keywords"],
+        "attrs_multi_ref": ["applikationsart", "icd10", "keywords", "wirkstoffe"],
     }
+    assert MMIPharmindex1_32.active_substance_field_names == ("wirkstoffe",)
 
 
 def test_build_index_sql_without_searchable_codes():

@@ -25,7 +25,7 @@
         class="mb-4"
         icon="i-heroicons-archive-box"
         color="orange"
-        variant="outline"
+        variant="subtle"
         title="Studie ist deaktiviert"
         description="Die Events einer deaktivierten Studie können nicht geändert werden. Reaktivieren Sie die Studie, um Events anzulegen, umzubenennen oder umzusortieren."
     />
@@ -33,10 +33,9 @@
     <UProgress v-if="loading" animation="carousel" />
     <div v-else class="w-3/6 mx-auto">
       <div v-if="myEvents.length === 0">
-        <UAlert
-            description="Für diese Studie wurden noch keine Events konfiguriert."
-            color="orange"
-            variant="outline"
+        <WarningMessage
+            title=""
+            message="Für diese Studie wurden noch keine Events konfiguriert."
         />
       </div>
       <div v-else class="flex flex-col text-lg">

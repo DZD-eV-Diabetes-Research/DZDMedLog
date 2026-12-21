@@ -298,6 +298,33 @@ def test_other_interviewer_cannot_delete_interview_in_window():
     )
 
 
+def test_other_interviewer_delete_error_names_creator():
+    """The 403 for another interviewer names the creator's display name (issue #419)."""
+    study = _study("TestIssue419DeleteErrorNamesCreator")
+    owner_id, owner_token = _interviewer(study, "i419_owner")
+    _, other_token = _interviewer(study, "i419_other")
+    req(f"/api/user/{owner_id}", method="patch", b={"display_name": "Jane Doe 419"})
+    interview = _create_interview(study, "P419DEL1", access_token=owner_token)
+    interview_path, _ = _paths(study, interview["id"])
+    res = req(
+        interview_path,
+        method="delete",
+        expected_http_code=403,
+        access_token=other_token,
+    )
+    assert "(Jane Doe 419)" in res["detail"], res
+
+    # A deactivated creator is still named.
+    req(f"/api/user/{owner_id}", method="patch", b={"deactivated": True})
+    res = req(
+        interview_path,
+        method="delete",
+        expected_http_code=403,
+        access_token=other_token,
+    )
+    assert "(Jane Doe 419)" in res["detail"], res
+
+
 def test_global_admin_can_delete_old_interview_with_intakes(session_db):
     study = _study("TestIssue409AdminDelete")
     _, token = _interviewer(study, "i409_owner_admin_case")

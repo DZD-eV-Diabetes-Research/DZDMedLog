@@ -9,9 +9,24 @@ interface Props {
   startDate: Date;
 }
 
-withDefaults(defineProps<Props>(), {
+const props = withDefaults(defineProps<Props>(), {
   disabled: false,
 });
+
+// Instead of @click.once: the callback may only ask for a confirmation (issue #409), so the button must work again
+const ending = ref(false);
+
+async function endNow() {
+  if (ending.value) {
+    return;
+  }
+  ending.value = true;
+  try {
+    await props.endInterviewCallback();
+  } finally {
+    ending.value = false;
+  }
+}
 </script>
 
 <template>
@@ -20,9 +35,10 @@ withDefaults(defineProps<Props>(), {
       label="Interview abschließen"
       color="red"
       icon="i-heroicons-stop-solid"
-      title="Schließt das Interview mit der aktuellen Uhrzeit ab"
+      :title="disabled ? undefined : 'Schließt das Interview mit der aktuellen Uhrzeit ab'"
       :disabled="disabled"
-      @click.once="endInterviewCallback()"
+      :loading="ending"
+      @click="endNow"
     />
     <UDropdown
       :items="[[

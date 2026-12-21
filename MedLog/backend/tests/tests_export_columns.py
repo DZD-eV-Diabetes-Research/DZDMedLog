@@ -1,4 +1,4 @@
-"""Export column changes of issue #389.
+"""Export column changes of issue #389, and the active substance columns of #421.
 
 The test database only has the dummy drug dataset, so the MMI Pharmindex specific
 parts are tested with a drug object built by hand and the export layout of the MMI
@@ -144,6 +144,62 @@ def test_mmi_layout_has_the_issue_389_columns():
     assert MMI_LAYOUT.drug_attrs_by_name["ist_generikum"].is_bool
     assert MMI_LAYOUT.drug_attrs_by_name["is_custom_drug"].is_bool
     assert not MMI_LAYOUT.drug_attrs_by_name["lebensmittel"].is_bool
+
+
+def test_mmi_layout_has_the_active_substance_columns():
+    """The strength is the last attrs_multi field, the substances the last multi ref.
+
+    So the strength column follows the ATC column and moves the reference list
+    columns after it, and the substance columns end the header.
+    """
+    columns = MMI_LAYOUT.csv_columns()
+    atc = columns.index("drug_attr_value_atc")
+    assert columns[atc + 1] == "drug_attr_value_wirkstaerke"
+    assert "drug_attr_reference_code_wirkstaerke" not in columns
+    # the molecule IDs stay: unlike the names they are a stable key
+    assert columns[-2:] == [
+        "drug_attr_value_wirkstoffe",
+        "drug_attr_reference_code_wirkstoffe",
+    ]
+
+
+def test_active_substances_are_exported_in_value_order():
+    def multi(value, index):
+        return SimpleNamespace(
+            importer_name=MMI, field_name="wirkstaerke", value=value, value_index=index
+        )
+
+    def multi_ref(value, display, index):
+        return SimpleNamespace(
+            importer_name=MMI,
+            field_name="wirkstoffe",
+            value=value,
+            value_index=index,
+            lov_item=SimpleNamespace(display=display),
+        )
+
+    drug = _mmi_drug()
+    # invented molecule IDs
+    drug.attrs_multi = [
+        multi("Metformin hydrochlorid 850 mg", 1),
+        multi("Sitagliptin phosphat-1-Wasser 64,24 mg", 0),
+    ]
+    drug.attrs_multi_ref = [
+        multi_ref("9002", "Metformin hydrochlorid (Metformin)", 1),
+        multi_ref("9004", "Sitagliptin phosphat-1-Wasser (Sitagliptin)", 0),
+    ]
+    codes, attrs = drug_to_export_data(drug, MMI_LAYOUT)
+    columns = flatten_export_drug_codes(codes)
+    columns.update(flatten_export_objects(attrs, "drug", "drug_attr_name"))
+    assert columns["drug_attr_value_wirkstaerke"] == [
+        "Sitagliptin phosphat-1-Wasser 64,24 mg",
+        "Metformin hydrochlorid 850 mg",
+    ]
+    assert columns["drug_attr_value_wirkstoffe"] == [
+        "Sitagliptin phosphat-1-Wasser (Sitagliptin)",
+        "Metformin hydrochlorid (Metformin)",
+    ]
+    assert columns["drug_attr_reference_code_wirkstoffe"] == ["9004", "9002"]
 
 
 def test_study_export_without_proband_id_input_helpers():

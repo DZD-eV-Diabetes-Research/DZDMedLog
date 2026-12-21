@@ -1,10 +1,12 @@
 from typing import (
     List,
     Callable,
+    ClassVar,
     Dict,
     Optional,
     Any,
     Literal,
+    Tuple,
     Type,
     Union,
     AsyncGenerator,
@@ -48,6 +50,12 @@ from medlogserver.db.drug_data.importers._download_storage import (
     ensure_storage_dir,
     fetch_and_extract_release,
 )
+from medlogserver.db.drug_data.importers.mmi_pharmindex_substances import (
+    WIRKSTAERKE_COL,
+    WIRKSTOFF_IDS_COL,
+    ActiveSubstances,
+    build_active_substances,
+)
 from medlogserver.model.drug_data.drug_code_system import DrugCodeSystem
 from medlogserver.model.drug_data.drug import DrugData
 from medlogserver.model.drug_data.drug_code import DrugCode
@@ -90,6 +98,10 @@ MMI_REQUIRED_SOURCE_FILES = (
     "ARCHIVE_PRODUCT.CSV",
     "ARCHIVE_COMPANY.CSV",
     "CATALOGENTRY.CSV",
+    "ITEM_COMPOSITIONELEMENT.CSV",
+    "COMPOSITIONELEMENT.CSV",
+    "MOLECULE.CSV",
+    "ARCHIVE_PRODUCTMOLECULE.CSV",
 )
 
 
@@ -105,6 +117,11 @@ class MmiPiDrugAttrRefFieldLovImportDefinition:
     display_name_factory: Optional[Callable[[str, str, str], str]] = (
         lambda field_name, value, display: display
     )
+    # For a list that is not one CSV file: returns (value, display) pairs in display
+    # order. When set, the file settings above are not used.
+    lov_items_factory: Optional[
+        Callable[["MMIPharmindex1_32"], List[Tuple[str, str]]]
+    ] = None
 
 
 @dataclass
@@ -167,6 +184,15 @@ class DrugAttrFieldDefinitionContainer:
     lov: Optional[MmiPiDrugAttrRefFieldLovImportDefinition] = None
 
 
+# Active substances ("A") of a product and their strength. Archived products without
+# items have them in ARCHIVE_PRODUCTMOLECULE.CSV.
+_ACTIVE_SUBSTANCE_SOURCE_PATH = (
+    "PACKAGE.CSV[PRODUCTID]/ITEM.CSV[PRODUCTID]>[ID]/ITEM_COMPOSITIONELEMENT.CSV[ITEMID]"
+    ">[COMPOSITIONELEMENTID]/COMPOSITIONELEMENT.CSV[ID]{MOLECULETYPECODE=A}"
+    ">[MOLECULEID]/MOLECULE.CSV[ID]; products without these rows: "
+    "ARCHIVE_PRODUCTMOLECULE.CSV[PRODUCTID]{MOLECULETYPECODE=A}"
+)
+
 mmi_rohdaten_r3_mappings = {
     "trade_name": SourceAttrMapping(
         "PACKAGE.CSV",
@@ -201,6 +227,13 @@ mmi_rohdaten_r3_mappings = {
         "ATCCODE",
         source_path="PACKAGE.CSV[PRODUCTID]/ITEM.CSV[PRODUCTID]>[ID]/ITEM_ATC.CSV[ITEMID]",
         map2="attrs_multi.ATC",
+    ),
+    # Built by mmi_pharmindex_substances.py, which also formats the text
+    "attrs_multi.wirkstaerke": SourceAttrMapping(
+        "COMPOSITIONELEMENT.CSV",
+        WIRKSTAERKE_COL,
+        source_path=_ACTIVE_SUBSTANCE_SOURCE_PATH,
+        map2="attrs_multi.wirkstaerke",
     ),
     # attrs
     "attrs.amount": SourceAttrMapping(
@@ -311,6 +344,13 @@ mmi_rohdaten_r3_mappings = {
         map2="attrs_multi_ref.icd10",
         source_path="PACKAGE.CSV[PRODUCTID]/PRODUCT_ICD.CSV[PRODUCTID]",
     ),
+    # Built by mmi_pharmindex_substances.py
+    "attrs_multi_ref.wirkstoffe": SourceAttrMapping(
+        "COMPOSITIONELEMENT.CSV",
+        WIRKSTOFF_IDS_COL,
+        source_path=_ACTIVE_SUBSTANCE_SOURCE_PATH,
+        map2="attrs_multi_ref.wirkstoffe",
+    ),
 }
 
 root_props_mapping = {
@@ -372,7 +412,8 @@ def get_attr_definitions() -> List[DrugAttrFieldDefinitionContainer]:
                 searchable=False,
                 field_display_priority_class=DisplayPriorityClass.CLASS2,
                 field_icon=None,
-                field_display_sort_order=1,
+                # after "Wirkstoffe" (0) and "Wirkstärke" (1)
+                field_display_sort_order=2,
             ),
             source_mapping=mmi_rohdaten_r3_mappings["attrs.amount"],
         ),
@@ -507,7 +548,30 @@ def get_attr_multi_definitions() -> List[DrugAttrFieldDefinitionContainer]:
                 field_display_sort_order=1,
             ),
             source_mapping=mmi_rohdaten_r3_mappings["attrs_multi.ATC"],
-        )
+        ),
+        DrugAttrFieldDefinitionContainer(
+            field=DrugAttrFieldDefinition(
+                field_name="wirkstaerke",
+                field_name_display="Wirkstärke",
+                field_desc="Menge der Wirkstoffe je Einheit (z.B. Tablette, Fertigpen) bzw. je Bezugsmenge, z.B. „Dulaglutid 1,5 mg / 0,5 ml“ oder „Insulin glargin 1000 E. / 10 ml“.",
+                desc="One text per active substance and strength: cleaned MOLECULE.NAME, MASSFROM(-MASSTO) and unit from COMPOSITIONELEMENT, reference amount from ITEM.BASECOUNT/BASEMOLECULEUNITCODE (ARCHIVE_PRODUCTMOLECULE for archived products without items). Empty when no substance of the product has a mass.",
+                value_type=ValueTypeCasting.STR,
+                optional=True,
+                is_reference_list_field=False,
+                is_multi_val_field=True,
+                examples=[
+                    "Dulaglutid 1,5 mg / 0,5 ml",
+                    "Metformin hydrochlorid 850 mg",
+                ],
+                importer_name=importername,
+                searchable=False,
+                show_in_search_results=True,
+                used_for_custom_drug=False,
+                field_display_priority_class=DisplayPriorityClass.CLASS2,
+                field_display_sort_order=1,
+            ),
+            source_mapping=mmi_rohdaten_r3_mappings["attrs_multi.wirkstaerke"],
+        ),
     ]
 
 
@@ -743,6 +807,38 @@ def get_attr_multi_ref_definitions() -> List[DrugAttrFieldDefinitionContainer]:
                 ),
             ),
         ),
+        DrugAttrFieldDefinitionContainer(
+            field=DrugAttrFieldDefinition(
+                field_name="wirkstoffe",
+                field_name_display="Wirkstoffe",
+                field_desc="Arzneilich wirksame Bestandteile des Präparats (ohne Hilfsstoffe). Bei Salzen und Zubereitungen steht der zugehörige Grundstoff in Klammern, z.B. „Metformin hydrochlorid (Metformin)“.",
+                desc="MOLECULE.ID of the active substances (molecule type A, no excipients) via ITEM_COMPOSITIONELEMENT, or ARCHIVE_PRODUCTMOLECULE for archived products without items. Display: cleaned MOLECULE.NAME, plus the name of UPPERMOLECULEID in brackets. The search engine indexes the display texts in their own column, see `active_substance_field_names`.",
+                value_type=ValueTypeCasting.STR,
+                optional=True,
+                is_reference_list_field=True,
+                is_multi_val_field=True,
+                # about 7k molecules
+                is_large_reference_list=True,
+                examples=["52568", "24967"],
+                importer_name=importername,
+                searchable=True,
+                show_in_search_results=True,
+                used_for_custom_drug=True,
+                field_display_priority_class=DisplayPriorityClass.CLASS2,
+                field_icon=None,
+                field_display_sort_order=0,
+            ),
+            source_mapping=mmi_rohdaten_r3_mappings["attrs_multi_ref.wirkstoffe"],
+            lov=MmiPiDrugAttrRefFieldLovImportDefinition(
+                lov_source_file=None,
+                values_col_name=None,
+                display_value_col_name=None,
+                filter_col=None,
+                lov_items_factory=lambda importer: (
+                    importer._active_substances().lov_items
+                ),
+            ),
+        ),
     ]
 
 
@@ -751,6 +847,9 @@ class MMIPharmindex1_32(DrugDataSetImporterBase):
     downloaded_release_name_pattern = re.compile(
         r"mmiPharmindex[A-Za-z0-9]*_\d{8}[A-Za-z0-9]*"
     )
+    # Users look for drugs by active substance (#421). The search engine ranks drugs
+    # found only through this field after the name and code hits.
+    active_substance_field_names: ClassVar[Tuple[str, ...]] = ("wirkstoffe",)
 
     def __init__(self):
         self.dataset_name = "MMI Pharmindex"
@@ -780,6 +879,8 @@ class MMIPharmindex1_32(DrugDataSetImporterBase):
         self.batch_size = config.DRUG_IMPORTER_BATCH_SIZE
         self._attr_def_cache = {}
         self._db_session: AsyncSession | None = None
+        # (source_dir, result) of `_active_substances()`, see there
+        self._active_substances_cache: Optional[Tuple[Any, ActiveSubstances]] = None
 
     def _get_ftp_client_for_remote_drug_data_source(self) -> FTPClient | None:
         ftp_client: FTPClient | None = None
@@ -1063,6 +1164,7 @@ class MMIPharmindex1_32(DrugDataSetImporterBase):
                 await self.commit()
 
             finally:
+                self._active_substances_cache = None
                 try:
                     if is_sqlite:
                         await db_session.exec(text("PRAGMA synchronous=FULL"))
@@ -1075,6 +1177,92 @@ class MMIPharmindex1_32(DrugDataSetImporterBase):
                     log.warning(
                         f"Failed to reset session settings after import (session may be in a broken state): {cleanup_err}"
                     )
+
+    def _active_substances(self) -> ActiveSubstances:
+        """Active substances per product and their reference list.
+
+        Built once per release: the reference list (LOV items) and both join builders
+        use the same result, so every imported value has its LOV item. `run_import`
+        drops the cache at its end.
+        """
+        src = self.source_dir
+        if (
+            self._active_substances_cache is not None
+            and self._active_substances_cache[0] == src
+        ):
+            return self._active_substances_cache[1]
+        log.info(" Loading active substances...")
+        result = build_active_substances(
+            item=pl.read_csv(
+                Path(src, "ITEM.CSV"),
+                separator=";",
+                infer_schema_length=0,
+                columns=[
+                    "ID",
+                    "PRODUCTID",
+                    "SORTNAME",
+                    "BASECOUNT",
+                    "BASEMOLECULEUNITCODE",
+                ],
+            ),
+            item_composition=pl.read_csv(
+                Path(src, "ITEM_COMPOSITIONELEMENT.CSV"),
+                separator=";",
+                infer_schema_length=0,
+                columns=["ITEMID", "COMPOSITIONELEMENTID", "SORTNAME"],
+            ),
+            composition=pl.read_csv(
+                Path(src, "COMPOSITIONELEMENT.CSV"),
+                separator=";",
+                infer_schema_length=0,
+                columns=[
+                    "ID",
+                    "MOLECULEID",
+                    "MOLECULETYPECODE",
+                    "MASSFROM",
+                    "MASSTO",
+                    "MOLECULEUNITCODE",
+                ],
+            ),
+            archive_product_molecule=pl.read_csv(
+                Path(src, "ARCHIVE_PRODUCTMOLECULE.CSV"),
+                separator=";",
+                infer_schema_length=0,
+                columns=[
+                    "PRODUCTID",
+                    "MOLECULEID",
+                    "MOLECULETYPECODE",
+                    "SORTNAME",
+                    "MASSFROM",
+                    "MASSTO",
+                    "MOLECULEUNITCODE",
+                    "BASECOUNT",
+                    "BASEMOLECULEUNITCODE",
+                ],
+            ),
+            molecule=pl.read_csv(
+                Path(src, "MOLECULE.CSV"),
+                separator=";",
+                infer_schema_length=0,
+                columns=["ID", "NAME", "UPPERMOLECULEID"],
+            ),
+            catalogentry=pl.read_csv(
+                Path(src, "CATALOGENTRY.CSV"),
+                separator=";",
+                infer_schema_length=0,
+                columns=["CATALOGID", "CODE", "NAME"],
+            ),
+        )
+        log.info(f" Active substances: {result.stats}")
+        if result.stats["orphan_rows"] or result.stats["unknown_units"]:
+            log.warning(
+                f" Active substances: {result.stats['orphan_rows']} rows point to a "
+                f"molecule missing in MOLECULE.CSV and are left out, "
+                f"{result.stats['unknown_units']} unit codes are not in catalog 107 "
+                "and are shown as code."
+            )
+        self._active_substances_cache = (src, result)
+        return result
 
     def _build_joined_dataframe(self) -> pl.DataFrame:
         """Load all required CSV files and join them into one wide DataFrame.
@@ -1196,6 +1384,9 @@ class MMIPharmindex1_32(DrugDataSetImporterBase):
             .join(roa_per_product, on="PRODUCTID", how="left")
             .join(keywords_per_product, on="PRODUCTID", how="left")
             .join(icd_per_product, on="PRODUCTID", how="left")
+            .join(
+                self._active_substances().per_product, on="PRODUCTID", how="left"
+            )
             .with_columns(pl.lit(None).alias("OFFMARKETDATE"))
         )
 
@@ -1300,6 +1491,9 @@ class MMIPharmindex1_32(DrugDataSetImporterBase):
             .join(roa_per_product, on="PRODUCTID", how="left")
             .join(keywords_per_product, on="PRODUCTID", how="left")
             .join(icd_per_product, on="PRODUCTID", how="left")
+            .join(
+                self._active_substances().per_product, on="PRODUCTID", how="left"
+            )
         )
 
     async def _parse_drug_data(
@@ -1560,6 +1754,21 @@ class MMIPharmindex1_32(DrugDataSetImporterBase):
         lov_definition: MmiPiDrugAttrRefFieldLovImportDefinition,
         drug_dataset_version: DrugDataSetVersion,
     ) -> List[DrugAttrFieldLovItem]:
+        if lov_definition.lov_items_factory is not None:
+            return [
+                DrugAttrFieldLovItem(
+                    field_name=paren_field.field_name,
+                    value=value,
+                    display=display,
+                    sort_order=index,
+                    importer_name=importername,
+                    drug_dataset_version_fk=drug_dataset_version.id,
+                )
+                for index, (value, display) in enumerate(
+                    lov_definition.lov_items_factory(self)
+                )
+            ]
+
         lov_items: List[DrugAttrFieldLovItem] = []
         seen_values: set[str] = set()
 
@@ -1581,7 +1790,7 @@ class MMIPharmindex1_32(DrugDataSetImporterBase):
 
         for source_filename in source_files:
             source_file = Path(self.source_dir, source_filename)
-            with open(source_file) as csvfile:
+            with open(source_file, encoding="utf-8") as csvfile:
                 csvreader = csv.reader(csvfile, delimiter=";")
                 headers: List[str] = next(csvreader)
 

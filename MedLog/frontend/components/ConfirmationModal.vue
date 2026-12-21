@@ -6,6 +6,7 @@ defineProps({
   isDangerousToConfirm: { type: Boolean, default: false },
   cancelLabel: { type: String, default: "Abbrechen" },
   confirmLabel: { type: String, default: "Fortfahren" },
+  confirmDisabled: { type: Boolean, default: false },
 })
 
 const modelValue = defineModel<boolean>();
@@ -40,6 +41,7 @@ defineEmits<{
       <UButton
           :label="confirmLabel"
           :color="isDangerousToConfirm ? 'red' : 'green'"
+          :disabled="confirmDisabled"
           class="px-6"
           @click.once="$emit('confirm')"
       />

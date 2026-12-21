@@ -1,4 +1,4 @@
-from typing import List, Dict, Optional
+from typing import List, Dict, Optional, Sequence, Tuple
 import shlex
 import traceback
 import datetime
@@ -6,6 +6,7 @@ import uuid
 from sqlmodel import Field, select, delete, SQLModel, desc
 from sqlalchemy import case, func, literal, Float, text, bindparam, UUID as SA_UUID
 from sqlalchemy.sql.elements import ColumnElement
+from sqlalchemy.sql.expression import Select
 from sqlalchemy.sql.expression import literal_column
 from sqlalchemy.sql.operators import (
     is_not,
@@ -50,9 +51,36 @@ config = Config()
 MAX_INDEXABLE_LENGTH = 4096
 # distinguishes "not looked up yet" from "importer declares none"
 _UNSET_MARKET_ACCESSABILITY = object()
+_UNSET_ACTIVE_SUBSTANCE_FIELD_NAMES = object()
 if get_db_type(config.SQL_DATABASE_URL) == "postgres":
     # hotfix for https://github.com/DZD-eV-Diabetes-Research/DZDMedLog/issues/110
     MAX_INDEXABLE_LENGTH = 512
+
+# Characters that separate words in active substance names, e.g.
+# "Sitagliptin phosphat-1-Wasser (Sitagliptin)". The substance column and the search
+# terms both get them replaced by spaces, so " <term>" matches at a word start.
+SUBSTANCE_WORD_SEPARATORS = "()[]-/,;:+"
+_SUBSTANCE_SEPARATOR_TABLE = str.maketrans(
+    {char: " " for char in SUBSTANCE_WORD_SEPARATORS}
+)
+# joins the substances of one drug in the substance column
+SUBSTANCE_JOIN_SEPARATOR = " | "
+
+
+def normalize_substance_text(text: str) -> str:
+    """Replace every substance word separator by a space.
+
+    Spaces are not collapsed: the index build does the same replacement in SQL,
+    and both sides have to produce exactly the same text.
+    """
+    return text.translate(_SUBSTANCE_SEPARATOR_TABLE)
+
+
+def _sql_normalize_substance(expr: str) -> str:
+    """SQL twin of `normalize_substance_text()`, plain REPLACE works on both databases."""
+    for char in SUBSTANCE_WORD_SEPARATORS:
+        expr = "REPLACE(" + expr + ", '" + char + "', ' ')"
+    return expr
 
 
 class GenericSQLDrugSearchState(SQLModel, table=True):
@@ -95,6 +123,17 @@ class GenericSQLDrugSearchCache(SQLModel, table=True):
             "drug carries no value for it; such drugs count as accessible."
         ),
     )
+    # No index and no length cap: a btree can not serve '%x%' anyway, and only the
+    # index on search_index_content needs the PostgreSQL cap (issue #110).
+    search_substance_content: Optional[str] = Field(
+        default=None,
+        description=(
+            "LOV display texts of the importer's active substance fields, joined by "
+            "' | ', with word separators replaced by spaces and a leading space. "
+            "NULL when the drug has no active substances (or the importer declares "
+            "no such fields)."
+        ),
+    )
     is_custom_drug: bool = Field(default=False)
 
 
@@ -115,6 +154,8 @@ class GenericSQLDrugSearchEngine(MedLogDrugSearchEngineBase):
     ):
         self.drug_data_importer_class = DRUG_IMPORTERS[config.DRUG_IMPORTER_PLUGIN]
         self._market_accessability_definition = _UNSET_MARKET_ACCESSABILITY
+        self._active_substance_field_names = _UNSET_ACTIVE_SUBSTANCE_FIELD_NAMES
+        self._warned_invalid_substance_fields = False
         self.current_dataset_version: Optional[DrugDataSetVersion] = None
         self.custom_drugs_dataset_version: Optional[DrugDataSetVersion] = None
         self._all_drug_attr_field_definitions: (
@@ -286,6 +327,39 @@ class GenericSQLDrugSearchEngine(MedLogDrugSearchEngineBase):
             )
         return self._market_accessability_definition
 
+    def _get_active_substance_field_names(self) -> Tuple[str, ...]:
+        """Fields the active importer declares as holding active substances."""
+        if self._active_substance_field_names is _UNSET_ACTIVE_SUBSTANCE_FIELD_NAMES:
+            self._active_substance_field_names = tuple(
+                getattr(self.drug_data_importer_class, "active_substance_field_names", ())
+            )
+        return self._active_substance_field_names
+
+    def _substance_field_names(
+        self, all_defs: Dict[DrugAttrTypeName, List[DrugAttrFieldDefinition]]
+    ) -> List[str]:
+        """The declared substance fields that are searchable attrs_multi_ref fields.
+
+        Other declared names are ignored with a warning instead of an error: a wrong
+        declaration must not take the whole drug search down.
+        """
+        declared = self._get_active_substance_field_names()
+        if not declared:
+            return []
+        searchable_multi_ref = {
+            f.field_name for f in all_defs.get("attrs_multi_ref", []) if f.searchable
+        }
+        valid = [name for name in declared if name in searchable_multi_ref]
+        invalid = [name for name in declared if name not in searchable_multi_ref]
+        if invalid and not self._warned_invalid_substance_fields:
+            self._warned_invalid_substance_fields = True
+            log.warning(
+                f"Importer '{self.drug_data_importer_class.__name__}' declares active "
+                f"substance fields that are no searchable attrs_multi_ref fields: "
+                f"{invalid}. They are ignored by the drug search."
+            )
+        return valid
+
     def remove_trademark_symbols(self, text: str) -> str:
         """
         Remove trademark, registered trademark, copyright, and similar symbols from text.
@@ -351,6 +425,11 @@ class GenericSQLDrugSearchEngine(MedLogDrugSearchEngineBase):
         searchable_ref = [f.field_name for f in all_defs.get("attrs_ref", []) if f.searchable]
         searchable_multi_ref = [f.field_name for f in all_defs.get("attrs_multi_ref", []) if f.searchable]
         searchable_codes = [c.id for c in all_defs.get("codes", []) if c.searchable]
+        # active substances get their own column instead of search_index_content
+        substance_multi_ref = self._substance_field_names(all_defs)
+        searchable_multi_ref = [
+            n for n in searchable_multi_ref if n not in substance_multi_ref
+        ]
 
         is_pg = get_db_type(config.SQL_DATABASE_URL) == "postgres"
         sql = self._build_index_insert_sql(
@@ -361,6 +440,7 @@ class GenericSQLDrugSearchEngine(MedLogDrugSearchEngineBase):
             searchable_codes=searchable_codes,
             is_pg=is_pg,
             market_accessability=self._get_market_accessability_definition(),
+            substance_multi_ref=substance_multi_ref,
         )
         log.debug("[INDEX BUILD UP] Running INSERT...SELECT aggregation in database...")
         await session.execute(
@@ -384,11 +464,15 @@ class GenericSQLDrugSearchEngine(MedLogDrugSearchEngineBase):
         searchable_codes: List[str],
         is_pg: bool,
         market_accessability: Optional[MarketAccessabilityDefinition] = None,
+        substance_multi_ref: Sequence[str] = (),
     ) -> str:
         """Build an INSERT...SELECT that populates the search cache entirely in SQL.
 
         Uses CTEs to aggregate each attribute category, then joins them all onto the
         drug table in one pass. No data ever leaves the database server.
+
+        `substance_multi_ref` fields (active substances) must not be part of
+        `searchable_multi_ref`. They fill `search_substance_content` instead.
         """
 
         def _quoted_names(names: List[str]) -> str:
@@ -505,6 +589,53 @@ class GenericSQLDrugSearchEngine(MedLogDrugSearchEngineBase):
                 "         ELSE FALSE END"
             )
 
+        # Active substances: LOV display only (an INNER JOIN, so no molecule IDs end
+        # up in the text), in field and value order, word separators turned into
+        # spaces. A drug without substances keeps NULL.
+        substance_expr = "NULL"
+        if substance_multi_ref:
+            names = _quoted_names(list(substance_multi_ref))
+            sep = "'" + SUBSTANCE_JOIN_SEPARATOR + "'"
+
+            def _substance_rows(indent: str) -> str:
+                return (
+                    indent + "FROM drug_attr_multi_ref_val dmrv\n"
+                    + indent + "JOIN drug_attr_field_lov_item lov\n"
+                    + indent + "       ON lov.field_name = dmrv.field_name\n"
+                    + indent + "      AND lov.value = dmrv.value\n"
+                    + indent + "      AND lov.importer_name = dmrv.importer_name\n"
+                    + indent + "      AND lov.drug_dataset_version_fk = dmrv.drug_dataset_version_fk\n"
+                    + indent + "WHERE dmrv.drug_id IN (SELECT id FROM filtered_drugs)\n"
+                    + indent + "  AND dmrv.field_name IN (" + names + ")\n"
+                )
+
+            if is_pg:
+                ctes.append(
+                    "ssub AS (\n"
+                    "    SELECT dmrv.drug_id,\n"
+                    "           STRING_AGG(lov.display, " + sep + " ORDER BY dmrv.field_name, dmrv.value_index) AS agg_val\n"
+                    + _substance_rows("    ")
+                    + "    GROUP BY dmrv.drug_id\n"
+                    ")"
+                )
+            else:
+                # GROUP_CONCAT ... ORDER BY needs SQLite 3.44. An ordered subquery
+                # keeps the order on every version: SQLite does not flatten a
+                # subquery with ORDER BY into an aggregate query.
+                ctes.append(
+                    "ssub AS (\n"
+                    "    SELECT drug_id, GROUP_CONCAT(display, " + sep + ") AS agg_val\n"
+                    "    FROM (\n"
+                    "        SELECT dmrv.drug_id, lov.display\n"
+                    + _substance_rows("        ")
+                    + "        ORDER BY dmrv.drug_id, dmrv.field_name, dmrv.value_index\n"
+                    "    ) ordered_substances\n"
+                    "    GROUP BY drug_id\n"
+                    ")"
+                )
+            joins.append("LEFT JOIN ssub ON ssub.drug_id = d.id")
+            substance_expr = "' ' || " + _sql_normalize_substance("ssub.agg_val")
+
         # Searchable codes contribute to search_index_content (value only) and
         # search_cache_codes (system:code)
         codes_expr = "''"
@@ -546,7 +677,7 @@ class GenericSQLDrugSearchEngine(MedLogDrugSearchEngineBase):
         return (
             "INSERT INTO drug_search_generic_sql_cache\n"
             "    (id, search_index_content, search_cache_codes, market_exit_date,\n"
-            "     market_accessable, is_custom_drug)\n"
+            "     market_accessable, search_substance_content, is_custom_drug)\n"
             "WITH " + ctes_sql + "\n"
             "SELECT\n"
             "    d.id,\n"
@@ -554,6 +685,7 @@ class GenericSQLDrugSearchEngine(MedLogDrugSearchEngineBase):
             "    " + codes_expr + ",\n"
             "    d.market_exit_date,\n"
             "    " + market_accessable_expr + ",\n"
+            "    " + substance_expr + ",\n"
             "    d.is_custom_drug\n"
             "FROM drug d\n"
             "JOIN filtered_drugs fd ON fd.id = d.id\n"
@@ -581,6 +713,9 @@ class GenericSQLDrugSearchEngine(MedLogDrugSearchEngineBase):
         searchable_codes = [
             c for c in drug.codes if c.code_system_id in searchable_code_system_ids
         ]
+        substance_field_names = self._substance_field_names(drug_attr_field_defs_all)
+        # (field_name, value_index, LOV display), sorted like the bulk build does
+        substance_displays: List[Tuple[str, int, str]] = []
         field_values_aggregated = drug.trade_name
         for attr in drug.attrs:
             if (
@@ -639,6 +774,18 @@ class GenericSQLDrugSearchEngine(MedLogDrugSearchEngineBase):
                                 value=attr_multi_ref.value,
                             )
 
+                if attr_multi_ref.field_name in substance_field_names:
+                    # like the bulk build: display only, a value without LOV item
+                    # is left out
+                    if lov_item:
+                        substance_displays.append(
+                            (
+                                attr_multi_ref.field_name,
+                                attr_multi_ref.value_index,
+                                lov_item.display,
+                            )
+                        )
+                    continue
                 field_values_aggregated += f" {attr_multi_ref.value}"
                 if lov_item:
                     field_values_aggregated += f" {lov_item.display}"
@@ -647,6 +794,12 @@ class GenericSQLDrugSearchEngine(MedLogDrugSearchEngineBase):
             if field_values_aggregated
             else ""
         )
+        search_substance_content = None
+        if substance_displays:
+            substance_displays.sort(key=lambda item: (item[0], item[1]))
+            search_substance_content = " " + normalize_substance_text(
+                SUBSTANCE_JOIN_SEPARATOR.join(item[2] for item in substance_displays)
+            )
         return GenericSQLDrugSearchCache(
             id=drug.id,
             search_index_content=self.remove_trademark_symbols(field_values_aggregated),
@@ -655,6 +808,7 @@ class GenericSQLDrugSearchEngine(MedLogDrugSearchEngineBase):
             ),
             market_exit_date=drug.market_exit_date,
             market_accessable=self._drug_market_accessable(drug),
+            search_substance_content=search_substance_content,
             is_custom_drug=drug.is_custom_drug,
         )
 
@@ -768,6 +922,35 @@ class GenericSQLDrugSearchEngine(MedLogDrugSearchEngineBase):
 
         return result
 
+    def _substance_score(
+        self, search_term: str, search_term_tokens: List[str]
+    ) -> ColumnElement:
+        """Score of the search terms in `search_substance_content`.
+
+        Terms only match at a word start: "Estradiol" must not find
+        Ethinylestradiol, and "ASS" not every "-1-Wasser" hydrate. A match on the
+        first substance counts more than one further back, earlier search words
+        count more than later ones, like in the main score.
+        """
+        if not self._get_active_substance_field_names():
+            return literal(0.0)
+        whole_term = search_term.replace('"', "").strip()
+        terms = search_term_tokens or ([whole_term] if len(whole_term) > 2 else [])
+        column = GenericSQLDrugSearchCache.search_substance_content
+        score: ColumnElement = literal(0.0)
+        for term_pos, term in enumerate(terms):
+            normalized = normalize_substance_text(term).strip()
+            if not normalized:
+                continue
+            weight = max(0.2, 1.0 - (term_pos * 0.15))
+            # NULL (no substances) matches nothing and falls through to 0
+            score = score + case(
+                (column.istartswith(" " + normalized, autoescape=True), 1.2 * weight),
+                (column.icontains(" " + normalized, autoescape=True), 0.6 * weight),
+                else_=0.0,
+            )
+        return score
+
     def _scoring_token_appearance(
         self, search_term_token: str, content_column: ColumnElement
     ):
@@ -780,6 +963,54 @@ class GenericSQLDrugSearchEngine(MedLogDrugSearchEngineBase):
         pagination: Optional[QueryParamsInterface] = None,
         filter_ref_vals: Dict[str, int | str | bool] | None = None,
     ) -> PaginatedResponse[MedLogSearchEngineResult]:
+        query = self._build_search_query(
+            search_term=search_term,
+            market_accessable=market_accessable,
+            pagination=pagination,
+            filter_ref_vals=filter_ref_vals,
+        )
+        # log.debug(f"DRUG SEARCH QUERY: {query}")
+        async with get_async_session_context() as session:
+            search_res = await session.exec(query)
+            drug_ids_with_score = search_res.all()
+
+            result_count = len(drug_ids_with_score)
+            if pagination.limit:
+                drug_ids_with_score = drug_ids_with_score[: pagination.limit]
+            async with DrugCRUD.crud_context(session=session) as drug_crud:
+                drug_crud: DrugCRUD = drug_crud  # typing hint help
+
+                drugs = await drug_crud.get_multiple(
+                    ids=[item[0] for item in drug_ids_with_score],
+                    keep_result_in_ids_order=True,
+                )
+                # i do not understand why i need to translate/cast Drug to DrugApiRead object by hand (via drug_to_drugAPI_obj) here because in the "list" endpoint pydantic does it for me... Todo: investigate
+                score_map = {item[0]: item[1] for item in drug_ids_with_score}
+                tier_map = {item[0]: item[2] for item in drug_ids_with_score}
+                search_result_objs = [
+                    MedLogSearchEngineResult(
+                        drug_id=drug.id,
+                        drug=await drug_to_drugAPI_obj(drug),
+                        relevance_score=score_map[drug.id],
+                        matched_via_substance=tier_map[drug.id] == 1,
+                    )
+                    for drug in drugs
+                ]
+                return PaginatedResponse(
+                    total_count=result_count,
+                    count=len(drug_ids_with_score),
+                    offset=pagination.offset,
+                    items=search_result_objs,
+                )
+
+    def _build_search_query(
+        self,
+        search_term: str,
+        market_accessable: Optional[bool],
+        pagination: Optional[QueryParamsInterface],
+        filter_ref_vals: Dict[str, int | str | bool] | None,
+    ) -> Select:
+        """The search query. Rows are (drug id, score, tier) in result order."""
         # clean empty string filters
         log.debug(
             f"filter_ref_vals in module {type(filter_ref_vals)} {filter_ref_vals}"
@@ -968,9 +1199,18 @@ class GenericSQLDrugSearchEngine(MedLogDrugSearchEngineBase):
                 )
             )
 
+        substance_score = self._substance_score(search_term, search_term_tokens)
+
+        # The inner query computes both scores once. Hits through the name, codes or
+        # other searchable fields (tier 0) always come before hits found only through
+        # the active substances (tier 1). Without substance data every hit is tier 0
+        # with an unchanged score, so the result equals the one without this split.
         query = select(
             GenericSQLDrugSearchCache.id,
-            score_cases.label("score"),
+            GenericSQLDrugSearchCache.is_custom_drug,
+            GenericSQLDrugSearchCache.search_index_content,
+            score_cases.label("primary_score"),
+            substance_score.label("substance_score"),
         )
         if filter_ref_vals:
             query = query.join(
@@ -1010,46 +1250,29 @@ class GenericSQLDrugSearchEngine(MedLogDrugSearchEngineBase):
                         GenericSQLDrugSearchCache.market_accessable == False,
                     )
                 )
-        query = query.where(score_cases > 0)
+        scored = query.subquery("scored")
+        score = scored.c.primary_score
+        is_hit = scored.c.primary_score > 0
+        if self._get_active_substance_field_names():
+            # the substance score also lifts tier 0 hits, e.g. "Metformin 500" ranks
+            # a "... 500 mg" drug containing Metformin above other "500" names
+            score = score + scored.c.substance_score
+            is_hit = or_(is_hit, scored.c.substance_score > 0)
+        query = select(
+            scored.c.id,
+            score.label("score"),
+            case((scored.c.primary_score > 0, 0), else_=1).label("tier"),
+        ).where(is_hit)
         if pagination:
             query = pagination.append_to_query(
                 query, ignore_limit=True, ignore_order_by=True
             )
-        query = query.order_by(GenericSQLDrugSearchCache.is_custom_drug)
+        # custom drugs stay last overall, also after substance-only hits
+        query = query.order_by(scored.c.is_custom_drug)
+        query = query.order_by("tier")
         query = query.order_by(desc("score"))
-        query = query.order_by(GenericSQLDrugSearchCache.search_index_content)
-
-        # log.debug(f"DRUG SEARCH QUERY: {query}")
-        async with get_async_session_context() as session:
-            search_res = await session.exec(query)
-            drug_ids_with_score = search_res.all()
-
-            result_count = len(drug_ids_with_score)
-            if pagination.limit:
-                drug_ids_with_score = drug_ids_with_score[: pagination.limit]
-            async with DrugCRUD.crud_context(session=session) as drug_crud:
-                drug_crud: DrugCRUD = drug_crud  # typing hint help
-
-                drugs = await drug_crud.get_multiple(
-                    ids=[item[0] for item in drug_ids_with_score],
-                    keep_result_in_ids_order=True,
-                )
-                # i do not understand why i need to translate/cast Drug to DrugApiRead object by hand (via drug_to_drugAPI_obj) here because in the "list" endpoint pydantic does it for me... Todo: investigate
-                score_map = {item[0]: item[1] for item in drug_ids_with_score}
-                search_result_objs = [
-                    MedLogSearchEngineResult(
-                        drug_id=drug.id,
-                        drug=await drug_to_drugAPI_obj(drug),
-                        relevance_score=score_map[drug.id],
-                    )
-                    for drug in drugs
-                ]
-                return PaginatedResponse(
-                    total_count=result_count,
-                    count=len(drug_ids_with_score),
-                    offset=pagination.offset,
-                    items=search_result_objs,
-                )
+        query = query.order_by(scored.c.search_index_content)
+        return query
 
     async def _get_state(self) -> GenericSQLDrugSearchState:
         state = None

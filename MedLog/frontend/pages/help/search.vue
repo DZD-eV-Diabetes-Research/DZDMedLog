@@ -30,7 +30,7 @@
     <h3 class="text-xl mt-4 mb-2">Freitextsuche</h3>
     <p>
       Sie können ein oder mehrere Wörter eingeben.
-      Die Suche findet Medikamente, deren Name oder Eigenschaften diese Begriffe enthalten.
+      Die Suche findet Medikamente, deren Name, Wirkstoffe oder Eigenschaften diese Begriffe enthalten.
     </p>
     <p>
       Beispiele:
@@ -68,9 +68,43 @@
     <ul class="list-disc list-outside ml-6">
       <li>Wörter, die am Anfang des Namens stehen, erhöhen die Relevanz.</li>
       <li>Vollständige Treffer des gesamten Suchbegriffs werden höher bewertet.</li>
+      <li>Treffer im Namen, in Codes (z.B. PZN) oder in anderen Eigenschaften stehen vor Treffern, die nur über einen Wirkstoff gefunden wurden. Ungelistete, manuell eingetragene Medikamente stehen immer am Ende.</li>
       <li>Treffende Groß-/Kleinschreibung erhöht die Relevanz:</li>
       <li class="ml-4"><span class="example">ibuprofen</span> kann auch Dexibuprofen finden.</li>
       <li class="ml-4"><span class="example">Ibuprofen</span> (mit groß geschriebenem I) dagegen wird aber immer dem klassischen Ibuprofen eine höhere Relevanz zuteilen.</li>
+    </ul>
+
+    <h3 class="text-xl mt-4 mb-2">Suche nach Wirkstoff</h3>
+    <p>
+      Sofern die verwendete Arzneimitteldatenbank Wirkstoffangaben enthält, durchsucht die Suche auch die Wirkstoffe der Präparate.
+      So lassen sich Präparate finden, deren Name den Wirkstoff nicht nennt.
+    </p>
+    <p>Beispiele:</p>
+    <ul class="list-disc list-outside ml-6">
+      <li><span class="example">Dulaglutid</span></li>
+      <li><span class="example">Metformin Sitagliptin</span></li>
+    </ul>
+    <p>Dabei gilt:</p>
+    <ul class="list-disc list-outside ml-6">
+      <li>
+        Bei Salzen und ähnlichen Verbindungen steht der zugrunde liegende Wirkstoff in Klammern dahinter, z.B. <span class="example">Metformin hydrochlorid (Metformin)</span>.
+        Die Suche nach <span class="example">Metformin</span> findet daher auch diese Präparate.
+      </li>
+      <li>
+        Wirkstoffe werden ab dem Wortanfang verglichen: <span class="example">Estradiol</span> findet Estradiol, aber nicht Ethinylestradiol.
+        Teile aus der Mitte eines Wortes finden keine Treffer über den Wirkstoff.
+      </li>
+      <li>Nur arzneilich wirksame Bestandteile werden durchsucht, Hilfsstoffe (z.B. Lactose) nicht.</li>
+      <li>
+        Präparate, die nur über einen Wirkstoff gefunden wurden, stehen hinter den übrigen Treffern und sind mit
+        <UBadge icon="i-heroicons-beaker" label="Treffer über Wirkstoff" color="green" variant="subtle" size="xs"/>
+        markiert.
+      </li>
+      <li>
+        Es werden höchstens 100 Treffer geladen.
+        Bei sehr allgemeinen Suchbegriffen können Treffer über den Wirkstoff daher außerhalb dieser 100 Treffer liegen.
+        Grenzen Sie den Suchbegriff in diesem Fall weiter ein.
+      </li>
     </ul>
 
     <h3 class="text-xl mt-4 mb-2">Mindestlänge der Suchbegriffe</h3>

@@ -1,6 +1,6 @@
 <template>
   <section class="container w-11/12 lg:w-8/12 xl:w-6/12 mx-auto mt-8">
-    <h1 class="text-4xl font-normal text-center mb-4">Proband #{{ probandId }}</h1>
+    <h1 class="text-4xl font-normal text-center mb-4">Probanden-ID <span class="font-mono">{{ probandId }}</span></h1>
 
     <div v-if="loading">
       <UProgress animation="carousel" />
@@ -34,26 +34,27 @@
 
           <div class="w-1/2 flex flex-col gap-4 items-center">
             <span class="font-semibold">Interview starten</span>
-            <UAlert
+            <WarningMessage
                 v-if="!studyStore.isStudyActive(studyId)"
                 title="Studie deaktiviert"
-                description="Bei einer deaktivierten Studie können keine Interviews gestartet werden."
-                color="orange"
-                variant="subtle"
+                message="Bei einer deaktivierten Studie können keine Interviews gestartet werden."
             />
-            <UAlert
+            <WarningMessage
                 v-else-if="!studyPermissionStore.currentUserCanInterview(studyId)"
                 title="Keine Berechtigung"
-                description="Ihnen fehlt die Berechtigung zum Starten neuer Interviews."
-                color="orange"
-                variant="subtle"
+                message="Ihnen fehlt die Berechtigung zum Starten neuer Interviews."
+            />
+            <WarningMessage
+                v-else-if="eventStore.eventsForStudy(studyId).length === 0"
+                title="Keine Events konfiguriert"
+                message="Für diese Studie wurden noch keine Events konfiguriert. Legen Sie diese über die Studienverwaltung an oder fragen bei fehlenden Rechten die Studienadministration."
             />
             <UAlert
                 v-else-if="currentInterview"
                 title="Laufendes Interview"
                 color="orange"
                 variant="subtle"
-                :ui="{ actions: 'flex flex-row justify-between mt-4' }"
+                :ui="{ actions: 'flex flex-row justify-between mt-4', title: 'font-bold' }"
             >
               <template #description>
                 Das Interview für das Event <span class="font-semibold font-mono">{{ eventStore.nameForEvent(currentInterview.event_id) || 'N/A' }}</span> wurde noch nicht abgeschlossen.
@@ -62,10 +63,17 @@
                 Vor dem Start eines neuen Interviews muss das laufende Interview beendet sein.
               </template>
               <template #actions>
-                <InterviewEndButtonGroup
-                    :end-interview-callback="endInterviewCallback"
-                    :start-date="$dayjs.utc(currentInterview.interview_start_time_utc).toDate()"
-                />
+                <UTooltip
+                    text="Es sind noch keine Medikamente erfasst."
+                    :popper="{ arrow: true }"
+                    :prevent="!disableQuickEndInterview"
+                >
+                  <InterviewEndButtonGroup
+                      :end-interview-callback="endInterviewCallback"
+                      :start-date="$dayjs.utc(currentInterview.interview_start_time_utc).toDate()"
+                      :disabled="disableQuickEndInterview"
+                  />
+                </UTooltip>
                 <UButton
                     label="Interview fortsetzen"
                     icon="i-heroicons-arrow-right-circle"
@@ -116,11 +124,10 @@
                 </UDropdown>
               </UButtonGroup>
             </div>
-            <UAlert
+            <WarningMessage
                 v-else
-                description="Alle Events wurden bereits bearbeitet, daher kann kein neues Interview gestartet werden."
-                color="orange"
-                variant="outline"
+                title=""
+                message="Alle Events wurden bereits bearbeitet, daher kann kein neues Interview gestartet werden."
             />
           </div>
         </div>
@@ -229,6 +236,10 @@ const canStartInterview = computed(() => {
   }
   return eventToStart.value?.event_type_mode !== "required_choice" || !!eventTypeToStart.value;
 });
+
+const disableQuickEndInterview = computed(() => {
+  return currentInterview.value?.proband_has_taken_meds && intakes.value.filter(intake => intake.event.study_id == studyId.value).length === 0
+})
 
 watch(eventToStart, (event) => {
   eventTypeToStart.value = event?.event_type_mode === "default" ? (event.event_type ?? "") : "";

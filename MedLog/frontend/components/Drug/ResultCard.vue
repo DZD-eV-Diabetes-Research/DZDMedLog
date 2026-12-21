@@ -16,6 +16,7 @@ dayjs.extend(localizedFormat);
 
 const props = defineProps({
   drug: { type: Object as () => SchemaMedLogSearchEngineResult["drug"], required: true },
+  matchedViaSubstance: { type: Boolean, default: false },
 })
 
 defineEmits<{
@@ -146,6 +147,9 @@ function getDisplayValue(fieldDefinition: FieldDefinition, attributeClass: keyof
         </UTooltip>
         <UTooltip v-if="!isCurrentlySold" :text="marketStatusText" :popper="{ arrow: true, placement: 'right' }">
           <UBadge icon="i-heroicons-shopping-cart" label="Nicht im Verkauf" color="gray" size="xs" class="ml-2"/>
+        </UTooltip>
+        <UTooltip v-if="matchedViaSubstance" text="Der Suchbegriff steht nicht im Namen, sondern nur in den Wirkstoffen dieses Präparats." :popper="{ arrow: true, placement: 'right' }">
+          <UBadge icon="i-heroicons-beaker" label="Treffer über Wirkstoff" color="green" variant="subtle" size="xs" class="ml-2"/>
         </UTooltip>
         <br>
         <div v-if="keyValuePills" class="flex flex-row flex-wrap mt-1">
