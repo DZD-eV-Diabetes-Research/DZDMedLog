@@ -1,6 +1,7 @@
 import type {
     SchemaAdministeredByDoctorAnswers,
     SchemaConsumedMedsTodayAnswers,
+    SchemaDenialReason,
     SchemaEventTypeMode,
     SchemaGrantScope,
     SchemaIntakeDatePrecision,
@@ -232,4 +233,13 @@ export const grantSourceLabels: Record<string, string> = {
     provisioning: "Vorab eingerichtet",
     legacy: "Aus altem Rechtemodell übernommen",
     open_access: "Offene Studie",
+};
+
+// Why a grant can not be revoked here (`not_revocable_reason`); only these reasons occur there.
+export const notRevocableReasonLabels: Partial<Record<SchemaDenialReason, string>> = {
+    managed_by_idp: "Kommt vom Identity Provider und wird dort verwaltet.",
+    managed_by_config: "Kommt aus der Konfiguration der Anwendung und wird dort verwaltet.",
+    missing_capability: "Ihnen fehlt das Recht, diese Rolle zu entziehen.",
+    token_scope: "Ihr API-Token reicht nicht aus, um diese Rolle zu entziehen.",
+    open_access: "Gilt, solange die Studie für alle angemeldeten Benutzer offen ist.",
 };

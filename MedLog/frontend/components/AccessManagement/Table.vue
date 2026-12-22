@@ -11,6 +11,10 @@ const props = withDefaults(defineProps<{
   loading: false,
 });
 
+defineEmits<{
+  revoke: [entry: SchemaStudyAccessEntryRead];
+}>();
+
 const dayjs = useDayjs();
 
 const columns = [{
@@ -28,6 +32,9 @@ const columns = [{
 }, {
   key: 'expiresAt',
   label: 'Gültig bis',
+}, {
+  key: 'actions',
+  label: '',
 }];
 
 const rows = computed(() => {
@@ -39,6 +46,9 @@ const rows = computed(() => {
       scope: grantScopeLabels[entry.scope as SchemaGrantScope] ?? entry.scope,
       source: useGetGrantSourceLabel(entry.source),
       expiresAt: entry.expires_at ? dayjs.utc(entry.expires_at).local().format('L LT') : null,
+      // Rows of an open study or of a source outside MedLog have no grant to revoke.
+      isRevocable: entry.revocable_by_me && entry.grant_id !== null && entry.grant_id !== undefined,
+      entry: entry,
     };
   });
 });
@@ -54,6 +64,18 @@ const rows = computed(() => {
     <template #expiresAt-data="{ row }">
       <span v-if="row.expiresAt">{{ row.expiresAt }}</span>
       <span v-else>&mdash;</span>
+    </template>
+
+    <template #actions-data="{ row }">
+      <UButton
+          v-if="row.isRevocable"
+          label="Entziehen"
+          icon="i-heroicons-user-minus"
+          color="red"
+          variant="outline"
+          @click="$emit('revoke', row.entry)"
+      />
+      <AccessManagementNotRevocableHint v-else :reason="row.entry.not_revocable_reason" />
     </template>
   </UTable>
 </template>

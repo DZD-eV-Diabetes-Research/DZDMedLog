@@ -1,5 +1,5 @@
 <template>
-  <section v-if="accessStore.currentUserCanManageSomeStudy" class="container w-11/12 lg:w-8/12 xl:w-6/12 mx-auto mt-8">
+  <section v-if="accessStore.currentUserCanManageSomeStudy" class="container w-11/12 xl:w-8/12 mx-auto mt-8">
     <h1 class="text-4xl font-normal text-center mb-4">Studienverwaltung</h1>
 
     <p class="my-4 text-center text-gray-500">
@@ -18,7 +18,7 @@
 
     <CreateStudyModal v-model="createStudyModalVisible" :error="createStudyError" @create-study="createStudy" />
   </section>
-  <section v-else class="container w-11/12 lg:w-8/12 xl:w-6/12 mx-auto mt-8">
+  <section v-else class="container w-11/12 xl:w-8/12 mx-auto mt-8">
     <ErrorMessage
         title="Keine Berechtigung"
         message="Ihnen fehlt die Berechtigung für diese Seite"
@@ -54,11 +54,8 @@ async function createStudy(name: string, cloneFromId?: string) {
 
     createStudyModalVisible.value = false;
   } catch (error) {
-    if (isNuxtError(error) && error.status === 409) {
-      createStudyError.value = "Eine Studie mit diesem Namen existiert bereits";
-    } else {
-      createStudyError.value = error;
-    }
+    // A 409 can mean a taken name or a taken key; the server's text says which.
+    createStudyError.value = error;
   }
 }
 

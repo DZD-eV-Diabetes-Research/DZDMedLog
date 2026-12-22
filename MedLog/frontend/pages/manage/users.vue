@@ -6,8 +6,7 @@ import {
   useToast,
   useUserStore,
 } from "#imports";
-import type { SchemaAccessGrantRead } from "#open-fetch-schemas/medlogapi";
-import { grantScopeLabels } from "~/constants";
+import type { SchemaAccessGrantCreate, SchemaAccessGrantRead } from "#open-fetch-schemas/medlogapi";
 
 const accessStore = useAccessStore();
 const toast = useToast();
@@ -16,21 +15,21 @@ const userStore = useUserStore();
 const activationModalVisible = ref(false);
 const deactivationModalVisible = ref(false);
 const globalGrants = ref<SchemaAccessGrantRead[]>([]);
+const grantModalVisible = ref(false);
+const grantToRevoke = ref<SchemaAccessGrantRead>();
+const isSavingGrant = ref(false);
+const revokeModalVisible = ref(false);
+const userIdToGrantRoleTo = ref('');
 const userIdToActivate = ref('');
 const userIdToDeactivate = ref('');
 const usersPending = ref(false);
 
-const globalRoleLabelsByUserId = computed(() => {
-  const labelsByUserId: Record<string, string[]> = {};
+const globalGrantsByUserId = computed(() => {
+  const grantsByUserId: Record<string, SchemaAccessGrantRead[]> = {};
   for (const grant of globalGrants.value) {
-    // A study role on all studies is named with its scope, so it is not mistaken for an
-    // instance role of the same name.
-    const label = grant.scope === 'all_studies'
-        ? `${grant.role_label} (${grantScopeLabels.all_studies})`
-        : grant.role_label;
-    labelsByUserId[grant.user_id] = [...(labelsByUserId[grant.user_id] ?? []), label];
+    grantsByUserId[grant.user_id] = [...(grantsByUserId[grant.user_id] ?? []), grant];
   }
-  return labelsByUserId;
+  return grantsByUserId;
 });
 
 async function activateUser(): Promise<void> {
@@ -82,6 +81,58 @@ async function loadGlobalGrants() {
   }
 }
 
+async function reloadAfterChangeOf(userId: string) {
+  await loadGlobalGrants();
+  // Giving up an own grant changes what the current user may do.
+  if (userId === userStore.currentUser?.id) {
+    await accessStore.loadAccessOfCurrentUser();
+  }
+}
+
+function onGrantRole(userId: string) {
+  userIdToGrantRoleTo.value = userId;
+  grantModalVisible.value = true;
+}
+
+async function onGrantRoleSave(grant: SchemaAccessGrantCreate) {
+  isSavingGrant.value = true;
+  try {
+    await useCreateAccessGrant(grant);
+    grantModalVisible.value = false;
+    await reloadAfterChangeOf(grant.user_id);
+  } catch (error) {
+    toast.add({
+      title: "Konnte Rolle nicht vergeben",
+      description: useGetErrorMessage(error),
+    });
+  } finally {
+    isSavingGrant.value = false;
+  }
+}
+
+function onRevokeGrant(grant: SchemaAccessGrantRead) {
+  grantToRevoke.value = grant;
+  revokeModalVisible.value = true;
+}
+
+async function onRevokeGrantConfirmation(reason: string) {
+  const grant = grantToRevoke.value;
+  revokeModalVisible.value = false;
+  if (!grant) {
+    return;
+  }
+
+  try {
+    await useDeleteAccessGrant(grant.id, reason);
+    await reloadAfterChangeOf(grant.user_id);
+  } catch (error) {
+    toast.add({
+      title: "Konnte Rolle nicht entziehen",
+      description: useGetErrorMessage(error),
+    });
+  }
+}
+
 onMounted(async () => {
   if (!accessStore.currentUserCanReadUsers) {
     return;
@@ -102,20 +153,48 @@ onMounted(async () => {
 </script>
 
 <template>
-  <section v-if="accessStore.currentUserCanReadUsers" class="container w-11/12 lg:w-8/12 xl:w-6/12 mx-auto mt-8">
+  <section v-if="accessStore.currentUserCanReadUsers" class="container w-11/12 xl:w-8/12 mx-auto mt-8">
     <h1 class="text-4xl font-normal text-center mb-4">Kontoverwaltung</h1>
 
     <p class="my-4 text-center text-gray-500">
-      Hier können Benutzerkonten aktiviert und deaktiviert werden. Globale Rollen werden derzeit nur angezeigt.
+      Hier können Benutzerkonten aktiviert und deaktiviert sowie globale Rollen vergeben und entzogen werden.
     </p>
 
     <UserManagementTable
         :loading="usersPending"
-        :global-role-labels-by-user-id="globalRoleLabelsByUserId"
+        :global-grants-by-user-id="globalGrantsByUserId"
+        :can-grant-roles="accessStore.listGlobalRolesCurrentUserCanGrant.length > 0"
         :users="userStore.allUsers"
         :current-user="userStore.currentUser"
         @activate-user="onActivateUser"
         @deactivate-user="onDeactivateUser"
+        @grant-role="onGrantRole"
+        @revoke-grant="onRevokeGrant"
+    />
+    <DZDUIModal
+        v-model="grantModalVisible"
+        :title="`Rolle vergeben an ${userStore.nameForUser(userIdToGrantRoleTo) ?? 'N/A'}`"
+        :ui="{ width: 'w-full sm:max-w-lg' }"
+        @cancel="grantModalVisible = false"
+    >
+      <AccessManagementGrantForm
+          :grantable-roles="accessStore.listGlobalRolesCurrentUserCanGrant"
+          :is-emergency-grant-only="accessStore.isEmergencyGrantOnly"
+          :user-id="userIdToGrantRoleTo"
+          :saving="isSavingGrant"
+          @save="onGrantRoleSave"
+      >
+        <template #actions>
+          <UButton label="Abbrechen" variant="outline" color="gray" @click="grantModalVisible = false" />
+        </template>
+      </AccessManagementGrantForm>
+    </DZDUIModal>
+    <AccessManagementRevokeGrantModal
+        v-model="revokeModalVisible"
+        :holder-label="grantToRevoke?.user.display_name ?? grantToRevoke?.user.user_name ?? ''"
+        :role-label="grantToRevoke ? useGetRoleLabelWithScope(grantToRevoke.role_label, grantToRevoke.scope) : ''"
+        @cancel="revokeModalVisible = false"
+        @confirm="onRevokeGrantConfirmation"
     />
     <ConfirmationModal
         v-model="activationModalVisible"
@@ -147,7 +226,7 @@ onMounted(async () => {
       </template>
     </ConfirmationModal>
   </section>
-  <section v-else class="container w-11/12 lg:w-8/12 xl:w-6/12 mx-auto mt-8">
+  <section v-else class="container w-11/12 xl:w-8/12 mx-auto mt-8">
     <ErrorMessage
         title="Keine Berechtigung"
         message="Ihnen fehlt die Berechtigung für diese Seite"

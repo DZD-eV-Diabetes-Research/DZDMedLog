@@ -624,7 +624,7 @@ const selfDeleteUntil = computed(() => {
 });
 
 const deleteInterviewState = computed<DeleteInterviewState>(() => {
-  if (accessStore.currentUserCanManageStudy(studyId.value)) {
+  if (accessStore.currentUserCanManageData(studyId.value)) {
     return "admin";
   }
   // The same for all interviewers: the server refuses those who did not create the interview and names the creator

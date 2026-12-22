@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Who can delete an interview (issue #409):
-// - "admin": study admins and admins, at any time, together with its intakes
+// - "admin": everyone with `data.manage` on the study (study admins, admins), at any time, together with its intakes
 // - "allowed": interviewers until selfDeleteUntil. Only the creator succeeds and only while there are no intakes:
 //   the confirmation modal tells about intakes, the server refuses other interviewers and names the creator
 // - "expired": interviewers after selfDeleteUntil

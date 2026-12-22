@@ -4,7 +4,6 @@ import type { StudyFormSchema } from "~/components/StudyManagement/Form.vue";
 import { isNormalizationChangeError } from "~/type-helper";
 import { ConfirmationModal } from "#components";
 
-const configStore = useConfigStore();
 const modal = useModal();
 const route = useRoute();
 const accessStore = useAccessStore();
@@ -13,32 +12,13 @@ const toast = useToast();
 
 const studyId = route.params.study_id as string;
 
-const nameChangeAccepted = ref<boolean>(false);
 const studyToEdit = ref<SchemaStudyApiRead>();
-
-const isStudyAccessManaged = computed(() => {
-  return configStore.branding.disableUiPermissionManagement === true || studyToEdit.value?.is_oidc_permission_managed === true
-})
 
 async function onCancel() {
   await navigateTo('/manage/studies');
 }
 
 async function onSubmit(data: StudyFormSchema, forceUpdate: boolean = false): Promise<void> {
-  if (isStudyAccessManaged.value && nameChangeAccepted.value !== true && data.display_name !== studyStore.studyById(studyId)?.display_name) {
-    modal.open(ConfirmationModal, {
-      onCancel: modal.close,
-      onConfirm: async () => {
-        await modal.close();
-        nameChangeAccepted.value = true;
-        await onSubmit(data);
-      },
-      description: 'Wenn der Name der Studie geändert wird, muss dieser auch im STUDY_PERMISSION_MAPPING angepasst werden.',
-      isDangerousToConfirm: true,
-    })
-    return;
-  }
-
   try {
     const updatedStudy = await usePatchStudy(studyId, data, forceUpdate);
     studyStore.upsertStudy(updatedStudy);

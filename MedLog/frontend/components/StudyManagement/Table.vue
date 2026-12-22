@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import type { SchemaStudyApiRead } from '#open-fetch-schemas/medlogapi'
 
-const configStore = useConfigStore()
 const accessStore = useAccessStore()
 
 const columns = [{
@@ -32,8 +31,10 @@ const sort = ref<{
   direction: 'asc'
 })
 
-function isStudyAccessManaged(study: SchemaStudyApiRead) {
-  return configStore.branding.disableUiPermissionManagement === true || study.is_oidc_permission_managed === true
+// Whether access is managed by the identity provider no longer decides this: a study partly
+// managed there can still get grants in MedLog, and admins can add emergency grants in idp mode.
+function currentUserCanGrantOnStudy(study: SchemaStudyApiRead): boolean {
+  return accessStore.listStudyRolesCurrentUserCanGrant(study.id).length > 0
 }
 </script>
 
@@ -76,7 +77,7 @@ function isStudyAccessManaged(study: SchemaStudyApiRead) {
       />
       <UButton
           :to="`/manage/studies/${row.id}/access`"
-          :label="isStudyAccessManaged(row) ? 'Zugriff ansehen' : 'Zugriff bearbeiten'"
+          :label="currentUserCanGrantOnStudy(row) ? 'Zugriff bearbeiten' : 'Zugriff ansehen'"
           icon="i-heroicons-key-solid"
           variant="outline"
           color="gray"

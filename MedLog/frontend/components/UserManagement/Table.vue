@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import type { SchemaUser } from '#open-fetch-schemas/medlogapi'
+import { useDayjs } from "#dayjs";
+import type { SchemaAccessGrantRead, SchemaUser } from '#open-fetch-schemas/medlogapi'
+
+const dayjs = useDayjs();
 
 const columns = [{
   key: 'name',
@@ -18,18 +21,41 @@ const columns = [{
   key: 'actions'
 }]
 
-const props = defineProps({
-  loading: { type: Boolean, default: false },
-  // Labels of the roles on the instance and on all studies, per user id
-  globalRoleLabelsByUserId: { type: Object as () => Record<string, string[]>, default: () => ({}) },
-  users: { type: Array as () => SchemaUser[], default: () => [] },
-  currentUser: { type: Object as () => SchemaUser | null, required: false, default: () => undefined },
+const props = withDefaults(defineProps<{
+  loading?: boolean;
+  // Grants on the instance and on all studies, per user id
+  globalGrantsByUserId?: Record<string, SchemaAccessGrantRead[]>;
+  canGrantRoles?: boolean;
+  users?: SchemaUser[];
+  currentUser?: SchemaUser | null;
+}>(), {
+  loading: false,
+  globalGrantsByUserId: () => ({}),
+  canGrantRoles: false,
+  users: () => [],
+  currentUser: null,
 });
 
 defineEmits<{
   'activate-user': [ userId: string ]
   'deactivate-user': [ userId: string ]
+  'grant-role': [ userId: string ]
+  'revoke-grant': [ grant: SchemaAccessGrantRead ]
 }>();
+
+function labelOfGrant(grant: SchemaAccessGrantRead): string {
+  const roleLabel = useGetRoleLabelWithScope(grant.role_label, grant.scope);
+  if (!grant.expires_at) {
+    return roleLabel;
+  }
+
+  return `${roleLabel}, bis ${dayjs.utc(grant.expires_at).local().format('L')}`;
+}
+
+// Deactivated accounts can not receive rights, and nobody grants rights to themselves.
+function canReceiveRoles(user: SchemaUser): boolean {
+  return props.canGrantRoles && !user.deactivated && user.id !== props.currentUser?.id;
+}
 
 const sort = ref<{
   column: string;
@@ -75,39 +101,72 @@ const rows = computed(() => {
     </template>
 
     <template #roles-data="{ row } : { row: (SchemaUser & { name: string } )}">
-      <div v-if="row.id && globalRoleLabelsByUserId[row.id]?.length" class="flex flex-wrap gap-2">
+      <div v-if="row.id && globalGrantsByUserId[row.id]?.length" class="flex flex-wrap gap-2">
         <UBadge
-            v-for="roleLabel in globalRoleLabelsByUserId[row.id]"
-            :key="roleLabel"
-            class="bg-white text-slate-500 border-2 border-slate-500 px-2 py-1 rounded-lg"
+            v-for="grant in globalGrantsByUserId[row.id]"
+            :key="grant.id"
+            class="bg-white text-slate-500 border-2 border-slate-500 px-2 py-1 rounded-lg gap-1"
         >
-          {{ roleLabel }}
+          {{ labelOfGrant(grant) }}
+          <UButton
+              v-if="grant.revocable_by_me"
+              icon="i-heroicons-x-mark-20-solid"
+              color="gray"
+              variant="link"
+              size="2xs"
+              :padded="false"
+              :title="`${labelOfGrant(grant)} entziehen`"
+              :aria-label="`${labelOfGrant(grant)} entziehen`"
+              @click="$emit('revoke-grant', grant)"
+          />
+          <AccessManagementNotRevocableHint v-else :reason="grant.not_revocable_reason" />
         </UBadge>
       </div>
       <div v-else>&mdash;</div>
     </template>
 
     <template #actions-data="{ row } : { row: (SchemaUser & { name: string } )}">
-      <UButton
-          v-if="!row.deactivated"
-          label="Deaktivieren"
-          icon="i-heroicons-x-circle-solid"
-          variant="outline"
-          color="gray"
-          @click="$emit('deactivate-user', row.id!)"
-      />
-      <UButton
-          v-else-if="row.deactivated"
-          label="Aktivieren"
-          icon="i-heroicons-check-circle-solid"
-          variant="outline"
-          color="gray"
-          @click="$emit('activate-user', row.id!)"
-      />
+      <div class="flex flex-col items-stretch gap-2">
+        <UButton
+            v-if="canReceiveRoles(row) && row.id"
+            label="Rolle vergeben"
+            icon="i-heroicons-key-solid"
+            variant="outline"
+            color="gray"
+            @click="$emit('grant-role', row.id)"
+        />
+        <!-- The server refuses to deactivate the own account: shown, but disabled and explained -->
+        <UTooltip
+            v-if="!row.deactivated && row.id === currentUser?.id"
+            text="Das eigene Konto kann nur eine andere Person deaktivieren."
+            :ui="{ width: 'max-w-md' }"
+        >
+          <UButton
+              label="Deaktivieren"
+              icon="i-heroicons-x-circle-solid"
+              variant="outline"
+              color="gray"
+              class="w-full"
+              disabled
+          />
+        </UTooltip>
+        <UButton
+            v-else-if="!row.deactivated"
+            label="Deaktivieren"
+            icon="i-heroicons-x-circle-solid"
+            variant="outline"
+            color="gray"
+            @click="$emit('deactivate-user', row.id!)"
+        />
+        <UButton
+            v-else-if="row.deactivated"
+            label="Aktivieren"
+            icon="i-heroicons-check-circle-solid"
+            variant="outline"
+            color="gray"
+            @click="$emit('activate-user', row.id!)"
+        />
+      </div>
     </template>
   </UTable>
 </template>
-
-<style scoped>
-
-</style>
