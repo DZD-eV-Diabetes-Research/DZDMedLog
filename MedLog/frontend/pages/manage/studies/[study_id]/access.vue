@@ -11,7 +11,7 @@ import type { SchemaStudyAccessEntryRead } from "#open-fetch-schemas/medlogapi";
 
 const configStore = useConfigStore();
 const route = useRoute();
-const studyPermissionStore = useStudyPermissionStore();
+const accessStore = useAccessStore();
 const studyStore = useStudyStore();
 const toast = useToast();
 
@@ -44,7 +44,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <section v-if="studyPermissionStore.currentUserCanManageUsers(studyId)" class="container w-11/12 lg:w-8/12 xl:w-6/12 mx-auto mt-8">
+  <section v-if="accessStore.currentUserCanManageUsers(studyId)" class="container w-11/12 lg:w-8/12 xl:w-6/12 mx-auto mt-8">
     <div class="flex justify-center break-all mb-4 relative items-center">
       <div class="absolute left-0">
         <UButton
@@ -79,7 +79,7 @@ onMounted(async () => {
         class="mb-4"
     />
 
-    <StudyPermissionManagementTable :entries="accessEntries" :loading="loading" />
+    <AccessManagementTable :entries="accessEntries" :loading="loading" />
   </section>
   <section v-else class="container w-11/12 lg:w-8/12 xl:w-6/12 mx-auto mt-8">
     <ErrorMessage

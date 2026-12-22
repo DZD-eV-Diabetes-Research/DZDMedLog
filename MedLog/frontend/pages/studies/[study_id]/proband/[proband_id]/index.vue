@@ -40,7 +40,7 @@
                 message="Bei einer deaktivierten Studie können keine Interviews gestartet werden."
             />
             <WarningMessage
-                v-else-if="!studyPermissionStore.currentUserCanInterview(studyId)"
+                v-else-if="!accessStore.currentUserCanInterview(studyId)"
                 title="Keine Berechtigung"
                 message="Ihnen fehlt die Berechtigung zum Starten neuer Interviews."
             />
@@ -186,7 +186,7 @@ const configStore = useConfigStore()
 const eventStore = useEventStore()
 const interviewStore = useInterviewStore()
 const modal = useModal()
-const studyPermissionStore = useStudyPermissionStore()
+const accessStore = useAccessStore()
 const studyStore = useStudyStore()
 const toast = useToast();
 

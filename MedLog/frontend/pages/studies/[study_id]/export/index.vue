@@ -3,7 +3,7 @@
     <div class="flex justify-center break-all mb-4 relative items-center">
       <div class="absolute left-0">
         <UButton
-            v-if="studyPermissionStore.currentUserCanManageSomeStudy"
+            v-if="accessStore.currentUserCanManageSomeStudy"
             to="/manage/studies"
             label="Zurück"
             title="Zur Studienverwaltung"
@@ -121,7 +121,7 @@ import type {SchemaWorkerJobState} from "#open-fetch-schemas/medlogapi";
 
 const dayjs = useDayjs();
 const route = useRoute();
-const studyPermissionStore = useStudyPermissionStore();
+const accessStore = useAccessStore();
 const studyStore = useStudyStore();
 const { $medlogapi } = useNuxtApp();
 const toast = useToast();
@@ -166,7 +166,7 @@ const downloads = ref<Download[]>([]);
 let downloadCheckInterval: NodeJS.Timeout | null = null;
 
 const isAllowedToExport = computed(() => {
-  return studyPermissionStore.currentUserCanExport(studyId.value);
+  return accessStore.currentUserCanExport(studyId.value);
 });
 
 const studyId = computed(() => {

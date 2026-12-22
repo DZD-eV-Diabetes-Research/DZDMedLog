@@ -7,7 +7,7 @@ import { ConfirmationModal } from "#components";
 const configStore = useConfigStore();
 const modal = useModal();
 const route = useRoute();
-const studyPermissionStore = useStudyPermissionStore();
+const accessStore = useAccessStore();
 const studyStore = useStudyStore();
 const toast = useToast();
 
@@ -69,12 +69,12 @@ onBeforeMount(async () => {
 </script>
 
 <template>
-  <section v-if="studyPermissionStore.currentUserCanManageStudy(studyId)" class="container w-11/12 lg:w-8/12 xl:w-6/12 mx-auto mt-8">
+  <section v-if="accessStore.currentUserCanManageStudy(studyId)" class="container w-11/12 lg:w-8/12 xl:w-6/12 mx-auto mt-8">
     <h1 class="text-4xl font-normal text-center mb-4">Studie bearbeiten</h1>
 
     <StudyManagementForm
         :initial-state="studyToEdit"
-        :is-no-permission-blocked="!studyPermissionStore.currentUserCanOpenStudy(studyId)"
+        :is-no-permission-blocked="!accessStore.currentUserCanOpenStudy(studyId)"
         @cancel="onCancel"
         @save="onSubmit"
     />

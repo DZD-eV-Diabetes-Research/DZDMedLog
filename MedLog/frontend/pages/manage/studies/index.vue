@@ -1,5 +1,5 @@
 <template>
-  <section v-if="studyPermissionStore.currentUserCanManageSomeStudy" class="container w-11/12 lg:w-8/12 xl:w-6/12 mx-auto mt-8">
+  <section v-if="accessStore.currentUserCanManageSomeStudy" class="container w-11/12 lg:w-8/12 xl:w-6/12 mx-auto mt-8">
     <h1 class="text-4xl font-normal text-center mb-4">Studienverwaltung</h1>
 
     <p class="my-4 text-center text-gray-500">
@@ -10,7 +10,7 @@
       <UButton
           label="Studie anlegen"
           icon="i-heroicons-plus"
-          :disabled="!studyPermissionStore.currentUserCanCreateStudy"
+          :disabled="!accessStore.currentUserCanCreateStudy"
           @click="openStudyModal()" />
     </div>
 
@@ -33,7 +33,7 @@ import {
   useStudyStore,
 } from "#imports";
 
-const studyPermissionStore = useStudyPermissionStore();
+const accessStore = useAccessStore();
 const studyStore = useStudyStore();
 
 const createStudyModalVisible = ref(false);

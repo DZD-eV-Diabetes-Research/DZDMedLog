@@ -9,7 +9,7 @@ import {
 import type { SchemaAccessGrantRead } from "#open-fetch-schemas/medlogapi";
 import { grantScopeLabels } from "~/constants";
 
-const studyPermissionStore = useStudyPermissionStore();
+const accessStore = useAccessStore();
 const toast = useToast();
 const userStore = useUserStore();
 
@@ -83,7 +83,7 @@ async function loadGlobalGrants() {
 }
 
 onMounted(async () => {
-  if (!studyPermissionStore.currentUserCanReadUsers) {
+  if (!accessStore.currentUserCanReadUsers) {
     return;
   }
 
@@ -102,7 +102,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <section v-if="studyPermissionStore.currentUserCanReadUsers" class="container w-11/12 lg:w-8/12 xl:w-6/12 mx-auto mt-8">
+  <section v-if="accessStore.currentUserCanReadUsers" class="container w-11/12 lg:w-8/12 xl:w-6/12 mx-auto mt-8">
     <h1 class="text-4xl font-normal text-center mb-4">Kontoverwaltung</h1>
 
     <p class="my-4 text-center text-gray-500">

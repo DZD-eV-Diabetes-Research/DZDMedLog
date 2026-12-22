@@ -3,7 +3,7 @@ import { type InferType, object, string } from "yup";
 import type {FormSubmitEvent} from "#ui/types";
 import type {SchemaStudyApiRead} from "#open-fetch-schemas/medlogapi";
 
-const studyPermissionStore = useStudyPermissionStore();
+const accessStore = useAccessStore();
 
 const props = defineProps({
   study: { type: Object as () => SchemaStudyApiRead, required: true },
@@ -22,7 +22,7 @@ const schema = object({
 type Schema = InferType<typeof schema>
 
 const isAllowedToCallUpProband = computed(() => {
-  return studyPermissionStore.currentUserCanInterview(props.study.id) || studyPermissionStore.currentUserCanExport(props.study.id);
+  return accessStore.currentUserCanInterview(props.study.id) || accessStore.currentUserCanExport(props.study.id);
 });
 
 async function onSubmit(event: FormSubmitEvent<Schema>) {
@@ -58,7 +58,7 @@ async function onSubmit(event: FormSubmitEvent<Schema>) {
           <UBadge v-if="study.deactivated" icon="i-heroicons-archive-box" label="Deaktiviert" color="gray" size="md" class="ml-2"/>
         </div>
         <UButton
-            v-if="studyPermissionStore.currentUserCanExport(study.id)"
+            v-if="accessStore.currentUserCanExport(study.id)"
             :to="`/studies/${study.id}/export`"
             label="Datenexport"
             icon="i-heroicons-cloud-arrow-down"

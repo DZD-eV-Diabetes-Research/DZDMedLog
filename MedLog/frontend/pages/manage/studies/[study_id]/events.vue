@@ -1,5 +1,5 @@
 <template>
-  <section v-if="studyPermissionStore.currentUserCanManageStudy(studyId)" class="container w-11/12 lg:w-8/12 xl:w-6/12 mx-auto mt-8">
+  <section v-if="accessStore.currentUserCanManageStudy(studyId)" class="container w-11/12 lg:w-8/12 xl:w-6/12 mx-auto mt-8">
     <div class="flex justify-center break-all mb-4 relative items-center">
       <div class="absolute left-0">
         <UButton
@@ -141,7 +141,7 @@ import { isFastAPIEventNotEmptyError, isFetchError } from "~/type-helper";
 const configStore = useConfigStore();
 const eventStore = useEventStore();
 const modal = useModal();
-const studyPermissionStore = useStudyPermissionStore();
+const accessStore = useAccessStore();
 const studyStore = useStudyStore();
 const toast = useToast();
 const route = useRoute();

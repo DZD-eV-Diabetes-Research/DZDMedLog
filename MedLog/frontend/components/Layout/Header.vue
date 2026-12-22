@@ -41,7 +41,7 @@
 import { computed } from '#imports';
 
 const configStore = useConfigStore();
-const studyPermissionStore = useStudyPermissionStore();
+const accessStore = useAccessStore();
 const userStore = useUserStore();
 
 const menuItems = computed(() => {
@@ -56,7 +56,7 @@ const menuItems = computed(() => {
 
   const rightSideLinks = [];
 
-  if (userStore.isLoggedIn && studyPermissionStore.currentUserCanManageSomeStudy) {
+  if (userStore.isLoggedIn && accessStore.currentUserCanManageSomeStudy) {
     rightSideLinks.push({
       label: 'Studienverwaltung',
       labelClass: 'text-base',
@@ -65,7 +65,7 @@ const menuItems = computed(() => {
     });
   }
 
-  if (userStore.isLoggedIn && studyPermissionStore.currentUserCanReadUsers) {
+  if (userStore.isLoggedIn && accessStore.currentUserCanReadUsers) {
     rightSideLinks.push({
       label: 'Kontoverwaltung',
       labelClass: 'text-base',

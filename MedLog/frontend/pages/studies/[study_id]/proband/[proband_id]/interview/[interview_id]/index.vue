@@ -68,7 +68,7 @@
           </div>
         </div>
 
-        <template v-if="studyPermissionStore.currentUserCanInterview(studyId)" #footer>
+        <template v-if="accessStore.currentUserCanInterview(studyId)" #footer>
           <div class="flex flex-row justify-between items-start">
             <InterviewEditButtonGroup
                 :delete-state="deleteInterviewState"
@@ -91,7 +91,7 @@
         </template>
       </UCard>
 
-      <div v-if="studyPermissionStore.currentUserCanInterview(studyId)" class="grid grid-cols-2 gap-4">
+      <div v-if="accessStore.currentUserCanInterview(studyId)" class="grid grid-cols-2 gap-4">
         <UCard
           class="text-center"
           :class="{
@@ -166,8 +166,8 @@
 
       <IntakeHistory
         :intakes="intakes"
-        :can-edit="studyPermissionStore.currentUserCanInterview(studyId)"
-        :can-delete="studyPermissionStore.currentUserCanInterview(studyId)"
+        :can-edit="accessStore.currentUserCanInterview(studyId)"
+        :can-delete="accessStore.currentUserCanInterview(studyId)"
         title="Eingenommene Medikamente (dieses Interview)"
         @edit-intake="(intakeId: string) => openEditModal(intakeId)"
         @delete-intake="(row: object) => openDeleteModal(row)"
@@ -309,7 +309,7 @@ const dayjs = useDayjs();
 const configStore = useConfigStore();
 const eventStore = useEventStore();
 const interviewStore = useInterviewStore();
-const studyPermissionStore = useStudyPermissionStore();
+const accessStore = useAccessStore();
 const studyStore = useStudyStore();
 const toast = useToast();
 const { $medlogapi } = useNuxtApp();
@@ -537,7 +537,7 @@ const warnOnLeave = computed(() => {
       && !!interview.value
       && !interview.value.interview_end_time_utc
       && takenMedsWithoutIntakes.value
-      && studyPermissionStore.currentUserCanInterview(studyId.value);
+      && accessStore.currentUserCanInterview(studyId.value);
 });
 
 interface NoIntakesWarning {
@@ -624,7 +624,7 @@ const selfDeleteUntil = computed(() => {
 });
 
 const deleteInterviewState = computed<DeleteInterviewState>(() => {
-  if (studyPermissionStore.currentUserCanManageStudy(studyId.value)) {
+  if (accessStore.currentUserCanManageStudy(studyId.value)) {
     return "admin";
   }
   // The same for all interviewers: the server refuses those who did not create the interview and names the creator
@@ -678,7 +678,7 @@ const eventTypeEditable = computed(() => {
   const mode = event.value?.event_type_mode;
   return configStore.eventTypes.enabled
       && (mode === "default" || mode === "required_choice" || eventTypeMissing.value)
-      && studyPermissionStore.currentUserCanInterview(studyId.value);
+      && accessStore.currentUserCanInterview(studyId.value);
 });
 
 const eventTypeOptions = computed(() => {

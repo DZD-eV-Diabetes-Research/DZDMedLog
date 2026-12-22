@@ -24,7 +24,7 @@ export const useUserStore = defineStore('UserStore', {
             this.currentUserId = me.id;
             // What the user may do belongs to who they are: load both together, so the menu
             // is right directly after a login without reloading the page.
-            await useStudyPermissionStore().loadAccessOfCurrentUser();
+            await useAccessStore().loadAccessOfCurrentUser();
         },
         async loadUsers(includeDeactivated = true) {
             const users = await useGetUsers(includeDeactivated);

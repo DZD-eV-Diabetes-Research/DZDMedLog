@@ -2,7 +2,7 @@
 import type { SchemaStudyApiRead } from '#open-fetch-schemas/medlogapi'
 
 const configStore = useConfigStore()
-const studyPermissionStore = useStudyPermissionStore()
+const accessStore = useAccessStore()
 
 const columns = [{
   key: 'display_name',
@@ -63,7 +63,7 @@ function isStudyAccessManaged(study: SchemaStudyApiRead) {
           variant="outline"
           color="gray"
           class="mr-2"
-          :disabled="!studyPermissionStore.currentUserCanManageStudy(row.id)"
+          :disabled="!accessStore.currentUserCanManageStudy(row.id)"
       />
       <UButton
           :to="`/manage/studies/${row.id}/events`"
@@ -72,7 +72,7 @@ function isStudyAccessManaged(study: SchemaStudyApiRead) {
           variant="outline"
           color="gray"
           class="mr-2"
-          :disabled="!studyPermissionStore.currentUserCanManageStudy(row.id)"
+          :disabled="!accessStore.currentUserCanManageStudy(row.id)"
       />
       <UButton
           :to="`/manage/studies/${row.id}/access`"
@@ -81,7 +81,7 @@ function isStudyAccessManaged(study: SchemaStudyApiRead) {
           variant="outline"
           color="gray"
           class="mr-2"
-          :disabled="!studyPermissionStore.currentUserCanManageUsers(row.id)"
+          :disabled="!accessStore.currentUserCanManageUsers(row.id)"
       />
       <UButton
           :to="`/studies/${row.id}/export`"
@@ -89,7 +89,7 @@ function isStudyAccessManaged(study: SchemaStudyApiRead) {
           icon="i-heroicons-cloud-arrow-down"
           variant="outline"
           color="gray"
-          :disabled="!studyPermissionStore.currentUserCanExport(row.id)"
+          :disabled="!accessStore.currentUserCanExport(row.id)"
       />
     </template>
   </UTable>

@@ -60,7 +60,7 @@ export const useStudyStore = defineStore('StudyStore', {
         async reloadAccessForNewStudy() {
             // The rights per study are a snapshot: a new study is not in it until it is
             // loaded again, even when the creator holds rights on every study.
-            await useStudyPermissionStore().loadAccessOfCurrentUser();
+            await useAccessStore().loadAccessOfCurrentUser();
         },
         upsertStudy(studyToUpsert: SchemaStudyApiRead) {
             const indexOfExistingStudy = this.studies.findIndex(study => study.id === studyToUpsert.id);

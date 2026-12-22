@@ -23,11 +23,11 @@ type Capability =
     | 'system.manage'
     | 'audit.read';
 
-interface StudyPermissionStoreState {
+interface AccessStoreState {
     myAccess: SchemaMyAccessRead | null,
 }
 
-function hasStudyCapability(state: StudyPermissionStoreState, studyId: string | undefined, capability: Capability): boolean {
+function hasStudyCapability(state: AccessStoreState, studyId: string | undefined, capability: Capability): boolean {
     if (!studyId) {
         return false;
     }
@@ -38,11 +38,11 @@ function hasStudyCapability(state: StudyPermissionStoreState, studyId: string | 
     return studyAccess?.capabilities.includes(capability) ?? false;
 }
 
-function hasInstanceCapability(state: StudyPermissionStoreState, capability: Capability): boolean {
+function hasInstanceCapability(state: AccessStoreState, capability: Capability): boolean {
     return state.myAccess?.instance.capabilities.includes(capability) ?? false;
 }
 
-function hasCapabilityOnSomeStudy(state: StudyPermissionStoreState, capability: Capability): boolean {
+function hasCapabilityOnSomeStudy(state: AccessStoreState, capability: Capability): boolean {
     if (!state.myAccess) {
         return false;
     }
@@ -51,9 +51,9 @@ function hasCapabilityOnSomeStudy(state: StudyPermissionStoreState, capability: 
         || Object.values(state.myAccess.studies).some(studyAccess => studyAccess.capabilities.includes(capability));
 }
 
-export const useStudyPermissionStore = defineStore('StudyPermissionStore', {
+export const useAccessStore = defineStore('AccessStore', {
 
-    state: (): StudyPermissionStoreState => ({
+    state: (): AccessStoreState => ({
         myAccess: null,
     }),
     actions: {
