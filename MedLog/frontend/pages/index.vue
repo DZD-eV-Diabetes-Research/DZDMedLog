@@ -6,7 +6,7 @@
       <StudyOverviewCard v-for="study in myStudies" :key="study.id" :study="study" as="li" />
     </ul>
     <WarningMessage v-else-if="!userStore.isLoggedIn" title="Nicht angemeldet" description="Bitte loggen Sie sich ein." />
-    <WarningMessage v-else-if="!userStore.isAdmin" title="Keine Studien verfügbar" description="Dies kann auch an fehlenden Rechten liegen." />
+    <WarningMessage v-else-if="!studyPermissionStore.currentUserCanCreateStudy" title="Keine Studien verfügbar" description="Dies kann auch an fehlenden Rechten liegen." />
     <WarningMessage v-else title="Keine Studien verfügbar" description="Über die Studienverwaltung können neue Studien angelegt werden." />
   </div>
 </template>
@@ -14,6 +14,7 @@
 <script setup lang="ts">
 import type {SchemaStudyApiRead} from "#open-fetch-schemas/medlogapi";
 
+const studyPermissionStore = useStudyPermissionStore();
 const studyStore = useStudyStore();
 const userStore = useUserStore()
 

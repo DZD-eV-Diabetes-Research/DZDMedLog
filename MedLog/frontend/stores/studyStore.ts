@@ -33,11 +33,13 @@ export const useStudyStore = defineStore('StudyStore', {
             }
 
             this.upsertStudy(data.value)
+            await this.reloadAccessForNewStudy();
             return data.value
         },
         async createStudy(name: string): Promise<SchemaStudyApiRead> {
             const newStudy = await useCreateStudy(name);
             this.upsertStudy(newStudy);
+            await this.reloadAccessForNewStudy();
             return newStudy;
         },
         getStudy(id: string) {
@@ -54,6 +56,11 @@ export const useStudyStore = defineStore('StudyStore', {
             }
 
             this.studies = data.value?.items ?? [];
+        },
+        async reloadAccessForNewStudy() {
+            // The rights per study are a snapshot: a new study is not in it until it is
+            // loaded again, even when the creator holds rights on every study.
+            await useStudyPermissionStore().loadAccessOfCurrentUser();
         },
         upsertStudy(studyToUpsert: SchemaStudyApiRead) {
             const indexOfExistingStudy = this.studies.findIndex(study => study.id === studyToUpsert.id);

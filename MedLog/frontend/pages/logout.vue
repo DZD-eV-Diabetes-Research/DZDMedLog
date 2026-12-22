@@ -5,7 +5,7 @@ const drugFieldStore = useDrugFields();
 const eventStore = useEventStore();
 const healthCheckStore = useHealthCheckStore();
 const interviewStore = useInterviewStore();
-const roleStore = useRoleStore();
+const studyPermissionStore = useStudyPermissionStore();
 const studyStore = useStudyStore();
 const systemAnnouncementsStore = useSystemAnnouncementsStore();
 const userStore = useUserStore();
@@ -34,7 +34,7 @@ onMounted(async () => {
   studyStore.$reset();
   drugFieldStore.$reset();
   userStore.$reset();
-  roleStore.$reset();
+  studyPermissionStore.$reset();
   drugDbUpdaterStore.$reset();
 
   // Public and internal announcements are mixed, let's remove them all and fetch the public ones again

@@ -15,13 +15,16 @@ export const useUserStore = defineStore('UserStore', {
     }),
     actions: {
         async setActive(userId: string, active: boolean): Promise<void> {
-            const updatedUser = await usePatchUser(userId, { deactivated: !active });
+            const updatedUser = await usePutUserDeactivated(userId, !active);
             this.upsertUser(updatedUser);
         },
         async setUserInfo() {
             const me = await useGetUserMe();
             this.upsertUser(me);
             this.currentUserId = me.id;
+            // What the user may do belongs to who they are: load both together, so the menu
+            // is right directly after a login without reloading the page.
+            await useStudyPermissionStore().loadAccessOfCurrentUser();
         },
         async loadUsers(includeDeactivated = true) {
             const users = await useGetUsers(includeDeactivated);
@@ -48,22 +51,6 @@ export const useUserStore = defineStore('UserStore', {
         },
         isLoggedIn(): boolean{
             return this.currentUser !== null
-        },
-        isAdmin(): boolean {
-            if (!this.currentUser) {
-                return false;
-            }
-
-            const roleStore = useRoleStore()
-            return (this.currentUser.roles ?? []).some(role => roleStore.isAdminRole(role));
-        },
-        isUserAdmin(): boolean {
-            if (!this.currentUser) {
-                return false;
-            }
-
-            const roleStore = useRoleStore()
-            return (this.currentUser.roles ?? []).some(role => roleStore.isUserManagerRole(role));
         },
         nameForUser(state: UserStore) {
             return (userId: string) => {

@@ -10,7 +10,6 @@ const route = useRoute();
 const studyPermissionStore = useStudyPermissionStore();
 const studyStore = useStudyStore();
 const toast = useToast();
-const userStore = useUserStore();
 
 const studyId = route.params.study_id as string;
 
@@ -70,12 +69,12 @@ onBeforeMount(async () => {
 </script>
 
 <template>
-  <section v-if="userStore.isAdmin || studyPermissionStore.currentUserCanManageStudy(studyId)" class="container w-11/12 lg:w-8/12 xl:w-6/12 mx-auto mt-8">
+  <section v-if="studyPermissionStore.currentUserCanManageStudy(studyId)" class="container w-11/12 lg:w-8/12 xl:w-6/12 mx-auto mt-8">
     <h1 class="text-4xl font-normal text-center mb-4">Studie bearbeiten</h1>
 
     <StudyManagementForm
         :initial-state="studyToEdit"
-        :is-no-permission-blocked="isStudyAccessManaged && !userStore.isAdmin"
+        :is-no-permission-blocked="!studyPermissionStore.currentUserCanOpenStudy(studyId)"
         @cancel="onCancel"
         @save="onSubmit"
     />

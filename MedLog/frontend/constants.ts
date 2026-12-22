@@ -2,6 +2,7 @@ import type {
     SchemaAdministeredByDoctorAnswers,
     SchemaConsumedMedsTodayAnswers,
     SchemaEventTypeMode,
+    SchemaGrantScope,
     SchemaIntakeDatePrecision,
     SchemaIntakeEndDateOption,
     SchemaIntakeRegularOrAsNeededAnswers,
@@ -216,3 +217,19 @@ export const eventTypeModeOptions: { value: SchemaEventTypeMode | ""; label: str
     { value: "default", label: `${eventTypeModeLabels.default} – vorausgewählt, änderbar` },
     { value: "required_choice", label: `${eventTypeModeLabels.required_choice} – muss bei jedem Interview gewählt werden` },
 ];
+
+export const grantScopeLabels: Record<SchemaGrantScope, string> = {
+    study: "Diese Studie",
+    all_studies: "Alle Studien",
+    instance: "Gesamte Anwendung",
+};
+
+// Sources of a grant except `oidc:<provider>`, which carries the provider and is labelled
+// by useGetGrantSourceLabel.
+export const grantSourceLabels: Record<string, string> = {
+    manual: "In MedLog vergeben",
+    config: "Konfiguration",
+    provisioning: "Vorab eingerichtet",
+    legacy: "Aus altem Rechtemodell übernommen",
+    open_access: "Offene Studie",
+};

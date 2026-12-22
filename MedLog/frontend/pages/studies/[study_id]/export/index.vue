@@ -3,7 +3,7 @@
     <div class="flex justify-center break-all mb-4 relative items-center">
       <div class="absolute left-0">
         <UButton
-            v-if="userStore.isAdmin || studyPermissionStore.currentUserCanManageSomeStudy"
+            v-if="studyPermissionStore.currentUserCanManageSomeStudy"
             to="/manage/studies"
             label="Zurück"
             title="Zur Studienverwaltung"
@@ -125,7 +125,6 @@ const studyPermissionStore = useStudyPermissionStore();
 const studyStore = useStudyStore();
 const { $medlogapi } = useNuxtApp();
 const toast = useToast();
-const userStore = useUserStore();
 
 dayjs.extend(localizedFormat);
 

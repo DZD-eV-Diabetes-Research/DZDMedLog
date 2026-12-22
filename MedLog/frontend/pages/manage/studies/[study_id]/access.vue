@@ -3,67 +3,34 @@ import {
   computed,
   onMounted,
   ref,
-  useDeletePermissions,
-  useGetPermissionsByStudy,
-  usePutPermissions,
   useRoute,
   useStudyStore,
   useToast,
-  useUserStore
 } from "#imports";
-import type {
-  SchemaStudyPermissionRead,
-  SchemaStudyPermissonUpdate
-} from "#open-fetch-schemas/medlogapi";
+import type { SchemaStudyAccessEntryRead } from "#open-fetch-schemas/medlogapi";
 
 const configStore = useConfigStore();
 const route = useRoute();
 const studyPermissionStore = useStudyPermissionStore();
 const studyStore = useStudyStore();
 const toast = useToast();
-const userStore = useUserStore();
 
+const studyId = computed(() => route.params.study_id as string);
+const currentStudy = computed(() => studyStore.getStudy(studyId.value));
 const isStudyAccessManaged = computed(() => {
   return configStore.branding.disableUiPermissionManagement || currentStudy.value?.is_oidc_permission_managed === true
 })
-const currentStudy = computed(() => studyStore.getStudy(studyId.value));
-const studyId = computed(() => route.params.study_id as string);
-const userIdsWithAccess = computed(() => {
-  return studyPermissions.value.map((value) => value.user_id);
-});
-const usersWithoutAccessOptions = computed(() => {
-  return userStore.allUsers
-      .filter(user => {
-        if (!user.id) {
-          return false;
-        }
-
-        return !userIdsWithAccess.value.includes(user.id);
-      })
-      .map(user => {
-        return {
-          label: user.display_name ?? user.user_name ?? 'N/A',
-          value: user.id,
-        };
-      });
-});
 
 const loading = ref(true);
-const permissionsToEdit = ref<string[]>();
-const studyPermissions = ref<SchemaStudyPermissionRead[]>([]);
-const studyPermissionToDelete = ref();
-const showEditModal = ref(false);
-const showDeleteModal = ref(false);
-const userIdToAddPermissionsFor = ref();
-const userIdToEditPermissionsFor = ref();
+const accessEntries = ref<SchemaStudyAccessEntryRead[]>([]);
 
-async function loadStudyPermissions() {
+async function loadAccessEntries() {
   loading.value = true;
   try {
-    studyPermissions.value = await useGetPermissionsByStudy(studyId.value);
+    accessEntries.value = await useGetStudyAccessList(studyId.value);
   } catch (error) {
     toast.add({
-      title: "Konnte Berechtigungen nicht laden",
+      title: "Konnte Zugriffsrechte nicht laden",
       description: useGetErrorMessage(error),
     });
   } finally {
@@ -71,82 +38,8 @@ async function loadStudyPermissions() {
   }
 }
 
-function onAddPermissions() {
-  userIdToEditPermissionsFor.value = userIdToAddPermissionsFor.value;
-  permissionsToEdit.value = [];
-  showEditModal.value = true;
-}
-
-async function onDeletePermissions(studyPermissionId: string) {
-  studyPermissionToDelete.value = studyPermissions.value.find((item) => item.id === studyPermissionId);
-  showDeleteModal.value = true;
-}
-
-async function onDeletePermissionsConfirmation() {
-  try {
-    await useDeletePermissions(studyPermissionToDelete.value.study_id, studyPermissionToDelete.value.user_id);
-    showDeleteModal.value = false;
-  } catch (error) {
-    toast.add({
-      title: "Konnte Zugriff nicht widerrufen",
-      description: useGetErrorMessage(error),
-    });
-  }
-  await loadStudyPermissions();
-}
-
-function onEditPermissions(studyPermissionsId: string) {
-  const studyPermission = studyPermissions.value.find((item) => item.id === studyPermissionsId);
-
-  if (!studyPermission) {
-    toast.add({
-      title: "Konnte Berechtigungen nicht laden",
-      description: `StudyPermissions-ID ${studyPermissionsId}`,
-    });
-    return;
-  }
-
-  userIdToEditPermissionsFor.value = studyPermission.user_ref?.id;
-  const permissions: string[] = [];
-  studyPermissionStore.availablePermissions.forEach((item) => {
-    if (Object.hasOwn(studyPermission, item.study_permission_name)) {
-      const studyPermissionName = item.study_permission_name as keyof typeof studyPermission;
-      if (studyPermission[studyPermissionName] === true) {
-        permissions.push(studyPermissionName);
-      }
-    }
-  })
-  permissionsToEdit.value = permissions;
-  showEditModal.value = true;
-}
-
-async function onSavePermissions(data: SchemaStudyPermissonUpdate) {
-  try {
-    await usePutPermissions(studyId.value, userIdToEditPermissionsFor.value, data);
-    await loadStudyPermissions();
-    userIdToAddPermissionsFor.value = undefined;
-    showEditModal.value = false;
-  } catch (error) {
-    toast.add({
-      title: "Fehler beim Speichern",
-      description: useGetErrorMessage(error),
-    });
-  }
-}
-
 onMounted(async () => {
-  await loadStudyPermissions();
-  if (!isStudyAccessManaged.value) {
-    try {
-      await userStore.loadUsers(false);
-    } catch (error) {
-      toast.add({
-        title: "Konnte User nicht laden",
-        description: useGetErrorMessage(error),
-      });
-      return;
-    }
-  }
+  await loadAccessEntries();
 });
 </script>
 
@@ -169,9 +62,14 @@ onMounted(async () => {
     </div>
 
     <WarningMessage
+        title="Nur Ansicht"
+        message="Zugriffsrechte können hier derzeit nur eingesehen, aber nicht vergeben oder entzogen werden."
+        class="mb-4"
+    />
+    <WarningMessage
         v-if="currentStudy?.no_permissions"
-        title="Vereinfachtes Rechtemodell aktiv"
-        message="Alle Nutzer haben das Recht, für diese Studie Interviews zu führen, auch wenn sie hier nicht aufgeführt sind."
+        title="Offene Studie"
+        message="Alle angemeldeten Benutzer haben Zugriff auf diese Studie, auch wenn sie hier nicht einzeln aufgeführt sind."
         class="mb-4"
     />
     <WarningMessage
@@ -181,63 +79,7 @@ onMounted(async () => {
         class="mb-4"
     />
 
-    <StudyPermissionManagementTable
-        :permissions="studyPermissions"
-        :is-study-access-managed="isStudyAccessManaged"
-        :loading="loading"
-        @edit-permissions="onEditPermissions"
-        @delete-permissions="onDeletePermissions"
-    />
-
-    <hr class="m-8">
-
-    <div v-if="!isStudyAccessManaged" class="flex flex-row items-center justify-center text-xl font-normal mb-4">
-      <UIcon name="i-heroicons-user-plus-solid" class="mr-2" />
-      <h2>Rechte vergeben</h2>
-    </div>
-    <div v-if="!isStudyAccessManaged" class="flex flex-col w-6/12 mx-auto">
-      <WarningMessage
-          v-if="usersWithoutAccessOptions.length === 0"
-          title=""
-          message="Für alle Benutzer wurden bereits Rechte festgelegt."
-          class="mb-4"
-      />
-      <div class="flex flex-row gap-2 justify-center">
-        <USelect
-            v-model="userIdToAddPermissionsFor"
-            :options="usersWithoutAccessOptions"
-            placeholder="Benutzer auswählen"
-        />
-        <UButton label="Hinzufügen" :disabled="!userIdToAddPermissionsFor" @click="onAddPermissions" />
-      </div>
-    </div>
-
-    <StudyPermissionManagementEditModal
-        v-model="showEditModal"
-        :available-permissions="studyPermissionStore.availablePermissions"
-        :initial-permissions="permissionsToEdit"
-        @cancel="showEditModal = false"
-        @save="onSavePermissions"
-    />
-
-    <ConfirmationModal
-        v-model="showDeleteModal"
-        :is-dangerous-to-confirm="true"
-        confirm-label="Widerrufen"
-        cancel-label="Abbrechen"
-        @cancel="showDeleteModal = false"
-        @confirm="onDeletePermissionsConfirmation"
-    >
-      <template #description>
-        <p class="break-all">
-          Möchten Sie den Zugriff auf
-          <span class="font-semibold">{{ studyStore.nameForStudy(studyPermissionToDelete.study_id) }}</span>
-          für
-          <span class="font-semibold">{{ userStore.nameForUser(studyPermissionToDelete.user_id) }}</span>
-          wirklich widerrufen?
-        </p>
-      </template>
-    </ConfirmationModal>
+    <StudyPermissionManagementTable :entries="accessEntries" :loading="loading" />
   </section>
   <section v-else class="container w-11/12 lg:w-8/12 xl:w-6/12 mx-auto mt-8">
     <ErrorMessage
@@ -246,7 +88,3 @@ onMounted(async () => {
     />
   </section>
 </template>
-
-<style scoped>
-
-</style>

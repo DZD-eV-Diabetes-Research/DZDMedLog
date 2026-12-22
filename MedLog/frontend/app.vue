@@ -16,8 +16,6 @@ const configStore = useConfigStore();
 const drugDbUpdaterStore = useDrugDbUpdaterStore();
 const drugFieldsStore = useDrugFields();
 const healthCheckStore = useHealthCheckStore();
-const roleStore = useRoleStore();
-const studyPermissionStore = useStudyPermissionStore();
 const studyStore = useStudyStore();
 const systemAnnouncementsStore = useSystemAnnouncementsStore();
 const toast = useToast();
@@ -76,14 +74,12 @@ try {
 }
 
 try {
-  await roleStore.loadRoles()
-  await studyPermissionStore.loadPermissions();
   await userStore.setUserInfo()
 } catch (error) {
   // Swallow 401 errors, they are handled separately
   if (!(isNuxtError(error) && error.statusCode == 401)) {
     throw createError({
-      message: 'Konnte Rollen oder Nutzerdaten nicht abrufen',
+      message: 'Konnte Nutzerdaten nicht abrufen',
       cause: error,
       fatal: true,
     })
@@ -101,7 +97,6 @@ if (userStore.isLoggedIn) {
     await studyStore.loadAvailableStudies();
     await drugFieldsStore.fetchFields();
     await drugFieldsStore.fetchCodes();
-    await studyPermissionStore.loadStudyPermissionsForCurrentUser();
 
     // Update the status on a regular basis
     if (statusRefreshInterval.value) {

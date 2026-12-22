@@ -56,7 +56,7 @@ const menuItems = computed(() => {
 
   const rightSideLinks = [];
 
-  if (userStore.isLoggedIn && (userStore.isAdmin || studyPermissionStore.currentUserCanManageSomeStudy)) {
+  if (userStore.isLoggedIn && studyPermissionStore.currentUserCanManageSomeStudy) {
     rightSideLinks.push({
       label: 'Studienverwaltung',
       labelClass: 'text-base',
@@ -65,7 +65,7 @@ const menuItems = computed(() => {
     });
   }
 
-  if (userStore.isLoggedIn && userStore.isUserAdmin) {
+  if (userStore.isLoggedIn && studyPermissionStore.currentUserCanReadUsers) {
     rightSideLinks.push({
       label: 'Kontoverwaltung',
       labelClass: 'text-base',

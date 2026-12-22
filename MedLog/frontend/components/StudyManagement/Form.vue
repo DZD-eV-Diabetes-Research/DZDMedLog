@@ -185,7 +185,7 @@ onMounted(async () => {
             description="Eingeloggte Nutzende benötigen keine gesonderte Freigabe für die Studie, um Interviews zu führen. Adminrechte müssen weiterhin explizit vergeben werden."
         >
           <UTooltip
-              text="Die Rechte werden außerhalb von DZDMedLog verwaltet und sind daher für die Bearbeitung gesperrt."
+              text="Ihnen fehlt das Recht, die Studie für alle angemeldeten Benutzer zu öffnen oder zu schließen."
               :popper="{ arrow: true }"
               :prevent="!isNoPermissionBlocked"
               :ui="{ width: 'max-w-4xl' }"

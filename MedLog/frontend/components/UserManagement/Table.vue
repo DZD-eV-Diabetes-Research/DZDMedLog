@@ -1,7 +1,5 @@
 <script setup lang="ts">
-import type { SchemaUser, SchemaUserRoleApiRead } from '#open-fetch-schemas/medlogapi'
-
-const configStore = useConfigStore()
+import type { SchemaUser } from '#open-fetch-schemas/medlogapi'
 
 const columns = [{
   key: 'name',
@@ -22,7 +20,8 @@ const columns = [{
 
 const props = defineProps({
   loading: { type: Boolean, default: false },
-  roles: { type: Array as () => SchemaUserRoleApiRead[], default: () => [] },
+  // Labels of the roles on the instance and on all studies, per user id
+  globalRoleLabelsByUserId: { type: Object as () => Record<string, string[]>, default: () => ({}) },
   users: { type: Array as () => SchemaUser[], default: () => [] },
   currentUser: { type: Object as () => SchemaUser | null, required: false, default: () => undefined },
 });
@@ -30,7 +29,6 @@ const props = defineProps({
 defineEmits<{
   'activate-user': [ userId: string ]
   'deactivate-user': [ userId: string ]
-  'edit-roles': [ userId: string ]
 }>();
 
 const sort = ref<{
@@ -77,36 +75,19 @@ const rows = computed(() => {
     </template>
 
     <template #roles-data="{ row } : { row: (SchemaUser & { name: string } )}">
-      <div v-if="row.roles && row.roles.length > 0" class="space-x-2" >
-        <UTooltip
-            text="Die Rollen werden außerhalb von DZDMedLog verwaltet und sind daher für die Bearbeitung gesperrt."
-            :popper="{ arrow: true }"
-            :prevent="!configStore.branding.disableUiPermissionManagement"
-            :ui="{ width: 'max-w-4xl' }"
+      <div v-if="row.id && globalRoleLabelsByUserId[row.id]?.length" class="flex flex-wrap gap-2">
+        <UBadge
+            v-for="roleLabel in globalRoleLabelsByUserId[row.id]"
+            :key="roleLabel"
+            class="bg-white text-slate-500 border-2 border-slate-500 px-2 py-1 rounded-lg"
         >
-          <UBadge
-              v-for="role in row.roles"
-              :key="role"
-              class="bg-white text-slate-500 border-2 border-slate-500 px-2 py-1 rounded-lg"
-              :icon="configStore.branding.disableUiPermissionManagement ? 'i-heroicons-lock-closed-solid' : ''"
-          >
-            {{ role }}
-          </UBadge>
-        </UTooltip>
+          {{ roleLabel }}
+        </UBadge>
       </div>
       <div v-else>&mdash;</div>
     </template>
 
     <template #actions-data="{ row } : { row: (SchemaUser & { name: string } )}">
-      <UButton
-          v-if="!configStore.branding.disableUiPermissionManagement"
-          label="Rollen bearbeiten"
-          icon="i-heroicons-key-solid"
-          variant="outline"
-          color="gray"
-          class="mr-2"
-          @click="$emit('edit-roles', row.id!)"
-      />
       <UButton
           v-if="!row.deactivated"
           label="Deaktivieren"

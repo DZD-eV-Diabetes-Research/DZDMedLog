@@ -1,26 +1,37 @@
 <script setup lang="ts">
 import {
+  computed,
   ref,
   onMounted,
-  useRoleStore,
   useToast,
   useUserStore,
-  useGetUser,
 } from "#imports";
-import type {RoleFormSchema} from "~/components/UserManagement/RoleModal.vue";
+import type { SchemaAccessGrantRead } from "#open-fetch-schemas/medlogapi";
+import { grantScopeLabels } from "~/constants";
 
-const roleStore = useRoleStore();
+const studyPermissionStore = useStudyPermissionStore();
 const toast = useToast();
 const userStore = useUserStore();
 
 const activationModalVisible = ref(false);
 const deactivationModalVisible = ref(false);
-const roleModalOpen = ref(false);
-const rolesForEditModal = ref<string[]>([]);
-const userIdForEditModal = ref('');
+const globalGrants = ref<SchemaAccessGrantRead[]>([]);
 const userIdToActivate = ref('');
 const userIdToDeactivate = ref('');
 const usersPending = ref(false);
+
+const globalRoleLabelsByUserId = computed(() => {
+  const labelsByUserId: Record<string, string[]> = {};
+  for (const grant of globalGrants.value) {
+    // A study role on all studies is named with its scope, so it is not mistaken for an
+    // instance role of the same name.
+    const label = grant.scope === 'all_studies'
+        ? `${grant.role_label} (${grantScopeLabels.all_studies})`
+        : grant.role_label;
+    labelsByUserId[grant.user_id] = [...(labelsByUserId[grant.user_id] ?? []), label];
+  }
+  return labelsByUserId;
+});
 
 async function activateUser(): Promise<void> {
   try {
@@ -58,66 +69,53 @@ async function onDeactivateUser(userId: string) {
   deactivationModalVisible.value = true;
 }
 
-async function onEditUserRoles(userId: string) {
+async function loadGlobalGrants() {
   try {
-    const user = await useGetUser(userId);
-    userIdForEditModal.value = userId;
-    rolesForEditModal.value = user.roles ?? [];
-    roleModalOpen.value = true;
+    const instanceGrants = await useGetAccessGrants('instance');
+    const allStudiesGrants = await useGetAccessGrants('all_studies');
+    globalGrants.value = [...instanceGrants, ...allStudiesGrants];
   } catch (error) {
     toast.add({
-      title: "Konnte User nicht laden",
-      description: useGetErrorMessage(error),
-    });
-  }
-}
-
-async function onRoleModalSave(data: RoleFormSchema) {
-  try {
-    const patchedUser = await usePatchUser(userIdForEditModal.value, { roles: data.roles });
-    userStore.upsertUser(patchedUser);
-    roleModalOpen.value = false;
-  } catch (error) {
-    toast.add({
-      title: "Konnte Rollen nicht speichern",
+      title: "Konnte globale Rollen nicht laden",
       description: useGetErrorMessage(error),
     });
   }
 }
 
 onMounted(async () => {
-  if (!userStore.isUserAdmin) {
+  if (!studyPermissionStore.currentUserCanReadUsers) {
     return;
   }
 
   usersPending.value = true;
-  await userStore.loadUsers();
+  try {
+    await userStore.loadUsers();
+  } catch (error) {
+    toast.add({
+      title: "Konnte Benutzer nicht laden",
+      description: useGetErrorMessage(error),
+    });
+  }
+  await loadGlobalGrants();
   usersPending.value = false;
 });
 </script>
 
 <template>
-  <section v-if="userStore.isUserAdmin" class="container w-11/12 lg:w-8/12 xl:w-6/12 mx-auto mt-8">
+  <section v-if="studyPermissionStore.currentUserCanReadUsers" class="container w-11/12 lg:w-8/12 xl:w-6/12 mx-auto mt-8">
     <h1 class="text-4xl font-normal text-center mb-4">Kontoverwaltung</h1>
 
     <p class="my-4 text-center text-gray-500">
-      Hier können systemweite Rechte mittels globaler Rollen vergeben oder entzogen werden.
+      Hier können Benutzerkonten aktiviert und deaktiviert werden. Globale Rollen werden derzeit nur angezeigt.
     </p>
 
     <UserManagementTable
         :loading="usersPending"
-        :roles="roleStore.availableRoles"
+        :global-role-labels-by-user-id="globalRoleLabelsByUserId"
         :users="userStore.allUsers"
         :current-user="userStore.currentUser"
-        @edit-roles="onEditUserRoles"
         @activate-user="onActivateUser"
         @deactivate-user="onDeactivateUser"
-    />
-    <UserManagementRoleModal
-        v-model="roleModalOpen"
-        :initial-roles="rolesForEditModal"
-        @cancel="roleModalOpen = false;"
-        @save="onRoleModalSave"
     />
     <ConfirmationModal
         v-model="activationModalVisible"

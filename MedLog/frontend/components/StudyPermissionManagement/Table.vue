@@ -1,93 +1,59 @@
 <script setup lang="ts">
-import type { SchemaStudyPermissionRead } from "#open-fetch-schemas/medlogapi";
+import { useDayjs } from "#dayjs";
+import type { SchemaGrantScope, SchemaStudyAccessEntryRead } from "#open-fetch-schemas/medlogapi";
+import { grantScopeLabels } from "~/constants";
 
-const permissionLabels = ["Study Viewer", "Study Interviewer", "Study Admin"];
-
-const props = defineProps({
-  permissions: { type: Array as () => SchemaStudyPermissionRead[], default: () => [] },
-  isStudyAccessManaged: { type: Boolean, default: false },
+const props = withDefaults(defineProps<{
+  entries?: SchemaStudyAccessEntryRead[];
+  loading?: boolean;
+}>(), {
+  entries: () => [],
+  loading: false,
 });
 
-defineEmits(['delete-permissions', 'edit-permissions']);
+const dayjs = useDayjs();
 
-const columns = computed(() => {
-  const columns = [{
-    key: 'name',
-    label: 'Name'
-  }, {
-    key: 'email',
-    label: 'Email'
-  }, {
-    key: 'permissions',
-    label: 'Zugriffsrechte'
-  }];
-
-  if (!props.isStudyAccessManaged) {
-    columns.push({
-      key: 'actions',
-      label: '',
-    });
-  }
-
-  return columns;
-});
+const columns = [{
+  key: 'holder',
+  label: 'Name',
+}, {
+  key: 'role',
+  label: 'Rolle',
+}, {
+  key: 'scope',
+  label: 'Gilt für',
+}, {
+  key: 'source',
+  label: 'Herkunft',
+}, {
+  key: 'expiresAt',
+  label: 'Gültig bis',
+}];
 
 const rows = computed(() => {
-  return props.permissions.map(item => {
+  return props.entries.map(entry => {
     return {
-      id: item.id,
-      studyId: item.study_id,
-      userId: item.user_id,
-      name: item.user_ref?.display_name ?? item.user_ref?.user_name ?? 'N/A',
-      email: item.user_ref?.email ?? 'N/A',
-      permissions: [item.is_study_viewer, item.is_study_interviewer, item.is_study_admin].map((value, index) => value ? permissionLabels[index] : null).filter(Boolean),
+      holder: entry.holder_label,
+      userName: entry.user && entry.user.display_name ? entry.user.user_name : null,
+      role: entry.role_label,
+      scope: grantScopeLabels[entry.scope as SchemaGrantScope] ?? entry.scope,
+      source: useGetGrantSourceLabel(entry.source),
+      expiresAt: entry.expires_at ? dayjs.utc(entry.expires_at).local().format('L LT') : null,
     };
   });
 });
 </script>
 
 <template>
-  <UTable :rows="rows" :columns="columns">
-    <template #permissions-data="{ row }">
-      <div v-if="row.permissions.length > 0">
-        <UTooltip
-            text="Die Rechte werden außerhalb von DZDMedLog verwaltet und sind daher für die Bearbeitung gesperrt."
-            :popper="{ arrow: true }"
-            :prevent="!props.isStudyAccessManaged"
-            :ui="{ width: 'max-w-4xl' }"
-        >
-          <UBadge
-              v-for="permission in row.permissions" :key="permission"
-              class="bg-white text-slate-500 border-2 border-slate-500 px-2 py-1 rounded-lg mr-2"
-              :icon="props.isStudyAccessManaged ? 'i-heroicons-lock-closed-solid' : ''"
-          >
-            {{ permission }}
-          </UBadge>
-        </UTooltip>
-      </div>
-      <div v-else />
+  <UTable :rows="rows" :columns="columns" :loading="loading">
+    <template #holder-data="{ row }">
+      {{ row.holder }}
+      <small v-if="row.userName" class="block">{{ row.userName }}</small>
     </template>
 
-    <template #actions-data="{ row }">
-      <UButton
-          label="Bearbeiten"
-          icon="i-heroicons-pencil-square-20-solid"
-          color="gray"
-          variant="outline"
-          class="mr-2"
-          @click="$emit('edit-permissions', row.id)"
-      />
-      <UButton
-          label="Widerrufen"
-          icon="i-heroicons-user-minus"
-          color="red"
-          variant="outline"
-          @click="$emit('delete-permissions', row.id)"
-      />
+    <template #expiresAt-data="{ row }">
+      <span v-if="row.expiresAt">{{ row.expiresAt }}</span>
+      <span v-else>&mdash;</span>
     </template>
   </UTable>
 </template>
-
-<style scoped>
-
-</style>
