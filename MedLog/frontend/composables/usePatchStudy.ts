@@ -1,31 +1,30 @@
-import { useMedlogapi } from "#open-fetch";
 import type { SchemaStudyApiRead, SchemaStudyUpdate } from "#open-fetch-schemas/medlogapi";
 
-export default async function (studyId: string, body: SchemaStudyUpdate, confirmNormalizationChange: boolean = false): Promise<SchemaStudyApiRead> {
-    let query: { confirm_normalization_change?: boolean } = {};
+// Changes the server only makes after an explicit confirmation, because they affect more than
+// this request.
+export interface StudyChangeConfirmations {
+    // Proband IDs of existing interviews are matched differently afterwards.
+    confirmNormalizationChange?: boolean;
+    // Configuration that references the old key, such as the OIDC study mapping, stops matching.
+    confirmKeyChange?: boolean;
+}
 
-    if (confirmNormalizationChange) {
-        query = {
-            confirm_normalization_change: confirmNormalizationChange,
-        };
-    }
+export async function usePatchStudy(
+    studyId: string,
+    study: SchemaStudyUpdate,
+    confirmations: StudyChangeConfirmations = {},
+): Promise<SchemaStudyApiRead> {
+    const { $medlogapi } = useNuxtApp();
 
-    const { data, error } = await useMedlogapi('/api/study/{study_id}', {
+    return await $medlogapi("/api/study/{study_id}", {
         method: "PATCH",
         path: {
             study_id: studyId,
         },
-        body,
-        query: query
+        body: study,
+        query: {
+            confirm_normalization_change: confirmations.confirmNormalizationChange || undefined,
+            confirm_key_change: confirmations.confirmKeyChange || undefined,
+        },
     });
-
-    if (error.value) {
-        throw error.value;
-    }
-
-    if (!data.value) {
-        throw new Error('No data returned.');
-    }
-
-    return data.value;
 }

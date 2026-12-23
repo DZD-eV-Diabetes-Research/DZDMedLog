@@ -14,10 +14,12 @@ const modal = useModal();
 interface Props {
   initialState?: SchemaStudyApiRead;
   isNoPermissionBlocked?: boolean;
+  isKeyChangeBlocked?: boolean;
 }
 const props = withDefaults(defineProps<Props>(), {
   initialState: undefined,
   isNoPermissionBlocked: false,
+  isKeyChangeBlocked: true,
 });
 
 const emit = defineEmits<{
@@ -27,6 +29,7 @@ const emit = defineEmits<{
 
 const state = reactive<StudyFormSchema>({
   display_name: "",
+  key: "",
   no_permissions: false,
   deactivated: false,
   proband_external_id_pattern: "",
@@ -37,6 +40,8 @@ const state = reactive<StudyFormSchema>({
 
 const schema = object({
   display_name: string().max(128).required("Ein Name ist erforderlich"),
+  // Checked by the server, which knows the rule.
+  key: string(),
   no_permissions: boolean().required(),
   deactivated: boolean().required(),
   proband_external_id_pattern: string().max(1024).nullable(),
@@ -108,10 +113,12 @@ onMounted(async () => {
       <UFormGroup
           v-if="initialState"
           label="Schlüssel"
+          name="key"
           :description="studyKeyHelpText"
+          :help="isKeyChangeBlocked ? 'Ändern kann den Schlüssel nur die Administration.' : ''"
           class="mt-4"
       >
-        <UInput :model-value="initialState.key" type="text" class="font-mono" disabled />
+        <UInput v-model="state.key" type="text" class="font-mono" autocomplete="off" :disabled="isKeyChangeBlocked" />
       </UFormGroup>
     </UCard>
 

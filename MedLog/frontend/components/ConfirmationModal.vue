@@ -14,11 +14,13 @@ const modelValue = defineModel<boolean>();
 defineEmits<{
   cancel: [];
   confirm: [];
+  // The dialog has left the screen, so the shared modal can take the next one.
+  afterLeave: [];
 }>()
 </script>
 
 <template>
-  <DZDUIModal v-model="modelValue" :title="title" @cancel="$emit('cancel')">
+  <DZDUIModal v-model="modelValue" :title="title" @cancel="$emit('cancel')" @after-leave="$emit('afterLeave')">
     <slot name="description">
       <p v-if="description" class="break-words">
         {{ description }}

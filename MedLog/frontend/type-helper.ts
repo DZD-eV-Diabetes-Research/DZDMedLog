@@ -38,7 +38,10 @@ export interface FastAPIPlausibilityError {
     }
 }
 
-interface NormalizationChangeError extends H3Error {
+// The 409 of `PATCH /api/study/{study_id}` when the normalization would change for a study with
+// interviews. API functions on `$medlogapi` throw a `FetchError`, those on `useMedlogapi` an
+// `H3Error`; both carry the status and the body.
+type NormalizationChangeError = (H3Error | FetchError) & {
     data: {
         detail: {
             affected_interview_count: number
@@ -117,8 +120,7 @@ export function isFetchError(error: unknown): error is FetchError {
 }
 
 export function isNormalizationChangeError(error: unknown): error is NormalizationChangeError {
-    return isError(error)
-        && error !== null
+    return (isError(error) || isFetchError(error))
         && error.statusCode === 409
         && 'data' in error
         && typeof error.data === 'object'
