@@ -243,3 +243,7 @@ export const notRevocableReasonLabels: Partial<Record<SchemaDenialReason, string
     token_scope: "Ihr API-Token reicht nicht aus, um diese Rolle zu entziehen.",
     open_access: "Gilt, solange die Studie für alle angemeldeten Benutzer offen ist.",
 };
+
+// The server checks the key and answers with a generic validation error, so the allowed
+// characters are named up front.
+export const studyKeyHelpText = "Technischer Bezeichner der Studie, auf den sich zum Beispiel die Zuordnung von Gruppen des Identity Providers bezieht. Er ändert sich nicht, wenn die Studie umbenannt wird. Erlaubt sind Kleinbuchstaben, Ziffern und einzelne Bindestriche.";

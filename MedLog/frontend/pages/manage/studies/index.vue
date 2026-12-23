@@ -32,6 +32,7 @@ import {
   ref,
   useStudyStore,
 } from "#imports";
+import type { SchemaStudyCloneApi } from "#open-fetch-schemas/medlogapi";
 
 const accessStore = useAccessStore();
 const studyStore = useStudyStore();
@@ -44,12 +45,12 @@ async function openStudyModal() {
   createStudyError.value = ""
 }
 
-async function createStudy(name: string, cloneFromId?: string) {
+async function createStudy(newStudy: SchemaStudyCloneApi, cloneFromId?: string) {
   try {
     if (cloneFromId) {
-      await studyStore.cloneStudy(cloneFromId, name);
+      await studyStore.cloneStudy(cloneFromId, newStudy);
     } else {
-      await studyStore.createStudy(name);
+      await studyStore.createStudy(newStudy);
     }
 
     createStudyModalVisible.value = false;

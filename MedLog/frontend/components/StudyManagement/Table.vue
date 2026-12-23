@@ -40,6 +40,11 @@ function currentUserCanGrantOnStudy(study: SchemaStudyApiRead): boolean {
 
 <template>
   <UTable :rows="studies" :columns="columns" :loading="loading" :sort="sort">
+    <template #display_name-data="{ row } : { row: SchemaStudyApiRead }">
+      {{ row.display_name }}
+      <small class="block font-mono" title="Schlüssel der Studie">{{ row.key }}</small>
+    </template>
+
     <template #active-data="{ row } : { row: SchemaStudyApiRead }">
       <UIcon
           :name="row.deactivated ? 'i-heroicons-x-circle-solid' : 'i-heroicons-check-circle-solid'"

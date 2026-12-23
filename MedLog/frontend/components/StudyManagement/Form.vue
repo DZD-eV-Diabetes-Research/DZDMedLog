@@ -6,7 +6,7 @@ import type {
   SchemaProbandExternalIdNormalization,
   SchemaStudyApiRead
 } from "#open-fetch-schemas/medlogapi";
-import { probandExternalIdNormalizationOptions } from "~/constants";
+import { probandExternalIdNormalizationOptions, studyKeyHelpText } from "~/constants";
 import { StudyManagementRegExCheckModal } from "#components";
 
 const modal = useModal();
@@ -103,6 +103,15 @@ onMounted(async () => {
           required
       >
         <UInput v-model="state.display_name" type="text" />
+      </UFormGroup>
+
+      <UFormGroup
+          v-if="initialState"
+          label="Schlüssel"
+          :description="studyKeyHelpText"
+          class="mt-4"
+      >
+        <UInput :model-value="initialState.key" type="text" class="font-mono" disabled />
       </UFormGroup>
     </UCard>
 

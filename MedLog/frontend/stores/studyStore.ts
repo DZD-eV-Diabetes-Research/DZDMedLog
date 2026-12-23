@@ -1,8 +1,8 @@
 // Store to handle to current studies
 
 import { useMedlogapi } from "#open-fetch";
-import type { SchemaStudyApiRead } from "#open-fetch-schemas/medlogapi";
-import { defineStore, useCreateStudy } from '#imports'
+import type { SchemaStudyApiRead, SchemaStudyCloneApi, SchemaStudyCreateApi } from "#open-fetch-schemas/medlogapi";
+import { defineStore } from '#imports'
 
 interface StudyState {
     studies: SchemaStudyApiRead[],
@@ -14,30 +14,14 @@ export const useStudyStore = defineStore('StudyStore', {
         studies: [],
     }),
     actions: {
-        async cloneStudy(existingStudyId: string, newName: string): Promise<SchemaStudyApiRead> {
-            const { data, error } = await useMedlogapi("/api/study/{study_id}/clone", {
-                method: "POST",
-                path: {
-                    study_id: existingStudyId,
-                },
-                body: {
-                    display_name: newName,
-                }
-            })
-            if (error.value) {
-                throw error.value;
-            }
-
-            if (!data.value) {
-                throw new Error('Study clone endpoint did not return a new study');
-            }
-
-            this.upsertStudy(data.value)
+        async cloneStudy(sourceStudyId: string, newStudy: SchemaStudyCloneApi): Promise<SchemaStudyApiRead> {
+            const clonedStudy = await useCloneStudy(sourceStudyId, newStudy);
+            this.upsertStudy(clonedStudy);
             await this.reloadAccessForNewStudy();
-            return data.value
+            return clonedStudy;
         },
-        async createStudy(name: string): Promise<SchemaStudyApiRead> {
-            const newStudy = await useCreateStudy(name);
+        async createStudy(study: SchemaStudyCreateApi): Promise<SchemaStudyApiRead> {
+            const newStudy = await useCreateStudy(study);
             this.upsertStudy(newStudy);
             await this.reloadAccessForNewStudy();
             return newStudy;
