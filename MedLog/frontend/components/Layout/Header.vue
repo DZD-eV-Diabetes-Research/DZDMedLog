@@ -101,6 +101,12 @@ const currentUserDisplayName = computed(() =>
 
 const userMenuItems = computed(() => [[
   {
+    label: 'Meine Rechte',
+    labelClass: 'text-base',
+    icon: 'i-heroicons-key',
+    to: '/me/access',
+  },
+  {
     label: 'Logout',
     labelClass: 'text-base',
     icon: 'i-heroicons-power',

@@ -32,7 +32,7 @@ const sort = ref<{
 })
 
 // Whether access is managed by the identity provider no longer decides this: a study partly
-// managed there can still get grants in MedLog, and admins can add emergency grants in idp mode.
+// managed there can still get grants in DZDMedLog, and admins can add emergency grants in idp mode.
 function currentUserCanGrantOnStudy(study: SchemaStudyApiRead): boolean {
   return accessStore.listStudyRolesCurrentUserCanGrant(study.id).length > 0
 }

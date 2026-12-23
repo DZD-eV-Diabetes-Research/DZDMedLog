@@ -228,7 +228,7 @@ export const grantScopeLabels: Record<SchemaGrantScope, string> = {
 // Sources of a grant except `oidc:<provider>`, which carries the provider and is labelled
 // by useGetGrantSourceLabel.
 export const grantSourceLabels: Record<string, string> = {
-    manual: "In MedLog vergeben",
+    manual: "In DZDMedLog vergeben",
     config: "Konfiguration",
     provisioning: "Vorab eingerichtet",
     legacy: "Aus altem Rechtemodell übernommen",

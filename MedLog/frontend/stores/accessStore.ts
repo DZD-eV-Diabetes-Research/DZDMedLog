@@ -90,7 +90,7 @@ export const useAccessStore = defineStore('AccessStore', {
         currentUserCanGrantGlobalRoles(state): boolean {
             return hasInstanceCapability(state, 'access.grant_global');
         },
-        // In `idp` mode the identity provider manages rights: a grant in MedLog is an emergency
+        // In `idp` mode the identity provider manages rights: a grant in DZDMedLog is an emergency
         // grant and needs a reason and an end.
         isEmergencyGrantOnly(state): boolean {
             return state.myAccess?.mode === 'idp';
@@ -110,6 +110,12 @@ export const useAccessStore = defineStore('AccessStore', {
                 }
 
                 return listRolesGrantableInScope(state, 'study');
+            };
+        },
+        // The German label and description of a role, from the catalog of the server.
+        getRoleFromCatalog(state) {
+            return (roleKey: string): SchemaRoleRead | undefined => {
+                return state.catalog?.roles.find(role => role.key === roleKey);
             };
         },
         currentUserCanCreateStudy(state): boolean {

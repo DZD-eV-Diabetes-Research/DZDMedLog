@@ -46,7 +46,7 @@ const rows = computed(() => {
       scope: grantScopeLabels[entry.scope as SchemaGrantScope] ?? entry.scope,
       source: useGetGrantSourceLabel(entry.source),
       expiresAt: entry.expires_at ? dayjs.utc(entry.expires_at).local().format('L LT') : null,
-      // Rows of an open study or of a source outside MedLog have no grant to revoke.
+      // Rows of an open study or of a source outside DZDMedLog have no grant to revoke.
       isRevocable: entry.revocable_by_me && entry.grant_id !== null && entry.grant_id !== undefined,
       entry: entry,
     };
