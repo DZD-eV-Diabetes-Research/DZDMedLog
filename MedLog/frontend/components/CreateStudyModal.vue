@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { object, string } from "yup";
+import type { FormError } from "#ui/types";
 import type { SchemaStudyCloneApi } from "#open-fetch-schemas/medlogapi";
+import type { UForm } from "#components";
 import { studyKeyHelpText } from "~/constants";
+import { isFastAPIValidationError, isFetchError } from "~/type-helper";
 
 const studyStore = useStudyStore();
 
@@ -9,7 +12,7 @@ interface Props {
   error?: unknown;
 }
 
-withDefaults(defineProps<Props>(), {
+const props = withDefaults(defineProps<Props>(), {
   error: undefined,
 });
 
@@ -45,17 +48,48 @@ const availableStudiesOptions = computed(() => {
   );
 });
 
+const form = useTemplateRef<typeof UForm>('createStudyForm');
+
+// The fields are named like those of the request, so that a validation error of the server
+// can be shown at the field it belongs to.
 const state = reactive({
-  studyName: "",
-  studyKey: "",
+  display_name: "",
+  key: "",
   studyIdToClone: "",
 });
+const fieldsOfRequest = ['display_name', 'key'];
 
 const schema = object({
-  studyName: string().max(128, "Der Name kann maximal 128 Zeichen lang sein").required("Bitte geben Sie den Namen der Studie an"),
+  display_name: string().max(128, "Der Name kann maximal 128 Zeichen lang sein").required("Bitte geben Sie den Namen der Studie an"),
   // Checked by the server, which knows the rule.
-  studyKey: string(),
+  key: string(),
   studyIdToClone: string().optional(),
+});
+
+const serverValidationErrors = computed(() => {
+  const error = props.error;
+  if (!(isFetchError(error) || isNuxtError(error)) || !isFastAPIValidationError(error.data)) {
+    return [];
+  }
+
+  return error.data.detail ?? [];
+});
+
+const fieldErrorsOfServer = computed((): FormError[] => {
+  return serverValidationErrors.value
+      .filter(item => item.loc.length === 2 && item.loc[0] === 'body' && fieldsOfRequest.includes(String(item.loc[1])))
+      .map(item => ({ path: String(item.loc[1]), message: item.msg }));
+});
+
+// An error that belongs to no field, such as a taken name or key (409), stays above the form.
+const errorAboveForm = computed(() => {
+  const isEveryErrorShownAtAField = fieldErrorsOfServer.value.length > 0
+      && fieldErrorsOfServer.value.length === serverValidationErrors.value.length;
+  return isEveryErrorShownAtAField ? undefined : props.error;
+});
+
+watch(fieldErrorsOfServer, (fieldErrors) => {
+  form.value?.setErrors(fieldErrors);
 });
 
 function onClose() {
@@ -64,10 +98,10 @@ function onClose() {
 
 function createStudy() {
   // Without a key the server derives one from the name.
-  const studyKey = state.studyKey.trim();
+  const key = state.key.trim();
   emit(
       "createStudy",
-      { display_name: state.studyName.trim(), key: studyKey === "" ? undefined : studyKey },
+      { display_name: state.display_name.trim(), key: key === "" ? undefined : key },
       state.studyIdToClone === "" ? undefined : state.studyIdToClone,
   );
 }
@@ -75,28 +109,28 @@ function createStudy() {
 watch(modelValue, (isOpen) => {
   // Reset form state on visibility change
   if (isOpen) {
-    state.studyName = "";
-    state.studyKey = "";
+    state.display_name = "";
+    state.key = "";
     state.studyIdToClone = "";
   }
 })
 </script>
 
 <template>
-  <DZDUIModal v-model="modelValue" :error="error" :ui="{ width: 'w-full sm:max-w-lg' }" title="Studie anlegen">
+  <DZDUIModal v-model="modelValue" :error="errorAboveForm" :ui="{ width: 'w-full sm:max-w-lg' }" title="Studie anlegen">
     <slot name="error" />
 
-    <UForm :schema="schema" :state="state" class="space-y-4 mt-2" @submit="createStudy">
-      <UFormGroup label="Name der Studie" name="studyName" required>
-        <UInput v-model="state.studyName" autofocus required />
+    <UForm ref="createStudyForm" :schema="schema" :state="state" class="space-y-4 mt-2" @submit="createStudy">
+      <UFormGroup label="Name der Studie" name="display_name" required>
+        <UInput v-model="state.display_name" autofocus required />
       </UFormGroup>
 
       <UFormGroup
           label="Schlüssel"
-          name="studyKey"
+          name="key"
           :help="studyKeyHelpText + ' Leer gelassen, wird er aus dem Namen gebildet.'"
       >
-        <UInput v-model="state.studyKey" class="font-mono" autocomplete="off" />
+        <UInput v-model="state.key" class="font-mono" autocomplete="off" />
       </UFormGroup>
 
       <UAccordion :items="items" color="gray" variant="solid">
