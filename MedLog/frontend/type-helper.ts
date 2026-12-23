@@ -1,4 +1,5 @@
 import type {
+    SchemaAccessDeniedResponse,
     SchemaDrugAttrFieldDefinitionContainer,
     SchemaHttpValidationError,
     SchemaMedlogserverModelDrugDataApiDrugModelFactoryAttrRefs_1,
@@ -58,6 +59,15 @@ export function isMultiRefField(fieldDefinition: FieldDefinition, _fields?: obje
 
 export function isSingleRefField(fieldDefinition: FieldDefinition, _fields?: object): _fields is SchemaMedlogserverModelDrugDataApiDrugModelFactoryAttrRefs_1 {
     return !fieldDefinition.is_multi_val_field && fieldDefinition.is_reference_list_field === true;
+}
+
+// A refusal by the access rules (403, or 409 where it depends on the state of the data). Only the
+// shape is checked: the server sends nothing but the values of its `DenialReason` enum.
+export function isAccessDeniedResponse(error: unknown): error is SchemaAccessDeniedResponse {
+    return typeof error === "object"
+        && error !== null
+        && 'detail' in error && typeof error.detail === 'string'
+        && 'reason' in error && typeof error.reason === 'string';
 }
 
 export function isFastAPIError(error: unknown): error is FastAPIError {

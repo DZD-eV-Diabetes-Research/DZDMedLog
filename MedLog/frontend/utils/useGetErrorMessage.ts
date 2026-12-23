@@ -1,10 +1,13 @@
-import {isFastAPIError, isFastAPIPlausibilityError, isFastAPIValidationError, isFetchError} from "~/type-helper";
+import {isAccessDeniedResponse, isFastAPIError, isFastAPIPlausibilityError, isFastAPIValidationError, isFetchError} from "~/type-helper";
 
 export default function (errorObject: unknown): string {
     const error = isRef(errorObject) ? errorObject.value : errorObject;
 
     if (isFetchError(error) || isNuxtError(error)) {
-        if (isFastAPIValidationError(error.data) && error.data.detail) {
+        if (isAccessDeniedResponse(error.data)) {
+            // Already German, and says what is missing and who can do it instead.
+            return error.data.detail;
+        } else if (isFastAPIValidationError(error.data) && error.data.detail) {
             return error.data.detail.map(item => {
                 return `[${item.loc.join('/')}] ${item.msg}`;
             }).join(', ');
