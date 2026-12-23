@@ -7,6 +7,12 @@
     <ErrorMessage v-else-if="error" :error="error" />
 
     <div v-else class="flex flex-col self-center justify-center gap-4 mt-4 max-w-6xl mx-auto">
+      <WarningMessage
+          v-if="accessStore.isCapabilitySuppressedByDeactivation(studyId, 'data.write')"
+          title="Studie deaktiviert"
+          message="Die Interviews einer deaktivierten Studie können nicht geändert werden."
+      />
+
       <UCard id="interview-meta-box">
         <div class="flex flex-row justify-between items-start space-x-4 break-words">
           <div class="py-1.5" style="max-width: 25%">

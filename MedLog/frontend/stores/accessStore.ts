@@ -145,6 +145,10 @@ export const useAccessStore = defineStore('AccessStore', {
         currentUserCanManageUsers(state) {
             return (studyId?: string): boolean => hasStudyCapability(state, studyId, 'access.manage');
         },
+        // Reading interviews and intakes, for example on the proband page.
+        currentUserCanReadData(state) {
+            return (studyId?: string): boolean => hasStudyCapability(state, studyId, 'data.read');
+        },
         currentUserCanOpenStudy(state) {
             return (studyId?: string): boolean => hasStudyCapability(state, studyId, 'study.open_access');
         },
@@ -153,6 +157,21 @@ export const useAccessStore = defineStore('AccessStore', {
         },
         currentUserCanView(state) {
             return (studyId?: string): boolean => hasStudyCapability(state, studyId, 'study.view');
+        },
+        // The user holds the capability, and only the deactivation of the study blocks it: the UI
+        // says "study deactivated" then, not "no right".
+        isCapabilitySuppressedByDeactivation(state) {
+            return (studyId: string | undefined, capability: Capability): boolean => {
+                if (!studyId || useStudyStore().isStudyActive(studyId)) {
+                    return false;
+                }
+
+                const studyAccess = state.myAccess?.studies[studyId];
+                // The access snapshot is loaded once: a study deactivated since then still lists
+                // the capability as effective.
+                return (studyAccess?.suppressed_by_deactivation.includes(capability) ?? false)
+                    || (studyAccess?.capabilities.includes(capability) ?? false);
+            };
         },
     },
 })

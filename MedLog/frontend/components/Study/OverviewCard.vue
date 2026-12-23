@@ -21,9 +21,9 @@ const schema = object({
 
 type Schema = InferType<typeof schema>
 
-const isAllowedToCallUpProband = computed(() => {
-  return accessStore.currentUserCanInterview(props.study.id) || accessStore.currentUserCanExport(props.study.id);
-});
+// The proband page lists the interviews of the proband, so reading the data is enough: also
+// for the role "Einsicht", and also on a deactivated study.
+const isAllowedToCallUpProband = computed(() => accessStore.currentUserCanReadData(props.study.id));
 
 async function onSubmit(event: FormSubmitEvent<Schema>) {
   const { data, error } = await useMedlogapi('/api/study/{study_id}/proband-external-id/validate', {
@@ -79,7 +79,12 @@ async function onSubmit(event: FormSubmitEvent<Schema>) {
           <UInput v-model.trim="state.probandId" autocomplete="off" />
         </UFormGroup>
         <div class="content-top mt-6">
-          <UTooltip text="Sie sind nicht berechtigt, Interviews zu führen" :popper="{ arrow: true }" :prevent="isAllowedToCallUpProband">
+          <UTooltip
+              text="Ihnen fehlt das Recht, die Daten dieser Studie einzusehen."
+              :popper="{ arrow: true }"
+              :prevent="isAllowedToCallUpProband"
+              :ui="{ base: 'h-auto text-clip whitespace-normal', width: 'max-w-xs' }"
+          >
             <UButton type="submit" color="primary" :disabled="!isAllowedToCallUpProband">
               Proband aufrufen
             </UButton>
